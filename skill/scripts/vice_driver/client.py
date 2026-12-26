@@ -6,17 +6,24 @@ import contextlib
 import os
 import struct
 import threading
-from collections.abc import Generator
+import time
+from collections.abc import Callable, Generator
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
 from types import TracebackType
 from typing import Any, Literal, Self
 
+from .disasm import disasm_bytes
 from .protocol import (
     CMD_ADVANCE_INSTRUCTIONS,
     CMD_AUTOSTART,
     CMD_BANKS_AVAILABLE,
+    CMD_CHECKPOINT_DELETE,
+    CMD_CHECKPOINT_LIST,
+    CMD_CHECKPOINT_SET,
+    CMD_CHECKPOINT_TOGGLE,
+    CMD_CONDITION_SET,
     CMD_CPUHISTORY_GET,
     CMD_EXECUTE_UNTIL_RETURN,
     CMD_EXIT,
@@ -41,6 +48,16 @@ from .protocol import (
     decode_register_info,
     iter_sized_items,
 )
+from .symbols import SymbolTable
+
+OP_LOAD = 0x01
+OP_STORE = 0x02
+OP_EXEC = 0x04
+WATCH_OPS: dict[str, int] = {
+    "read": OP_LOAD,
+    "write": OP_STORE,
+    "rw": OP_LOAD | OP_STORE,
+}
 
 
 class _Text(str):
@@ -94,6 +111,7 @@ class Vice:
         self.reg_meta: dict[int, tuple[str, int]] = {}
         self._reg_name_to_id: dict[str, int] = {}
         self.palette: list[tuple[int, int, int]] = []
+        self.symbols = SymbolTable()
 
         self._conn = Connection(
             self.host,
@@ -470,27 +488,214 @@ class Vice:
             self._cond.notify_all()
         self.close()
 
+    def load_symbols(self, path: str | os.PathLike[str], clear: bool = False) -> int:
+        """Load labels from a VICE ``.lbl``/``.vs`` file into ``self.symbols``."""
+        if clear:
+            self.symbols.clear()
+        return self.symbols.load_lbl(path)
+
+    def _set_checkpoint(
+        self,
+        start: int | str,
+        end: int | str | None,
+        op: int,
+        stop: bool = True,
+        cond: str | None = None,
+        temp: bool = False,
+        memspace: int = 0,
+    ) -> dict[str, Any]:
+        self._check_not_running()
+        start_addr = self.symbols.resolve(start)
+        end_addr = start_addr if end is None else self.symbols.resolve(end)
+        if start_addr > end_addr:
+            raise ValueError(f"start ${start_addr:04x} exceeds end ${end_addr:04x}")
+        cond_bytes = cond.encode("utf-8") if cond else None
+        if cond_bytes is not None and len(cond_bytes) > 255:
+            raise ValueError(f"condition too long ({len(cond_bytes)} bytes > 255)")
+        body = struct.pack(
+            "<HHBBBBB",
+            start_addr,
+            end_addr,
+            1 if stop else 0,
+            1,
+            op,
+            1 if temp else 0,
+            memspace,
+        )
+        pkt, _ = self._conn.request(
+            CMD_CHECKPOINT_SET,
+            body=body,
+            expected_resp=RESP_CHECKPOINT_INFO,
+            cmd_name="CHECKPOINT_SET",
+        )
+        info = decode_checkpoint_info(pkt.body)
+        if cond_bytes is not None:
+            cond_body = struct.pack("<IB", info["id"], len(cond_bytes)) + cond_bytes
+            try:
+                self._conn.request(CMD_CONDITION_SET, body=cond_body, cmd_name="CONDITION_SET")
+            except BaseException:
+                with contextlib.suppress(Exception):
+                    self.clear(info["id"])
+                raise
+            info["has_cond"] = True
+        return info
+
+    def bp(
+        self,
+        loc: int | str,
+        cond: str | None = None,
+        temp: bool = False,
+        memspace: int = 0,
+    ) -> dict[str, Any]:
+        """Set an execution breakpoint at an address or symbol name."""
+        return self._set_checkpoint(
+            loc, None, OP_EXEC, stop=True, cond=cond, temp=temp, memspace=memspace
+        )
+
+    def watch(
+        self,
+        start: int | str,
+        end: int | str | None = None,
+        wtype: str = "write",
+        cond: str | None = None,
+        temp: bool = False,
+        memspace: int = 0,
+    ) -> dict[str, Any]:
+        """Set a memory watchpoint (``read``, ``write``, or ``rw``)."""
+        op = WATCH_OPS.get(wtype)
+        if op is None:
+            raise ValueError(f"wtype must be one of {list(WATCH_OPS)}")
+        return self._set_checkpoint(
+            start, end, op, stop=True, cond=cond, temp=temp, memspace=memspace
+        )
+
+    def tracepoint(
+        self,
+        loc: int | str,
+        cond: str | None = None,
+        memspace: int = 0,
+    ) -> dict[str, Any]:
+        """Set a non-stopping execution tracepoint."""
+        return self._set_checkpoint(
+            loc, None, OP_EXEC, stop=False, cond=cond, temp=False, memspace=memspace
+        )
+
+    @contextlib.contextmanager
+    def temp_bp(
+        self,
+        loc: int | str,
+        cond: str | None = None,
+        memspace: int = 0,
+    ) -> Generator[dict[str, Any]]:
+        """Set a breakpoint and always delete it on exit."""
+        cp = self.bp(loc, cond=cond, temp=False, memspace=memspace)
+        try:
+            yield cp
+        finally:
+            with contextlib.suppress(Exception):
+                self.clear(cp["id"])
+
+    @contextlib.contextmanager
+    def temp_watch(
+        self,
+        start: int | str,
+        end: int | str | None = None,
+        wtype: str = "write",
+        cond: str | None = None,
+        memspace: int = 0,
+    ) -> Generator[dict[str, Any]]:
+        """Set a watchpoint and always delete it on exit."""
+        cp = self.watch(start, end=end, wtype=wtype, cond=cond, temp=False, memspace=memspace)
+        try:
+            yield cp
+        finally:
+            with contextlib.suppress(Exception):
+                self.clear(cp["id"])
+
+    def bps(self) -> list[dict[str, Any]]:
+        """List all checkpoints."""
+        self._check_not_running()
+        _, intermediates = self._conn.request(CMD_CHECKPOINT_LIST, cmd_name="CHECKPOINT_LIST")
+        return [
+            decode_checkpoint_info(p.body)
+            for p in intermediates
+            if p.resp_type == RESP_CHECKPOINT_INFO
+        ]
+
+    def toggle(self, cp_id: int, enabled: bool) -> None:
+        """Enable or disable a checkpoint by ID."""
+        self._check_not_running()
+        body = struct.pack("<IB", cp_id, 1 if enabled else 0)
+        self._conn.request(CMD_CHECKPOINT_TOGGLE, body=body, cmd_name="CHECKPOINT_TOGGLE")
+
+    def clear(self, cp_id: int) -> None:
+        """Delete a checkpoint by ID."""
+        self._check_not_running()
+        self._conn.request(
+            CMD_CHECKPOINT_DELETE,
+            body=struct.pack("<I", cp_id),
+            cmd_name="CHECKPOINT_DELETE",
+        )
+
+    def clear_all(self) -> None:
+        """Delete all checkpoints."""
+        for cp in self.bps():
+            self.clear(cp["id"])
+
+    def collect(
+        self,
+        loc: int | str,
+        fn: Callable[[Self, Stop], Any] | None = None,
+        count: int = 10,
+        cond: str | None = None,
+        until: Callable[[Any], Any] | None = None,
+        timeout: float | None = None,
+    ) -> list[Any]:
+        """Hit a temporary breakpoint up to ``count`` times and collect samples."""
+        sampler = fn or (lambda _v, s: dict(s.regs))
+        rows: list[Any] = []
+        deadline = None if timeout is None else time.monotonic() + timeout
+        with self.temp_bp(loc, cond=cond) as cp:
+            for _ in range(count):
+                remaining = None if deadline is None else deadline - time.monotonic()
+                if remaining is not None and remaining <= 0:
+                    if rows:
+                        return rows
+                    raise TimeoutError(f"collect timed out after {timeout}s with 0 hits")
+                try:
+                    stop = self.cont(timeout=remaining)
+                except TimeoutError:
+                    if rows:
+                        return rows
+                    raise
+                if stop.cp_id != cp["id"]:
+                    break
+                row = sampler(self, stop)
+                rows.append(row)
+                if until is not None and until(row):
+                    break
+        return rows
+
     def _mem_header(
         self,
-        addr: int,
+        addr: int | str,
         length: int,
         bank: str | int,
         memspace: int,
         sidefx: bool,
     ) -> bytes:
+        addr_int = self.symbols.resolve(addr)
         if length <= 0:
             raise ValueError(f"length must be positive, got {length}")
-        if addr < 0 or addr > 0xFFFF:
-            raise ValueError(f"addr out of range: {addr:#x}")
-        end = addr + length - 1
+        end = addr_int + length - 1
         if end > 0xFFFF:
-            raise ValueError(f"range ${addr:04x}-${end:04x} exceeds $ffff")
+            raise ValueError(f"range ${addr_int:04x}-${end:04x} exceeds $ffff")
         bank_id = self._resolve_bank(bank)
-        return struct.pack("<BHHBH", 1 if sidefx else 0, addr, end, memspace, bank_id)
+        return struct.pack("<BHHBH", 1 if sidefx else 0, addr_int, end, memspace, bank_id)
 
     def mem(
         self,
-        addr: int,
+        addr: int | str,
         length: int,
         bank: str | int = "cpu",
         memspace: int = 0,
@@ -507,7 +712,7 @@ class Vice:
 
     def poke(
         self,
-        addr: int,
+        addr: int | str,
         data: bytes | bytearray | int,
         bank: str | int = "cpu",
         memspace: int = 0,
@@ -526,7 +731,7 @@ class Vice:
 
     def u8(
         self,
-        addr: int,
+        addr: int | str,
         bank: str | int = "cpu",
         memspace: int = 0,
         sidefx: bool = False,
@@ -536,7 +741,7 @@ class Vice:
 
     def u16(
         self,
-        addr: int,
+        addr: int | str,
         bank: str | int = "cpu",
         memspace: int = 0,
         sidefx: bool = False,
@@ -547,21 +752,70 @@ class Vice:
 
     def hexdump(
         self,
-        addr: int,
+        addr: int | str,
         length: int = 64,
         bank: str | int = "cpu",
         memspace: int = 0,
         sidefx: bool = False,
     ) -> _Text:
         """Return a formatted hex + ASCII dump of memory."""
-        data = self.mem(addr, length, bank=bank, memspace=memspace, sidefx=sidefx)
+        base = self.symbols.resolve(addr)
+        data = self.mem(base, length, bank=bank, memspace=memspace, sidefx=sidefx)
         lines: list[str] = []
         for offset in range(0, len(data), 16):
             chunk = data[offset : offset + 16]
             hex_part = " ".join(f"{b:02x}" for b in chunk)
             ascii_part = "".join(chr(b) if 0x20 <= b < 0x7F else "." for b in chunk)
-            lines.append(f"${addr + offset:04x}: {hex_part:<47}  {ascii_part}")
+            lines.append(f"${base + offset:04x}: {hex_part:<47}  {ascii_part}")
         return _Text("\n".join(lines))
+
+    def disasm(
+        self,
+        addr: int | str | None = None,
+        count: int = 12,
+        bank: str | int = "cpu",
+        memspace: int = 0,
+    ) -> _Text:
+        """Disassemble `count` 6502/6510 instructions starting at `addr` (default: PC)."""
+        r = self.regs(memspace=memspace)
+        pc = r.get("PC", self._pc)
+        start = pc if addr is None else self.symbols.resolve(addr)
+        length = min(max(count * 3, 1), 0x10000 - start)
+        data = self.mem(start, length, bank=bank, memspace=memspace)
+        lines = disasm_bytes(data, start, count, symbols=self.symbols, highlight_pc=pc)
+        return _Text("\n".join(lines))
+
+    def where(self, disasm_lines: int = 6, bank: str | int = "cpu") -> _Text:
+        """One-shot summary of CPU state, flags, banking, raster position, and disassembly."""
+        r = self.regs(memspace=0)
+        pc = r.get("PC", self._pc)
+        sym = self.symbols.name_for(pc)
+        pc_label = f"${pc:04x} ({sym})" if sym else f"${pc:04x}"
+        fl = r.get("FL", 0)
+        flags = "".join(
+            ch if (fl & (1 << bit)) else "."
+            for bit, ch in (
+                (7, "N"),
+                (6, "V"),
+                (5, "-"),
+                (4, "B"),
+                (3, "D"),
+                (2, "I"),
+                (1, "Z"),
+                (0, "C"),
+            )
+        )
+        header = (
+            f"PC={pc_label}  A={r.get('A', 0):02x} X={r.get('X', 0):02x} "
+            f"Y={r.get('Y', 0):02x} SP={r.get('SP', 0):02x}  "
+            f"FL={fl:02x} [{flags}]  "
+            f"00={r.get('00', 0):02x} 01={r.get('01', 0):02x}  "
+            f"LIN={r.get('LIN', 0):03d} CYC={r.get('CYC', 0):03d}"
+        )
+        length = min(max(disasm_lines * 3, 1), 0x10000 - pc)
+        data = self.mem(pc, length, bank=bank, memspace=0)
+        lines = disasm_bytes(data, pc, disasm_lines, symbols=self.symbols, highlight_pc=pc)
+        return _Text("\n".join([header, *lines]))
 
     def regs(self, memspace: int = 0) -> dict[str, int]:
         """Read CPU registers for `memspace` (default 0 = main 6510 CPU)."""

@@ -9,6 +9,8 @@ Usage (in pysess):
 from __future__ import annotations
 
 from .client import Stop, Vice, _Text
+from .disasm import disasm_bytes, disasm_one
 from .protocol import ViceError
+from .symbols import SymbolTable
 
-__all__ = ["Stop", "Vice", "ViceError", "_Text"]
+__all__ = ["Stop", "SymbolTable", "Vice", "ViceError", "_Text", "disasm_bytes", "disasm_one"]

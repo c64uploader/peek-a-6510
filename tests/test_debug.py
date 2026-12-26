@@ -1,0 +1,261 @@
+"""Unit and live integration tests for symbols, disassembly, checkpoints, and where()."""
+
+from __future__ import annotations
+
+import shutil
+import subprocess
+from collections.abc import Generator
+from pathlib import Path
+
+import pytest
+from vice_driver import SymbolTable, Vice, ViceError, disasm_bytes, disasm_one
+from vice_driver.disasm import OPCODES
+
+
+@pytest.fixture(autouse=False)
+def clean_bps(vice: Vice) -> Generator[None]:
+    vice.clear_all()
+    try:
+        yield
+    finally:
+        vice.clear_all()
+
+
+@pytest.fixture(scope="module")
+def sample_prg(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path]:
+    cl65 = shutil.which("cl65")
+    if cl65 is None:
+        pytest.skip("cl65 not found on PATH")
+    tmp = tmp_path_factory.mktemp("c64dbg")
+    asm = tmp / "sample.s"
+    prg = tmp / "sample.prg"
+    lbl = tmp / "sample.lbl"
+    asm.write_text(
+        """
+.segment "CODE"
+.export main, loop, helper, done, counter
+
+counter = $c080
+
+main:
+    ldx #$00
+    stx counter
+loop:
+    txa
+    jsr helper
+    sta counter
+    inx
+    cpx #$05
+    bne loop
+done:
+    lda counter
+    jmp done
+
+helper:
+    clc
+    adc #$01
+    rts
+""".lstrip(),
+        encoding="utf-8",
+    )
+    subprocess.run(
+        [
+            cl65,
+            "-t",
+            "c64",
+            "-C",
+            "c64-asm.cfg",
+            "-u",
+            "__EXEHDR__",
+            "-Ln",
+            str(lbl),
+            "-o",
+            str(prg),
+            str(asm),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return prg, lbl
+
+
+def test_symbol_table_parse_and_resolve(tmp_path: Path) -> None:
+    lbl = tmp_path / "test.lbl"
+    lbl.write_text(
+        "\n".join(
+            [
+                "# comment",
+                "; another comment",
+                "",
+                "al C:080d .main",
+                "al 8:1000 drive_fn",
+                "add_label 0900 .helper",
+                "al C:badhex .ignored",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    st = SymbolTable()
+    count = st.load_lbl(lbl)
+    assert count == 3
+    assert len(st) == 3
+    assert st.resolve(0x080D) == 0x080D
+    assert st.resolve("$080d") == 0x080D
+    assert st.resolve("0x0900") == 0x0900
+    assert st.resolve("main") == 0x080D
+    assert st.resolve(".main") == 0x080D
+    assert st.resolve("drive_fn") == 0x1000
+    assert st.resolve("helper") == 0x0900
+    assert st.name_for(0x080D) == "main"
+    assert st.name_for(0xDEAD) is None
+    with pytest.raises(KeyError):
+        st.resolve("missing")
+    st.clear()
+    assert len(st) == 0
+
+
+def test_disasm_all_modes_and_undocumented() -> None:
+    assert len(OPCODES) == 256
+    st = SymbolTable()
+    st._by_name["target"] = 0x1234
+    st._by_addr[0x1234] = "target"
+    st._by_name["back"] = 0x0FFE
+    st._by_addr[0x0FFE] = "back"
+
+    cases: list[tuple[bytes, int, str, int]] = [
+        (bytes([0xEA]), 0x1000, "NOP", 1),
+        (bytes([0x0A]), 0x1000, "ASL A", 1),
+        (bytes([0xA9, 0x42]), 0x1000, "LDA #$42", 2),
+        (bytes([0xA5, 0xFB]), 0x1000, "LDA $fb", 2),
+        (bytes([0xB5, 0x10]), 0x1000, "LDA $10,X", 2),
+        (bytes([0xB6, 0x10]), 0x1000, "LDX $10,Y", 2),
+        (bytes([0xA1, 0x20]), 0x1000, "LDA ($20,X)", 2),
+        (bytes([0xB1, 0x20]), 0x1000, "LDA ($20),Y", 2),
+        (bytes([0x20, 0x34, 0x12]), 0x1000, "JSR $1234 ; target", 3),
+        (bytes([0xBD, 0x34, 0x12]), 0x1000, "LDA $1234,X ; target", 3),
+        (bytes([0xB9, 0x34, 0x12]), 0x1000, "LDA $1234,Y ; target", 3),
+        (bytes([0x6C, 0x34, 0x12]), 0x1000, "JMP ($1234) ; target", 3),
+        (bytes([0xD0, 0xFC]), 0x1000, "BNE $0ffe ; back", 2),
+        (bytes([0xF0, 0x04]), 0x1000, "BEQ $1006", 2),
+        (bytes([0xA7, 0x40]), 0x1000, "LAX $40", 2),
+        (bytes([0x8F, 0x00, 0xD0]), 0x1000, "SAX $d000", 3),
+        (bytes([0xC7, 0x10]), 0x1000, "DCP $10", 2),
+        (bytes([0xE7, 0x10]), 0x1000, "ISB $10", 2),
+        (bytes([0x04, 0x10]), 0x1000, "NOOP $10", 2),
+        (bytes([0x02]), 0x1000, "JAM", 1),
+        (bytes([0x20, 0x34]), 0x1000, ".byte $20", 1),
+    ]
+    for data, pc, expected_text, expected_size in cases:
+        text, size = disasm_one(data, 0, pc, symbols=st)
+        assert text == expected_text
+        assert size == expected_size
+
+    lines = disasm_bytes(
+        bytes([0xA9, 0x05, 0x20, 0x34, 0x12]),
+        0x080D,
+        2,
+        symbols=st,
+        highlight_pc=0x080D,
+    )
+    assert lines[0] == "> $080d  a9 05     LDA #$05"
+    assert lines[1] == "  $080f  20 34 12  JSR $1234 ; target"
+
+
+def test_checkpoints_symbols_cond_watch_trace(
+    vice: Vice,
+    clean_bps: None,
+    sample_prg: tuple[Path, Path],
+) -> None:
+    prg, lbl = sample_prg
+    loaded = vice.load_symbols(lbl, clear=True)
+    assert loaded >= 5
+
+    main_addr = vice.symbols.resolve("main")
+    loop_addr = vice.symbols.resolve("loop")
+    counter_addr = vice.symbols.resolve("counter")
+
+    vice.autostart(str(prg), run=True)
+
+    bp_main = vice.bp("main")
+    stop = vice.cont(timeout=5.0)
+    assert stop.pc == main_addr
+    assert stop.cp_id == bp_main["id"]
+    vice.clear(bp_main["id"])
+
+    bp_cond = vice.bp("loop", cond="X == $03")
+    assert bp_cond["has_cond"] is True
+    stop = vice.cont(timeout=5.0)
+    assert stop.pc == loop_addr
+    assert stop.regs["X"] == 3
+
+    vice.toggle(bp_cond["id"], False)
+    listed = {cp["id"]: cp for cp in vice.bps()}
+    assert listed[bp_cond["id"]]["enabled"] is False
+    vice.clear(bp_cond["id"])
+
+    tp = vice.tracepoint("helper")
+    assert tp["stop"] is False
+
+    wp = vice.watch("counter", wtype="write")
+    stop = vice.cont(timeout=5.0)
+    assert stop.cp_id == wp["id"]
+    vice.clear(wp["id"])
+
+    rp = vice.watch("counter", wtype="read")
+    stop = vice.cont(timeout=5.0)
+    assert stop.cp_id == rp["id"]
+    assert vice.u8("counter") == 5
+    vice.clear(rp["id"])
+
+    rwp = vice.watch(counter_addr, end=counter_addr, wtype="rw")
+    stop = vice.cont(timeout=5.0)
+    assert stop.cp_id == rwp["id"]
+    vice.clear_all()
+    assert vice.bps() == []
+
+    with pytest.raises(ViceError):
+        vice.bp("loop", cond="???")
+    assert vice.bps() == []
+
+    with pytest.raises(ValueError, match="condition too long"):
+        vice.bp("loop", cond="A == 1" + " && A == 1" * 30)
+    assert vice.bps() == []
+
+
+def test_collect_disasm_and_where(
+    vice: Vice,
+    clean_bps: None,
+    sample_prg: tuple[Path, Path],
+) -> None:
+    prg, lbl = sample_prg
+    vice.load_symbols(lbl, clear=True)
+    main_addr = vice.symbols.resolve("main")
+
+    vice.autostart(str(prg), run=True)
+    with vice.temp_bp("main"):
+        stop = vice.cont(timeout=5.0)
+        assert stop.pc == main_addr
+
+    rows = vice.collect(
+        "loop",
+        fn=lambda _v, s: s.regs["X"],
+        count=10,
+        until=lambda x: x == 3,
+        timeout=5.0,
+    )
+    assert rows == [0, 1, 2, 3]
+    assert vice.bps() == []
+
+    d_text = repr(vice.disasm(addr="loop", count=4))
+    assert "loop:" in d_text
+    assert "JSR" in d_text
+    assert "; helper" in d_text
+
+    w_text = repr(vice.where(disasm_lines=4))
+    assert "PC=" in w_text
+    assert "loop" in w_text
+    assert "FL=" in w_text
+    assert "01=" in w_text
+    assert "LIN=" in w_text
+    assert "CYC=" in w_text
