@@ -1,0 +1,148 @@
+"""Live integration tests against VICE x64sc Binary Monitor."""
+
+from __future__ import annotations
+
+import struct
+import time
+from pathlib import Path
+
+import pytest
+from vice_driver import Stop, Vice
+
+
+def _make_prg(load_addr: int, code: bytes) -> bytes:
+    return struct.pack("<H", load_addr) + code
+
+
+def test_introspection(vice: Vice) -> None:
+    assert len(vice.vice_version) >= 2
+    assert vice.vice_version[0] == 3
+    for bank in ("cpu", "ram", "rom", "io", "cart"):
+        assert bank in vice.banks
+    reg_names = {name for name, _ in vice.reg_meta.values()}
+    for name in ("PC", "A", "X", "Y", "SP", "00", "01", "FL", "LIN", "CYC"):
+        assert name in reg_names
+    assert len(vice.palette) == 16
+    assert all(len(rgb) == 3 for rgb in vice.palette)
+
+
+def test_memory_and_hexdump(vice: Vice) -> None:
+    payload = bytes(range(0x10, 0x30))
+    vice.poke(0xC000, payload, bank="cpu")
+    assert vice.mem(0xC000, len(payload), bank="cpu") == payload
+    assert vice.mem(0xC000, len(payload), bank="ram") == payload
+    assert vice.u8(0xC000) == 0x10
+    assert vice.u16(0xC000) == 0x1110
+
+    vice.poke(0xC020, 0xAB)
+    assert vice.u8(0xC020) == 0xAB
+
+    dump = vice.hexdump(0xC000, 32)
+    text = repr(dump)
+    assert "$c000:" in text
+    assert "10 11 12 13" in text
+
+
+def test_regs_and_set_reg(vice: Vice) -> None:
+    updated = vice.set_reg(a=0x42, x=0x11, y=0x22, pc=0xC000)
+    assert updated["A"] == 0x42
+    assert updated["X"] == 0x11
+    assert updated["Y"] == 0x22
+    assert updated["PC"] == 0xC000
+
+    regs = vice.regs()
+    assert regs["A"] == 0x42
+    assert regs["PC"] == 0xC000
+
+
+def test_step_next_stepout(vice: Vice) -> None:
+    # $C000: LDA #$05   (A9 05)
+    # $C002: JSR $C010  (20 10 C0)
+    # $C005: NOP        (EA)
+    # $C010: INX        (E8)
+    # $C011: RTS        (60)
+    main = bytes([0xA9, 0x05, 0x20, 0x10, 0xC0, 0xEA])
+    sub = bytes([0xE8, 0x60])
+    vice.poke(0xC000, main)
+    vice.poke(0xC010, sub)
+    vice.set_reg(pc=0xC000, a=0x00, x=0x00)
+
+    s1 = vice.step()
+    assert isinstance(s1, Stop)
+    assert s1.pc == 0xC002
+    assert vice.regs()["A"] == 0x05
+
+    s2 = vice.next()
+    assert s2.pc == 0xC005
+    assert vice.regs()["X"] == 0x01
+
+    vice.set_reg(pc=0xC002, x=0x00)
+    s3 = vice.step()
+    assert s3.pc == 0xC010
+    s4 = vice.stepout()
+    assert s4.pc == 0xC005
+    assert vice.regs()["X"] == 0x01
+
+
+def test_cont_timeout_and_resume_halt(vice: Vice) -> None:
+    # $C000: JMP $C000
+    vice.poke(0xC000, bytes([0x4C, 0x00, 0xC0]))
+    vice.set_reg(pc=0xC000)
+
+    with pytest.raises(TimeoutError):
+        vice.cont(timeout=0.15)
+    assert vice.regs()["PC"] == 0xC000
+
+    fut = vice.resume()
+    assert not fut.done()
+    with pytest.raises(TimeoutError):
+        vice.wait(timeout=0.1)
+    assert vice.regs()["PC"] == 0xC000
+
+    s = vice.halt()
+    assert isinstance(s, Stop)
+    assert s.pc == 0xC000
+
+    with vice.running():
+        time.sleep(0.05)
+    assert vice.regs()["PC"] == 0xC000
+
+
+def test_history_and_reset(vice: Vice) -> None:
+    vice.step(count=5)
+    hist = vice.history(count=5)
+    assert len(hist) >= 1
+    assert "regs" in hist[0]
+    assert "cycle" in hist[0]
+    assert "bytes" in hist[0]
+    assert "PC" in hist[0]["regs"]
+
+    s = vice.reset(hard=False)
+    assert isinstance(s, Stop)
+    assert 0 <= s.pc <= 0xFFFF
+
+
+def test_autostart_prg(vice: Vice, tmp_path: Path) -> None:
+    # BASIC stub at $0801: 10 SYS 2061 ($080D)
+    basic_stub = bytes(
+        [
+            0x0B,
+            0x08,  # next line pointer ($080B)
+            0x0A,
+            0x00,  # line number 10
+            0x9E,  # SYS token
+            *b"2061",
+            0x00,  # end of line
+            0x00,
+            0x00,  # end of BASIC program
+        ]
+    )
+    # Machine code at $080D: LDA #$77; STA $C050; JMP $0812
+    code = bytes([0xA9, 0x77, 0x8D, 0x50, 0xC0, 0x4C, 0x12, 0x08])
+    prg = tmp_path / "tiny.prg"
+    prg.write_bytes(_make_prg(0x0801, basic_stub + code))
+
+    vice.autostart(str(prg), run=True)
+    with vice.running():
+        time.sleep(0.5)
+    assert vice.u8(0xC050) == 0x77

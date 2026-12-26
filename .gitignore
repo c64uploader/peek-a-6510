@@ -1,0 +1,16 @@
+project-*.mdx
+project-*-log.md
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+*.pyo
+*.o
+*.prg
+*.lbl
+*.map
+*.dbg
+*.d64
+build/
+dist/
+*.egg-info/
