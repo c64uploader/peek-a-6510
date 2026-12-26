@@ -1,0 +1,192 @@
+"""Unit and live integration tests for screen capture, hardware decoders, input, and snapshots."""
+
+from __future__ import annotations
+
+import struct
+import time
+import zlib
+from pathlib import Path
+
+import pytest
+from vice_driver import (
+    Vice,
+    crop_display,
+    decode_screen_ram,
+    encode_indexed_png,
+    format_cia,
+    format_sid,
+    format_vic,
+)
+
+
+def _read_png_chunks(data: bytes) -> dict[bytes, bytes]:
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    pos = 8
+    chunks: dict[bytes, bytes] = {}
+    while pos < len(data):
+        (length,) = struct.unpack_from(">I", data, pos)
+        ctype = data[pos + 4 : pos + 8]
+        payload = data[pos + 8 : pos + 8 + length]
+        (crc,) = struct.unpack_from(">I", data, pos + 8 + length)
+        assert (zlib.crc32(data[pos + 4 : pos + 8 + length]) & 0xFFFFFFFF) == crc
+        chunks[ctype] = payload
+        pos += 12 + length
+    return chunks
+
+
+def test_decode_screen_ram() -> None:
+    buf = bytearray([0x20] * 1000)
+    # "HELLO 123!" in C64 screen codes
+    sample = bytes([8, 5, 12, 12, 15, 32, 49, 50, 51, 33])
+    buf[: len(sample)] = sample
+    # Reverse-video "A" on row 1
+    buf[40] = 0x81
+    text = decode_screen_ram(bytes(buf))
+    assert text == "HELLO 123!\nA"
+    assert decode_screen_ram(bytes(buf), lowercase=True) == "hello 123!\na"
+
+
+def test_crop_display_and_png_encoding() -> None:
+    dw, dh = 10, 8
+    pixels = bytes((y * dw + x) % 4 for y in range(dh) for x in range(dw))
+
+    full, fw, fh = crop_display(pixels, dw, dh, 2, 2, 4, 4, crop="full")
+    assert (fw, fh) == (10, 8)
+    assert full == pixels
+
+    inner, iw, ih = crop_display(pixels, dw, dh, 2, 2, 4, 4, crop="inner")
+    assert (iw, ih) == (4, 4)
+    assert inner[0] == pixels[2 * dw + 2]
+
+    vis, vw, vh = crop_display(pixels, dw, dh, 2, 2, 4, 4, crop="visible")
+    assert (vw, vh) == (10, 8)
+    assert vis == pixels
+
+    with pytest.raises(ValueError):
+        crop_display(pixels, dw, dh, 2, 2, 4, 4, crop="bogus")
+
+    palette = [(0, 0, 0), (255, 0, 0), (0, 255, 0), (0, 0, 255)]
+    png = encode_indexed_png(inner, iw, ih, palette)
+    chunks = _read_png_chunks(png)
+    w, h, bpp, color_type = struct.unpack_from(">IIBB", chunks[b"IHDR"], 0)
+    assert (w, h, bpp, color_type) == (4, 4, 8, 3)
+    assert len(chunks[b"PLTE"]) == 12
+    raw = zlib.decompress(chunks[b"IDAT"])
+    assert len(raw) == 4 * (1 + 4)
+    assert chunks[b"IEND"] == b""
+
+
+def test_format_vic_sid_cia() -> None:
+    vic_regs = bytearray(0x2F)
+    vic_regs[0x11] = 0x9B  # den=on, raster bit8=1
+    vic_regs[0x12] = 0x32  # raster=$132
+    vic_regs[0x15] = 0x01  # sprite 0 enabled
+    vic_regs[0x00] = 100
+    vic_regs[0x01] = 120
+    vic_regs[0x18] = 0x15  # screen $0400, char $1000
+    vic_regs[0x19] = 0x01  # RST
+    vic_regs[0x1A] = 0x01  # RST
+    vic_regs[0x20] = 0x0E
+    vic_regs[0x21] = 0x06
+    vic_regs[0x27] = 0x01
+    vic_text = format_vic(bytes(vic_regs), dd00=0x03)
+    assert "mode=text" in vic_text
+    assert "raster=$132(306)" in vic_text
+    assert "screen=$0400" in vic_text
+    assert "spr0: x=100 y=120 col=1(white)" in vic_text
+
+    sid_regs = bytearray(0x19)
+    sid_regs[0x04] = 0x21  # SAW + gate
+    sid_regs[0x18] = 0x1F  # LP + vol 15
+    sid_text = format_sid(bytes(sid_regs))
+    assert "vol=15" in sid_text
+    assert "filter=(LP)" in sid_text
+    assert "wave=SAW" in sid_text
+
+    cia1 = bytearray(0x10)
+    cia2 = bytearray(0x10)
+    cia1[0x0D] = 0x81
+    cia2[0x00] = 0x03
+    cia_text = format_cia(bytes(cia1), bytes(cia2))
+    assert "CIA1:" in cia_text and "ICR=$81" in cia_text
+    assert "CIA2:" in cia_text and "PA=$03" in cia_text
+
+
+def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
+    vice.reset(hard=True)
+    with vice.running():
+        time.sleep(0.6)
+
+    text = repr(vice.screen_text())
+    assert "READY." in text
+
+    for crop, expected_min in (
+        ("inner", (320, 200)),
+        ("visible", (320, 200)),
+        ("full", (320, 200)),
+    ):
+        out = vice.screenshot(tmp_path / f"shot_{crop}.png", crop=crop)
+        chunks = _read_png_chunks(out.read_bytes())
+        w, h, bpp, color_type = struct.unpack_from(">IIBB", chunks[b"IHDR"], 0)
+        assert (bpp, color_type) == (8, 3)
+        assert w >= expected_min[0] and h >= expected_min[1]
+        raw = zlib.decompress(chunks[b"IDAT"])
+        pixels = {b for row in range(h) for b in raw[row * (w + 1) + 1 : (row + 1) * (w + 1)]}
+        assert len(pixels) >= 2
+
+    saved = vice.mem(0x0400, 4, bank="ram")
+    try:
+        vice.poke(0x0400, bytes([3, 54, 52, 33]), bank="ram")  # "C64!"
+        assert "C64!" in repr(vice.screen_text())
+    finally:
+        vice.poke(0x0400, saved, bank="ram")
+
+
+def test_hw_decoders_preserve_irq_flags(vice: Vice) -> None:
+    with vice.running():
+        time.sleep(0.2)
+    d019_before = vice.u8(0xD019, bank="io", sidefx=False)
+    dc0d_before = vice.u8(0xDC0D, bank="io", sidefx=False)
+
+    assert "VIC-II:" in repr(vice.vic())
+    assert "SID:" in repr(vice.sid())
+    assert "CIA1:" in repr(vice.cia())
+
+    assert vice.u8(0xD019, bank="io", sidefx=False) == d019_before
+    assert vice.u8(0xDC0D, bank="io", sidefx=False) == dc0d_before
+
+
+def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
+    vice.reset(hard=True)
+    with vice.running():
+        time.sleep(0.6)
+
+    vice.keys("PRINT 1+1\n")
+    with vice.running():
+        time.sleep(0.4)
+    assert "\n 2\n" in repr(vice.screen_text())
+
+    vice.joy(1, 0x00)
+    with pytest.raises(ValueError):
+        vice.joy(3, 0)
+    with pytest.raises(ValueError):
+        vice.joy(1, 0x100)
+
+    snap = tmp_path / "state.vsf"
+    vice.poke(0xC090, 0x55)
+    vice.save_snapshot(snap)
+    vice.poke(0xC090, 0xAA)
+    assert vice.u8(0xC090) == 0xAA
+    pc = vice.load_snapshot(snap)
+    assert 0 <= pc <= 0xFFFF
+    assert vice.u8(0xC090) == 0x55
+
+    orig_speed = vice.resource("Speed")
+    assert isinstance(orig_speed, int)
+    try:
+        vice.set_resource("Speed", 200)
+        assert vice.resource("Speed") == 200
+        vice.set_resource("Speed", orig_speed)
+        assert vice.resource("Speed") == orig_speed
+    finally:
+        vice.set_resource("Speed", orig_speed)

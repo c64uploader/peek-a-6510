@@ -1,0 +1,102 @@
+"""C64 screen RAM decoding, display cropping, and stdlib-only indexed PNG encoding."""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from collections.abc import Sequence
+
+_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PUNCT_27_31 = "[£]↑←"
+
+
+def _screen_code_to_char(code: int, lowercase: bool) -> str:
+    c = code & 0x7F
+    if c == 0:
+        return "@"
+    if 1 <= c <= 26:
+        return chr((0x60 if lowercase else 0x40) + c)
+    if 27 <= c <= 31:
+        return _PUNCT_27_31[c - 27]
+    if 32 <= c <= 63:
+        return chr(c)
+    if lowercase and 65 <= c <= 90:
+        return chr(c)
+    return "."
+
+
+def decode_screen_ram(raw: bytes, lowercase: bool = False) -> str:
+    """Decode a 1000-byte (40x25) C64 screen RAM buffer to readable text lines."""
+    if len(raw) < 1000:
+        raise ValueError(f"Expected at least 1000 screen bytes, got {len(raw)}")
+    lines = [
+        "".join(_screen_code_to_char(b, lowercase) for b in raw[r * 40 : (r + 1) * 40]).rstrip()
+        for r in range(25)
+    ]
+    while lines and not lines[-1]:
+        lines.pop()
+    return "\n".join(lines)
+
+
+def crop_display(
+    pixels: bytes,
+    dw: int,
+    dh: int,
+    xo: int,
+    yo: int,
+    iw: int,
+    ih: int,
+    crop: str = "visible",
+) -> tuple[bytes, int, int]:
+    """Crop an indexed-8 DISPLAY_GET framebuffer to ``inner``, ``visible``, or ``full``."""
+    if crop == "full":
+        return pixels, dw, dh
+    if crop == "inner":
+        x0, y0, x1, y1 = max(0, xo), max(0, yo), min(dw, xo + iw), min(dh, yo + ih)
+    elif crop == "visible":
+        pad = 32
+        x0 = max(0, xo - pad)
+        y0 = max(0, yo - pad)
+        x1 = min(dw, xo + iw + pad)
+        y1 = min(dh, yo + ih + pad)
+    else:
+        raise ValueError(f"Unknown crop mode {crop!r}; expected 'inner', 'visible', or 'full'")
+    out = bytearray()
+    for y in range(y0, y1):
+        row_start = y * dw
+        out += pixels[row_start + x0 : row_start + x1]
+    return bytes(out), x1 - x0, y1 - y0
+
+
+def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(chunk_type)
+    crc = zlib.crc32(data, crc) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + chunk_type + data + struct.pack(">I", crc)
+
+
+def encode_indexed_png(
+    pixels: bytes,
+    width: int,
+    height: int,
+    palette: Sequence[tuple[int, int, int]],
+) -> bytes:
+    """Encode an 8-bit indexed-color image as PNG using only the Python standard library."""
+    if len(pixels) != width * height:
+        raise ValueError(f"Expected {width * height} pixels, got {len(pixels)}")
+    if not palette or len(palette) > 256:
+        raise ValueError(f"Palette must have 1..256 entries, got {len(palette)}")
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 3, 0, 0, 0)
+    plte = b"".join(struct.pack("BBB", r & 0xFF, g & 0xFF, b & 0xFF) for r, g, b in palette)
+    raw = bytearray()
+    for y in range(height):
+        raw.append(0)
+        start = y * width
+        raw += pixels[start : start + width]
+    idat = zlib.compress(bytes(raw), level=6)
+    return (
+        _PNG_SIGNATURE
+        + _png_chunk(b"IHDR", ihdr)
+        + _png_chunk(b"PLTE", plte)
+        + _png_chunk(b"IDAT", idat)
+        + _png_chunk(b"IEND", b"")
+    )

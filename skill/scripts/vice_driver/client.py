@@ -11,10 +11,12 @@ from collections.abc import Callable, Generator
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
+from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Self
 
 from .disasm import disasm_bytes
+from .hardware import format_cia, format_sid, format_vic
 from .protocol import (
     CMD_ADVANCE_INSTRUCTIONS,
     CMD_AUTOSTART,
@@ -25,8 +27,12 @@ from .protocol import (
     CMD_CHECKPOINT_TOGGLE,
     CMD_CONDITION_SET,
     CMD_CPUHISTORY_GET,
+    CMD_DISPLAY_GET,
+    CMD_DUMP,
     CMD_EXECUTE_UNTIL_RETURN,
     CMD_EXIT,
+    CMD_JOYPORT_SET,
+    CMD_KEYBOARD_FEED,
     CMD_MEM_GET,
     CMD_MEM_SET,
     CMD_PALETTE_GET,
@@ -36,6 +42,9 @@ from .protocol import (
     CMD_REGISTERS_GET,
     CMD_REGISTERS_SET,
     CMD_RESET,
+    CMD_RESOURCE_GET,
+    CMD_RESOURCE_SET,
+    CMD_UNDUMP,
     CMD_VICE_INFO,
     RESP_CHECKPOINT_INFO,
     RESP_JAM,
@@ -48,6 +57,7 @@ from .protocol import (
     decode_register_info,
     iter_sized_items,
 )
+from .screen import crop_display, decode_screen_ram, encode_indexed_png
 from .symbols import SymbolTable
 
 OP_LOAD = 0x01
@@ -816,6 +826,155 @@ class Vice:
         data = self.mem(pc, length, bank=bank, memspace=0)
         lines = disasm_bytes(data, pc, disasm_lines, symbols=self.symbols, highlight_pc=pc)
         return _Text("\n".join([header, *lines]))
+
+    def screen_text(self) -> _Text:
+        """Decode the active 40x25 C64 text screen respecting $DD00 bank and $D018 base."""
+        dd00 = self.u8(0xDD00, bank="io", sidefx=False)
+        d018 = self.u8(0xD018, bank="io", sidefx=False)
+        bank_base = (3 - (dd00 & 0x03)) * 0x4000
+        screen_addr = bank_base + ((d018 >> 4) & 0x0F) * 0x0400
+        lowercase = bool((d018 >> 1) & 0x01)
+        raw = self.mem(screen_addr, 1000, bank="ram", sidefx=False)
+        return _Text(decode_screen_ram(raw, lowercase=lowercase))
+
+    def screenshot(
+        self,
+        path: str | os.PathLike[str],
+        crop: Literal["visible", "inner", "full"] = "visible",
+    ) -> Path:
+        """Capture the current VICE display as an 8-bit indexed PNG file."""
+        self._check_not_running()
+        pkt, _ = self._conn.request(CMD_DISPLAY_GET, body=b"\x00\x00", cmd_name="DISPLAY_GET")
+        body = pkt.body
+        if len(body) < 17:
+            raise ValueError(f"DISPLAY_GET response too short: {len(body)} bytes")
+        info_len, dw, dh, xo, yo, iw, ih, _bpp = struct.unpack_from("<IHHHHHHB", body, 0)
+        buf_offset = 4 + info_len
+        (buf_len,) = struct.unpack_from("<I", body, buf_offset)
+        pixels = body[buf_offset + 4 : buf_offset + 4 + buf_len]
+        if len(pixels) < dw * dh:
+            # VICE 3.10 DISPLAY_GET can omit the last few border bytes.
+            pixels += b"\x00" * (dw * dh - len(pixels))
+        cropped, width, height = crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
+        out = Path(path)
+        out.write_bytes(encode_indexed_png(cropped, width, height, self.palette))
+        return out
+
+    def vic(self) -> _Text:
+        """Read and format VIC-II registers without side effects."""
+        vic_regs = self.mem(0xD000, 0x2F, bank="io", sidefx=False)
+        dd00 = self.u8(0xDD00, bank="io", sidefx=False)
+        return _Text(format_vic(vic_regs, dd00))
+
+    def sid(self) -> _Text:
+        """Read and format SID registers without side effects."""
+        return _Text(format_sid(self.mem(0xD400, 0x19, bank="io", sidefx=False)))
+
+    def cia(self) -> _Text:
+        """Read and format CIA1/CIA2 registers without acknowledging interrupts."""
+        cia1 = self.mem(0xDC00, 0x10, bank="io", sidefx=False)
+        cia2 = self.mem(0xDD00, 0x10, bank="io", sidefx=False)
+        return _Text(format_cia(cia1, cia2))
+
+    def keys(self, text: str | bytes) -> None:
+        """Queue keyboard input via KEYBOARD_FEED (0x72)."""
+        self._check_not_running()
+        if isinstance(text, str):
+            payload = text.replace("\n", "\r").upper().encode("ascii")
+        else:
+            payload = text
+        if not 1 <= len(payload) <= 255:
+            raise ValueError(f"keys payload length must be 1..255, got {len(payload)}")
+        body = struct.pack("<B", len(payload)) + payload
+        self._conn.request(CMD_KEYBOARD_FEED, body=body, cmd_name="KEYBOARD_FEED")
+
+    def joy(self, port: int, value: int) -> None:
+        """Set C64 joystick port 1 or 2 output mask (0..255) via JOYPORT_SET (0xa2)."""
+        self._check_not_running()
+        if port not in (1, 2):
+            raise ValueError(f"port must be 1 or 2, got {port}")
+        if not 0 <= value <= 0xFF:
+            raise ValueError(f"value must be 0..255, got {value}")
+        body = struct.pack("<HH", port - 1, value)
+        self._conn.request(CMD_JOYPORT_SET, body=body, cmd_name="JOYPORT_SET")
+
+    def save_snapshot(
+        self,
+        path: str | os.PathLike[str],
+        roms: bool = False,
+        disks: bool = False,
+    ) -> None:
+        """Write a VICE snapshot file via DUMP (0x41)."""
+        self._check_not_running()
+        encoded = os.fspath(path).encode("utf-8")
+        if len(encoded) > 255:
+            raise ValueError(f"snapshot path too long ({len(encoded)} bytes > 255)")
+        body = struct.pack("<BBB", 1 if roms else 0, 1 if disks else 0, len(encoded)) + encoded
+        self._conn.request(CMD_DUMP, body=body, cmd_name="DUMP")
+
+    def load_snapshot(self, path: str | os.PathLike[str]) -> int:
+        """Load a VICE snapshot file via UNDUMP (0x42), returning the new PC."""
+        self._check_not_running()
+        encoded = os.fspath(path).encode("utf-8")
+        if len(encoded) > 255:
+            raise ValueError(f"snapshot path too long ({len(encoded)} bytes > 255)")
+        body = struct.pack("<B", len(encoded)) + encoded
+        pkt, _ = self._conn.request(CMD_UNDUMP, body=body, cmd_name="UNDUMP")
+        if len(pkt.body) < 2:
+            raise ValueError("UNDUMP response too short")
+        (pc,) = struct.unpack_from("<H", pkt.body, 0)
+        with self._cond:
+            self._pc = pc
+            self._cached_regs["PC"] = pc
+            self._jammed = False
+        self.regs(memspace=0)
+        return pc
+
+    def resource(self, name: str) -> str | int:
+        """Read a VICE resource value (string or signed int)."""
+        self._check_not_running()
+        encoded = name.encode("utf-8")
+        if not 1 <= len(encoded) <= 255:
+            raise ValueError(f"resource name length must be 1..255, got {len(encoded)}")
+        pkt, _ = self._conn.request(
+            CMD_RESOURCE_GET,
+            body=struct.pack("<B", len(encoded)) + encoded,
+            cmd_name="RESOURCE_GET",
+        )
+        body = pkt.body
+        if len(body) < 2:
+            raise ValueError("RESOURCE_GET response too short")
+        res_type, val_len = body[0], body[1]
+        raw_val = body[2 : 2 + val_len]
+        if res_type == 0:
+            return raw_val.decode("utf-8", errors="replace")
+        if res_type == 1:
+            if val_len == 4:
+                return int(struct.unpack("<i", raw_val)[0])
+            return int.from_bytes(raw_val, "little", signed=True)
+        raise ValueError(f"Unknown resource type {res_type}")
+
+    def set_resource(self, name: str, value: str | int) -> None:
+        """Set a VICE resource value (string or int)."""
+        self._check_not_running()
+        name_bytes = name.encode("utf-8")
+        if not 1 <= len(name_bytes) <= 255:
+            raise ValueError(f"resource name length must be 1..255, got {len(name_bytes)}")
+        if isinstance(value, str):
+            res_type = 0
+            val_bytes = value.encode("utf-8")
+        else:
+            res_type = 1
+            val_bytes = struct.pack("<i", value)
+        if not 1 <= len(val_bytes) <= 255:
+            raise ValueError(f"resource value length must be 1..255, got {len(val_bytes)}")
+        body = (
+            struct.pack("<BB", res_type, len(name_bytes))
+            + name_bytes
+            + struct.pack("<B", len(val_bytes))
+            + val_bytes
+        )
+        self._conn.request(CMD_RESOURCE_SET, body=body, cmd_name="RESOURCE_SET")
 
     def regs(self, memspace: int = 0) -> dict[str, int]:
         """Read CPU registers for `memspace` (default 0 = main 6510 CPU)."""

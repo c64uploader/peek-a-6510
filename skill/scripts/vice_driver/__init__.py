@@ -10,7 +10,23 @@ from __future__ import annotations
 
 from .client import Stop, Vice, _Text
 from .disasm import disasm_bytes, disasm_one
+from .hardware import format_cia, format_sid, format_vic
 from .protocol import ViceError
+from .screen import crop_display, decode_screen_ram, encode_indexed_png
 from .symbols import SymbolTable
 
-__all__ = ["Stop", "SymbolTable", "Vice", "ViceError", "_Text", "disasm_bytes", "disasm_one"]
+__all__ = [
+    "Stop",
+    "SymbolTable",
+    "Vice",
+    "ViceError",
+    "_Text",
+    "crop_display",
+    "decode_screen_ram",
+    "disasm_bytes",
+    "disasm_one",
+    "encode_indexed_png",
+    "format_cia",
+    "format_sid",
+    "format_vic",
+]
