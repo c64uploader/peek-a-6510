@@ -519,8 +519,18 @@ class Vice:
         encoded = os.fspath(path).encode("utf-8")
         if len(encoded) > 255:
             raise ValueError(f"autostart path too long ({len(encoded)} bytes > 255)")
+        with self._cond:
+            seq = self._stop_seq
         body = struct.pack("<BHB", 1 if run else 0, file_index, len(encoded)) + encoded
         self._conn.request(CMD_AUTOSTART, body=body, cmd_name="AUTOSTART")
+        # CMD_AUTOSTART leaves VICE running; re-pause so the next command doesn't trap mid-boot.
+        with self._cond:
+            resumed = self._cond.wait_for(
+                lambda: not self._paused or self._conn.closed,
+                timeout=0.5,
+            )
+        if resumed and not self._conn.closed:
+            self._pause_and_sync(seq)
 
     def load_prg(self, path: str | os.PathLike[str]) -> int:
         """Load a C64 PRG directly into RAM and return its 16-bit load address."""
