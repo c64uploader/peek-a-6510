@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 from vice_driver import (
+    JOY_FIRE,
+    JOY_LEFT,
     Vice,
     crop_display,
     decode_screen_ram,
@@ -167,6 +169,11 @@ def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
     assert "\n 2\n" in repr(vice.screen_text())
 
     vice.joy(1, 0x00)
+    vice.joy(2, "up", "fire")
+    vice.joy(2, JOY_LEFT | JOY_FIRE)
+    vice.joy(2)
+    with pytest.raises(ValueError):
+        vice.joy(2, "diagonal")
     with pytest.raises(ValueError):
         vice.joy(3, 0)
     with pytest.raises(ValueError):

@@ -37,6 +37,9 @@ def test_memory_and_hexdump(vice: Vice) -> None:
     vice.poke(0xC020, 0xAB)
     assert vice.u8(0xC020) == 0xAB
 
+    vice.poke(0xC021, [0xA9, 0x05, 0x60])
+    assert vice.mem(0xC021, 3) == bytes([0xA9, 0x05, 0x60])
+
     dump = vice.hexdump(0xC000, 32)
     text = repr(dump)
     assert "$c000:" in text
@@ -107,19 +110,32 @@ def test_cont_timeout_and_resume_halt(vice: Vice) -> None:
         time.sleep(0.05)
     assert vice.regs()["PC"] == 0xC000
 
+    stopped = vice.run(0.05)
+    assert stopped.reason == "halted"
+    assert stopped.pc == 0xC000
+    assert "A=$" in repr(stopped)
+
 
 def test_history_and_reset(vice: Vice) -> None:
     vice.step(count=5)
-    hist = vice.history(count=5)
-    assert len(hist) >= 1
-    assert "regs" in hist[0]
-    assert "cycle" in hist[0]
-    assert "bytes" in hist[0]
-    assert "PC" in hist[0]["regs"]
+    hist = repr(vice.history(count=5))
+    lines = hist.splitlines()
+    assert len(lines) >= 1
+    assert lines[0].startswith("$")
+    assert "cyc=" in lines[0]
+    assert "A=" in lines[0]
 
     s = vice.reset(hard=False)
     assert isinstance(s, Stop)
     assert 0 <= s.pc <= 0xFFFF
+
+
+def test_load_prg_direct(vice: Vice, tmp_path: Path) -> None:
+    payload = bytes([0xA9, 0x42, 0x60])
+    prg = tmp_path / "direct.prg"
+    prg.write_bytes(_make_prg(0xC100, payload))
+    assert vice.load_prg(prg) == 0xC100
+    assert vice.mem(0xC100, 3, bank="ram") == payload
 
 
 def test_autostart_prg(vice: Vice, tmp_path: Path) -> None:

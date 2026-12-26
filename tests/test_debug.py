@@ -178,9 +178,15 @@ def test_checkpoints_symbols_cond_watch_trace(
     vice.autostart(str(prg), run=True)
 
     bp_main = vice.bp("main")
+    listed = {cp["id"]: cp for cp in vice.bps()}
+    assert listed[bp_main["id"]]["kind"] == "exec"
+    assert "main" in listed[bp_main["id"]]["addr"]
     stop = vice.cont(timeout=5.0)
     assert stop.pc == main_addr
     assert stop.cp_id == bp_main["id"]
+    assert stop.sym == "main"
+    assert "(main)" in repr(stop)
+    assert "A=$" in repr(stop)
     vice.clear(bp_main["id"])
 
     bp_cond = vice.bp("loop", cond="X == $03")
@@ -196,8 +202,13 @@ def test_checkpoints_symbols_cond_watch_trace(
 
     tp = vice.tracepoint("helper")
     assert tp["stop"] is False
+    listed = {cp["id"]: cp for cp in vice.bps()}
+    assert listed[tp["id"]]["kind"] == "trace"
+    assert "helper" in listed[tp["id"]]["addr"]
 
     wp = vice.watch("counter", wtype="write")
+    listed = {cp["id"]: cp for cp in vice.bps()}
+    assert listed[wp["id"]]["kind"] == "write"
     stop = vice.cont(timeout=5.0)
     assert stop.cp_id == wp["id"]
     vice.clear(wp["id"])

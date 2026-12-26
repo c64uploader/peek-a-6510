@@ -7,7 +7,7 @@ import os
 import struct
 import threading
 import time
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Iterable
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
@@ -15,7 +15,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Self
 
-from .disasm import disasm_bytes
+from .disasm import disasm_bytes, disasm_one
 from .hardware import format_cia, format_sid, format_vic
 from .protocol import (
     CMD_ADVANCE_INSTRUCTIONS,
@@ -68,6 +68,25 @@ WATCH_OPS: dict[str, int] = {
     "write": OP_STORE,
     "rw": OP_LOAD | OP_STORE,
 }
+_CP_KINDS: dict[int, str] = {
+    OP_EXEC: "exec",
+    OP_LOAD: "read",
+    OP_STORE: "write",
+    OP_LOAD | OP_STORE: "rw",
+}
+
+JOY_UP = 0x01
+JOY_DOWN = 0x02
+JOY_LEFT = 0x04
+JOY_RIGHT = 0x08
+JOY_FIRE = 0x10
+_JOY_NAMES: dict[str, int] = {
+    "up": JOY_UP,
+    "down": JOY_DOWN,
+    "left": JOY_LEFT,
+    "right": JOY_RIGHT,
+    "fire": JOY_FIRE,
+}
 
 
 class _Text(str):
@@ -87,14 +106,20 @@ class Stop:
     cp_id: int | None = None
     jammed: bool = False
     exited: bool = False
+    sym: str | None = None
 
     def __repr__(self) -> str:
         if self.exited:
             return "Stop(exited)"
+        pc_str = f"${self.pc:04x} ({self.sym})" if self.sym else f"${self.pc:04x}"
         if self.jammed:
-            return f"Stop(jammed, pc=${self.pc:04x})"
+            return f"Stop(jammed, pc={pc_str})"
         head = f"{self.reason}={self.cp_id}" if self.cp_id is not None else self.reason
-        return f"Stop({head}, pc=${self.pc:04x})"
+        regs_part = " ".join(
+            f"{k}=${self.regs[k]:02x}" for k in ("A", "X", "Y", "SP") if k in self.regs
+        )
+        suffix = f", {regs_part}" if regs_part else ""
+        return f"Stop({head}, pc={pc_str}{suffix})"
 
 
 class Vice:
@@ -220,13 +245,14 @@ class Vice:
             exited = self._exited
             pc = self._pc
             regs = dict(self._cached_regs)
+        sym = self.symbols.name_for(pc)
         if exited:
-            return Stop(reason="exited", pc=pc, regs=regs, exited=True)
+            return Stop(reason="exited", pc=pc, regs=regs, exited=True, sym=sym)
         if jammed:
-            return Stop(reason="jammed", pc=pc, regs=regs, jammed=True)
+            return Stop(reason="jammed", pc=pc, regs=regs, jammed=True, sym=sym)
         if cp_id is not None:
-            return Stop(reason="cp", pc=pc, regs=regs, cp_id=cp_id)
-        return Stop(reason=fallback_reason, pc=pc, regs=regs)
+            return Stop(reason="cp", pc=pc, regs=regs, cp_id=cp_id, sym=sym)
+        return Stop(reason=fallback_reason, pc=pc, regs=regs, sym=sym)
 
     def _check_not_running(self) -> None:
         if self._cont_fut is not None:
@@ -350,6 +376,13 @@ class Vice:
         if disconnected:
             raise ConnectionError("VICE closed connection while running")
         return self._make_stop("halted")
+
+    def run(self, seconds: float) -> Stop:
+        """Resume for up to `seconds`, returning early on stop or halting cleanly."""
+        try:
+            return self.cont(timeout=seconds)
+        except TimeoutError:
+            return self._make_stop("halted")
 
     def resume(self) -> Future[Stop]:
         """Resume execution asynchronously and return a Future[Stop].
@@ -489,6 +522,15 @@ class Vice:
         body = struct.pack("<BHB", 1 if run else 0, file_index, len(encoded)) + encoded
         self._conn.request(CMD_AUTOSTART, body=body, cmd_name="AUTOSTART")
 
+    def load_prg(self, path: str | os.PathLike[str]) -> int:
+        """Load a C64 PRG directly into RAM and return its 16-bit load address."""
+        data = Path(path).read_bytes()
+        if len(data) < 3:
+            raise ValueError(f"PRG file too short ({len(data)} bytes)")
+        (load_addr,) = struct.unpack_from("<H", data, 0)
+        self.poke(load_addr, data[2:], bank="ram")
+        return load_addr
+
     def quit(self) -> None:
         """Ask VICE to exit cleanly and close the connection."""
         with contextlib.suppress(ConnectionError, OSError):
@@ -622,15 +664,29 @@ class Vice:
             with contextlib.suppress(Exception):
                 self.clear(cp["id"])
 
+    def _fmt_addr(self, addr: int) -> str:
+        sym = self.symbols.name_for(addr)
+        return f"${addr:04x} ({sym})" if sym else f"${addr:04x}"
+
     def bps(self) -> list[dict[str, Any]]:
-        """List all checkpoints."""
+        """List all checkpoints with readable ``addr`` and ``kind`` fields."""
         self._check_not_running()
         _, intermediates = self._conn.request(CMD_CHECKPOINT_LIST, cmd_name="CHECKPOINT_LIST")
-        return [
-            decode_checkpoint_info(p.body)
-            for p in intermediates
-            if p.resp_type == RESP_CHECKPOINT_INFO
-        ]
+        out: list[dict[str, Any]] = []
+        for p in intermediates:
+            if p.resp_type != RESP_CHECKPOINT_INFO:
+                continue
+            info = decode_checkpoint_info(p.body)
+            info["kind"] = (
+                "trace" if not info["stop"] else _CP_KINDS.get(info["op"], f"0x{info['op']:02x}")
+            )
+            info["addr"] = (
+                self._fmt_addr(info["start"])
+                if info["start"] == info["end"]
+                else f"{self._fmt_addr(info['start'])}-{self._fmt_addr(info['end'])}"
+            )
+            out.append(info)
+        return out
 
     def toggle(self, cp_id: int, enabled: bool) -> None:
         """Enable or disable a checkpoint by ID."""
@@ -723,7 +779,7 @@ class Vice:
     def poke(
         self,
         addr: int | str,
-        data: bytes | bytearray | int,
+        data: int | bytes | bytearray | Iterable[int],
         bank: str | int = "cpu",
         memspace: int = 0,
         sidefx: bool = False,
@@ -888,11 +944,22 @@ class Vice:
         body = struct.pack("<B", len(payload)) + payload
         self._conn.request(CMD_KEYBOARD_FEED, body=body, cmd_name="KEYBOARD_FEED")
 
-    def joy(self, port: int, value: int) -> None:
-        """Set C64 joystick port 1 or 2 output mask (0..255) via JOYPORT_SET (0xa2)."""
+    def joy(self, port: int, *inputs: int | str) -> None:
+        """Set C64 joystick port 1 or 2 via direction names or bitmasks (empty = release)."""
         self._check_not_running()
         if port not in (1, 2):
             raise ValueError(f"port must be 1 or 2, got {port}")
+        value = 0
+        for item in inputs:
+            if isinstance(item, int):
+                value |= item
+            else:
+                bit = _JOY_NAMES.get(item.lower())
+                if bit is None:
+                    raise ValueError(
+                        f"Unknown joystick input {item!r}; expected one of {list(_JOY_NAMES)}"
+                    )
+                value |= bit
         if not 0 <= value <= 0xFF:
             raise ValueError(f"value must be 0..255, got {value}")
         body = struct.pack("<HH", port - 1, value)
@@ -1019,8 +1086,8 @@ class Vice:
                     self._pc = mapped["PC"]
         return mapped
 
-    def history(self, count: int = 20, memspace: int = 0) -> list[dict[str, Any]]:
-        """Return up to `count` recent CPU execution history entries."""
+    def history(self, count: int = 20, memspace: int = 0) -> _Text:
+        """Return formatted disassembly lines for up to `count` recent CPU instructions."""
         self._check_not_running()
         if count < 1:
             raise ValueError(f"count must be >= 1, got {count}")
@@ -1028,10 +1095,10 @@ class Vice:
         pkt, _ = self._conn.request(CMD_CPUHISTORY_GET, body=body, cmd_name="CPUHISTORY_GET")
         buf = pkt.body
         if len(buf) < 4:
-            return []
+            return _Text("")
         (entry_count,) = struct.unpack_from("<I", buf, 0)
         pos = 4
-        entries: list[dict[str, Any]] = []
+        lines: list[str] = []
         for _ in range(entry_count):
             if pos >= len(buf):
                 break
@@ -1053,12 +1120,17 @@ class Vice:
             instr_len = buf[rpos]
             rpos += 1
             instr = buf[rpos : rpos + instr_len]
-            entries.append(
-                {
-                    "regs": self._map_regs(raw_regs),
-                    "cycle": cycle,
-                    "bytes": instr,
-                }
+            r = self._map_regs(raw_regs)
+            pc = r.get("PC", 0)
+            if instr:
+                text, size = disasm_one(instr, 0, pc, symbols=self.symbols)
+                raw_hex = " ".join(f"{b:02x}" for b in instr[:size])
+            else:
+                text, raw_hex = "", ""
+            lines.append(
+                f"${pc:04x}  {raw_hex:<8}  {text:<18}  "
+                f"A={r.get('A', 0):02x} X={r.get('X', 0):02x} "
+                f"Y={r.get('Y', 0):02x} SP={r.get('SP', 0):02x}  cyc={cycle}"
             )
             pos = item_end
-        return entries
+        return _Text("\n".join(lines))

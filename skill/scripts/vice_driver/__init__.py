@@ -8,7 +8,7 @@ Usage (in pysess):
 
 from __future__ import annotations
 
-from .client import Stop, Vice, _Text
+from .client import JOY_DOWN, JOY_FIRE, JOY_LEFT, JOY_RIGHT, JOY_UP, Stop, Vice, _Text
 from .disasm import disasm_bytes, disasm_one
 from .hardware import format_cia, format_sid, format_vic
 from .protocol import ViceError
@@ -16,6 +16,11 @@ from .screen import crop_display, decode_screen_ram, encode_indexed_png
 from .symbols import SymbolTable
 
 __all__ = [
+    "JOY_DOWN",
+    "JOY_FIRE",
+    "JOY_LEFT",
+    "JOY_RIGHT",
+    "JOY_UP",
     "Stop",
     "SymbolTable",
     "Vice",

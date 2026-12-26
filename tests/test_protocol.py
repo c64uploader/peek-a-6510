@@ -9,7 +9,7 @@ import time
 from unittest.mock import patch
 
 import pytest
-from vice_driver import Vice
+from vice_driver import SymbolTable, Vice
 from vice_driver.protocol import (
     API_VERSION,
     CMD_CHECKPOINT_LIST,
@@ -216,6 +216,7 @@ def _make_bare_vice(conn: Connection | None = None) -> Vice:
     v._cont_fut = None
     v.reg_meta = {}
     v._reg_name_to_id = {}
+    v.symbols = SymbolTable()
     if conn is not None:
         v._conn = conn
     return v
