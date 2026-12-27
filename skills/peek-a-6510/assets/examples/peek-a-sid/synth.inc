@@ -254,18 +254,19 @@ update_voice:
     beq @freq_ready             ; already at target
 
     ; Arithmetic shift right TMP1:TMP0 by V_GLIDE,x bits
+    ; (high byte stays in A: these loops run on every voice of a gliding chord)
     ldy V_GLIDE,x
-@glide_shift:
     lda TMP1
+@glide_shift:
     cmp #$80                    ; carry = sign bit
-    ror TMP1
+    ror a
     ror TMP0
     dey
     bne @glide_shift
+    sta TMP1
 
     ; Guarantee minimum step of +1 or -1 so glide never stalls short of target
-    lda TMP0
-    ora TMP1
+    ora TMP0
     bne @add_step
     ; diff was non-zero but shifted to 0 -> step by +/-1 based on original sign
     sec
@@ -301,20 +302,15 @@ update_voice:
 
 @freq_ready:
     ; Apply signed 8-bit detune (V_DETUNE,x)
+    ldy #0                      ; Y = sign extension
     lda V_DETUNE,x
-    sta TMP0
-    lda #0
-    bit TMP0
     bpl :+
-    lda #$ff
-:   sta TMP1
-
-    clc
-    lda V_FREQ_LO,x
-    adc TMP0
+    dey
+:   clc
+    adc V_FREQ_LO,x
     sta TMP2
-    lda V_FREQ_HI,x
-    adc TMP1
+    tya
+    adc V_FREQ_HI,x
     sta TMP3
 
     ; Optional Prophet-5 Poly-Mod -> Voice 0 pitch
@@ -348,15 +344,15 @@ update_voice:
     bit TMP0
     bpl :+
     lda #$ff
-:   sta TMP1
-
-    ; Scale by V_PWM_DEPTH,x (shift left depth bits)
+:
+    ; Scale by V_PWM_DEPTH,x (shift left depth bits, high byte in A)
     ldy V_PWM_DEPTH,x
 @pwm_scale:
     asl TMP0
-    rol TMP1
+    rol a
     dey
     bne @pwm_scale
+    sta TMP1
 
     clc
     lda V_PW_LO,x

@@ -208,6 +208,133 @@ def run_lab(
     return passed
 
 
+PAL_HZ = 985248
+# VICE's "Joyport I/O simulation" device drives $DC01 with raw, active-low levels.
+# Port 1 fire shares bit 4 with SPACE, so it exercises the real CIA1 keyboard path.
+SPACE_UP, SPACE_DOWN = 0x1F, 0x0F
+
+
+def measure_volume(wav: Path, start: float, seconds: float) -> tuple[float, float]:
+    """Return (mean dB, max dB) of one section of a WAV."""
+    log = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}",
+         "-i", str(wav), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stderr
+    levels = [re.search(rf"{name}_volume:\s*(-?[\d.]+)\s*dB", log) for name in ("mean", "max")]
+    if None in levels:
+        raise RuntimeError(f"no volume measured in {wav} at {start:.3f} s")
+    return float(levels[0].group(1)), float(levels[1].group(1))
+
+
+def verify_switcher(output: Path, chip: int = 1) -> bool:
+    """Build PATCH=0 and verify every SPACE-driven patch change in headless VICE."""
+    source = Path(__file__).resolve().parent
+    output.mkdir(parents=True, exist_ok=True)
+    prg = output / "peek_a_sid.prg"
+    lbl = output / "peek_a_sid.lbl"
+    wav = output / f"switcher-{'8580' if chip else '6581'}.wav"
+    subprocess.run(
+        ["cl65", "-g", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
+         "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
+        cwd=source,
+        check=True,
+    )
+
+    expected = (
+        "1: MOOG OBERHEIM UNISON",
+        "2: ODYSSEY VCS3 S+H",
+        "3: NOTCH PHASER PAD",
+        "4: 303 ACID 6581 DRIVE",
+        "5: PROPHET POLYMOD",
+        "6: RINGMOD GLASS BELLS",
+        "7: ANALOG DRUM LAB",
+    )
+    rows: list[dict[str, object]] = []
+    v = vd.Vice.launch(
+        headless=True,
+        warp=False,
+        sound=str(wav),
+        extra_args=("-sidmodel", str(chip), "-controlport1device", "37"),
+    )
+
+    def check_title(index: int, when: str) -> None:
+        # Until SPACE_UP is set, the simulated port holds all keys down, SHIFT+C= included,
+        # so boot may end up in the lowercase charset.
+        lines = str(v.screen_text()).upper().splitlines()
+        if expected[index % 7] not in lines[12] or "PRESS SPACE FOR NEXT PATCH" not in lines[13]:
+            raise RuntimeError(f"{when}: expected {expected[index % 7]!r}, got {lines[12:14]!r}")
+
+    def press(index: int, phase: int) -> None:
+        """Bounce, hold for over a second, release: must advance exactly one patch."""
+        v.until("poll_space", cond=f"@cpu:$0020 == ${phase:02x}", timeout=20)
+        v.joy(1, SPACE_DOWN)
+        v.step_frames(1)
+        v.joy(1, SPACE_UP)
+        v.step_frames(1)
+        v.joy(1, SPACE_DOWN)
+        v.step_frames(60)
+        check_title(index + 1, "while held")
+        v.joy(1, SPACE_UP)
+        v.step_frames(10)
+        check_title(index + 1, "after release")
+
+    try:
+        v.joy(1, SPACE_UP)
+        v.load_symbols(str(lbl), clear=True)
+        v.autostart(str(prg))
+        v.until("main_loop", timeout=20)
+        for index in range(8):
+            check_title(index, "before measuring")
+            begin = v._cpu_cycle()
+            # 250 ticks cover at least one note step of every patch.
+            tick = v.perf("synth_tick", count=250, timeout=60)
+            period = v.perf("irq_200hz", "irq_200hz", count=50, timeout=60)
+            rows.append({
+                "title": expected[index % 7],
+                "start": begin / PAL_HZ,
+                "seconds": (v._cpu_cycle() - begin) / PAL_HZ,
+                "synth_tick_max": tick.max,
+                "irq_period_min": period.min,
+                "irq_period_max": period.max,
+            })
+            if index < 7:
+                # Include tick phases just after a TICK_LO wrap (0..19).
+                press(index, (100, 5, 200, 10, 18, 0, 30)[index])
+        # The driver's KEYBOARD_FEED path must work too.
+        v.keys(" ")
+        v.step_frames(10)
+        check_title(8, "after keys(' ')")
+        end = v._cpu_cycle() / PAL_HZ
+    finally:
+        v.quit()
+
+    # Autostart boots in warp, which is not recorded: align the WAV by its end instead.
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    offset = float(probe.stdout) - end
+    for row in rows:
+        row["start"] += offset
+        row["mean_db"], row["max_db"] = measure_volume(wav, row["start"], row["seconds"])
+        row["passed"] = (
+            row["synth_tick_max"] < 2000
+            and row["irq_period_max"] < 4914 * 1.5  # a missed IRQ doubles the period
+            and row["mean_db"] > -35.0
+            and row["max_db"] < 0
+        )
+        print(json.dumps(row, sort_keys=True))
+    passed = all(row["passed"] for row in rows)
+    (output / f"{wav.stem}.json").write_text(json.dumps(rows, indent=2) + "\n")
+    print(f"switcher {'8580' if chip else '6581'}: {'passed' if passed else 'FAILED'}")
+    return passed
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("prg", type=Path, nargs="?")
@@ -233,6 +360,11 @@ def main() -> None:
         choices=range(1, 8),
         help="build and record selected patches on both chips",
     )
+    ap.add_argument(
+        "--switcher",
+        action="store_true",
+        help="verify the default PATCH=0 SPACE-bar patch switcher",
+    )
     ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid_lab"))
     args = ap.parse_args()
 
@@ -242,6 +374,8 @@ def main() -> None:
         raise SystemExit(0 if run_lab(args.out, args.seconds, (5, 6, 7)) else 1)
     if args.patches:
         raise SystemExit(0 if run_lab(args.out, args.seconds, tuple(args.patches)) else 1)
+    if args.switcher:
+        raise SystemExit(0 if verify_switcher(args.out, args.chip) else 1)
     if args.prg is None or args.lbl is None or args.wav is None:
         ap.error("prg, lbl, and --wav are required unless --lab is used")
 
