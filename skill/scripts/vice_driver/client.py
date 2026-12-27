@@ -8,8 +8,10 @@ import shutil
 import socket
 import struct
 import subprocess
+import tempfile
 import threading
 import time
+import weakref
 from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
@@ -186,6 +188,79 @@ class Stop:
         return f"Stop({head}, pc={pc_str}{suffix})"
 
 
+def _unlink_quiet(path: Path) -> None:
+    with contextlib.suppress(OSError):
+        path.unlink()
+
+
+class Snapshot:
+    """Reusable temp-file VICE snapshot handle and rollback context manager."""
+
+    def __init__(
+        self,
+        vice: Vice,
+        path: Path,
+        cycle: int,
+        pc: int,
+        lin: int,
+        cyc: int,
+    ) -> None:
+        self._vice_ref = weakref.ref(vice)
+        self.path = path
+        self.cycle = cycle
+        self.pc = pc
+        self.lin = lin
+        self.cyc = cyc
+        self._closed = False
+        self._finalizer = weakref.finalize(self, _unlink_quiet, path)
+
+    def __repr__(self) -> str:
+        return (
+            f"Snapshot(pc=${self.pc:04x}, LIN={self.lin:03d} CYC={self.cyc:03d}, cyc={self.cycle})"
+        )
+
+    def restore(self) -> Stop:
+        """Restore VICE state from this snapshot, halting first if running."""
+        if self._closed or not self._finalizer.alive:
+            raise RuntimeError("Snapshot is closed")
+        vice = self._vice_ref()
+        if vice is None or vice._conn.closed:
+            raise RuntimeError("Vice connection is closed")
+        with vice._cond:
+            is_running = not vice._paused
+        if is_running:
+            vice.halt()
+        vice.load_snapshot(self.path)
+        vice._restored_cycle = self.cycle
+        return vice._make_stop("snapshot")
+
+    def close(self) -> None:
+        """Delete the temp snapshot file and detach it from its Vice client."""
+        if self._closed:
+            return
+        self._closed = True
+        self._finalizer()
+        vice = self._vice_ref()
+        if vice is not None:
+            with contextlib.suppress(ValueError):
+                vice._snapshots.remove(self)
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> Literal[False]:
+        try:
+            self.restore()
+        finally:
+            self.close()
+        return False
+
+
 class Vice:
     """Persistent client for VICE's Binary Monitor v2 over TCP."""
 
@@ -212,6 +287,8 @@ class Vice:
         self.palette: list[tuple[int, int, int]] = []
         self._frame_geom: tuple[int, int] | None = None
         self._proc: subprocess.Popen[bytes] | None = None
+        self._snapshots: list[Snapshot] = []
+        self._restored_cycle: int | None = None
         self.symbols = SymbolTable()
 
         self._conn = Connection(
@@ -319,6 +396,8 @@ class Vice:
             with contextlib.suppress(ConnectionError, OSError):
                 self._conn.request(CMD_QUIT, cmd_name="QUIT", timeout=2.0)
         self._conn.close()
+        for snap in list(getattr(self, "_snapshots", ())):
+            snap.close()
         with self._cond:
             self._cond.notify_all()
         self._reap_proc()
@@ -356,11 +435,13 @@ class Vice:
                     self._pc = pc
                     self._cached_regs["PC"] = pc
                 self._paused = True
+                self._restored_cycle = None
                 self._stop_seq += 1
                 self._cond.notify_all()
             elif pkt.resp_type == RESP_RESUMED:
                 self._paused = False
                 self._jammed = False
+                self._restored_cycle = None
                 self._last_cp_id = None
                 self._cond.notify_all()
             elif pkt.resp_type == RESP_JAM:
@@ -1371,8 +1452,116 @@ class Vice:
             self._pc = pc
             self._cached_regs["PC"] = pc
             self._jammed = False
+            self._restored_cycle = None
         self.regs(memspace=0)
         return pc
+
+    def snapshot(self) -> Snapshot:
+        """Capture current state to a temp ``.vsf`` handle / rollback context manager."""
+        self._check_not_running()
+        fd, raw_path = tempfile.mkstemp(prefix="vice_snap_", suffix=".vsf")
+        os.close(fd)
+        path = Path(raw_path)
+        try:
+            self.save_snapshot(path)
+        except BaseException:
+            _unlink_quiet(path)
+            raise
+        regs = self.regs(memspace=0)
+        cycle = self._restored_cycle if self._restored_cycle is not None else self._cpu_cycle()
+        snap = Snapshot(
+            self,
+            path,
+            cycle=cycle,
+            pc=regs.get("PC", 0),
+            lin=regs.get("LIN", 0),
+            cyc=regs.get("CYC", 0),
+        )
+        self._snapshots.append(snap)
+        if len(self._snapshots) > 16:
+            del self._snapshots[:-16]
+        return snap
+
+    def step_back(self, count: int = 1, snapshot: Snapshot | None = None) -> Stop:
+        """Reverse-step ``count`` instructions via snapshot restore + deterministic replay."""
+        self._check_not_running()
+        if count < 1:
+            raise ValueError(f"count must be >= 1, got {count}")
+        # VICE returns history oldest->newest and does not clear it on UNDUMP;
+        # walk backwards keeping strictly decreasing cycles to follow the active timeline.
+        entries = self._read_history(max(count * 4, 256))
+        chain: list[int] = []
+        for _regs, cyc, _instr in reversed(entries):
+            if not chain or cyc < chain[-1]:
+                chain.append(cyc)
+                if len(chain) > count:
+                    break
+        if len(chain) <= count:
+            raise RuntimeError(
+                f"Cannot step back {count} instructions: only {max(0, len(chain) - 1)} in history"
+            )
+        target_cyc = chain[count]
+        if snapshot is not None:
+            if snapshot.cycle > target_cyc:
+                raise RuntimeError(
+                    f"Snapshot cycle {snapshot.cycle} is after target cycle {target_cyc}"
+                )
+            snap = snapshot
+        else:
+            candidates = [s for s in self._snapshots if not s._closed and s.cycle <= target_cyc]
+            if not candidates:
+                raise RuntimeError(
+                    f"No snapshot predates target cycle {target_cyc}; call v.snapshot() first"
+                )
+            snap = max(candidates, key=lambda s: s.cycle)
+        snap.restore()
+        cur_cyc = snap.cycle
+        while cur_cyc < target_cyc:
+            delta = target_cyc - cur_cyc
+            k = max(1, delta // 64) if delta > 128 else 1
+            self.step(k)
+            cur_cyc = self._cpu_cycle()
+        if cur_cyc != target_cyc:
+            raise RuntimeError(f"Replay overshot target cycle {target_cyc} (landed at {cur_cyc})")
+        return self._make_stop("step_back")
+
+    def bisect(
+        self,
+        bad_fn: Callable[[Self], Any],
+        frames: int = 60,
+        timeout: float | None = 10.0,
+    ) -> tuple[int, Snapshot] | None:
+        """Binary-search up to ``frames`` frames for the first frame where ``bad_fn(self)`` holds.
+
+        Returns ``(first_bad_frame, snapshot_at_prev_frame)`` or ``None`` if still good.
+        """
+        self._check_not_running()
+        if frames < 1:
+            raise ValueError(f"frames must be >= 1, got {frames}")
+        deadline = None if timeout is None else time.monotonic() + timeout
+        s_lo = self.snapshot()
+        if bad_fn(self):
+            return 0, s_lo
+        self.step_frames(frames, timeout=self._remaining(deadline))
+        if not bad_fn(self):
+            s_lo.restore()
+            s_lo.close()
+            return None
+        lo, hi = 0, frames
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            s_lo.restore()
+            self.step_frames(mid - lo, timeout=self._remaining(deadline))
+            if bad_fn(self):
+                hi = mid
+            else:
+                new_lo = self.snapshot()
+                s_lo.close()
+                s_lo = new_lo
+                lo = mid
+        s_lo.restore()
+        self.step_frames(1, timeout=self._remaining(deadline))
+        return hi, s_lo
 
     def resource(self, name: str) -> str | int:
         """Read a VICE resource value (string or signed int)."""

@@ -378,7 +378,8 @@ def test_trace_multiloc_collect_and_reload(
     assert load_addr == 0x0801
     assert vice.regs()["PC"] == vice.symbols.resolve("main")
 
-    # NOP NOP NOP INX NOP
+    # NOP NOP NOP INX NOP (avoid PAL badlines)
+    vice.until_raster(10)
     vice.poke(0xC020, bytes([0xEA, 0xEA, 0xEA, 0xE8, 0xEA]))
     vice.set_reg(pc=0xC020, x=0x00)
     collapsed = repr(vice.trace(count=5, collapse=True)).splitlines()
@@ -445,3 +446,104 @@ def test_until_hits_raster_step_frames_and_watch_collect(
     sf = vice.step_frames(2, timeout=5.0)
     assert sf.regs["LIN"] == start_lin
     assert vice.bps() == []
+
+
+def test_snapshot_step_back_and_bisect(
+    vice: Vice,
+    clean_bps: None,
+    sample_prg: tuple[Path, Path],
+) -> None:
+    prg, lbl = sample_prg
+    vice.load_prg(prg, symbols=lbl, run_at="main")
+    vice.until("loop")
+
+    # Reusable Snapshot handle
+    s = vice.snapshot()
+    assert repr(s).startswith("Snapshot(pc=$")
+    snap_path = s.path
+    assert snap_path.exists()
+    saved_pc = vice.regs()["PC"]
+    vice.poke(0xC091, 0x42)
+    vice.step(5)
+    assert vice.u8(0xC091) == 0x42
+    stop = s.restore()
+    assert stop.reason == "snapshot"
+    assert stop.pc == saved_pc
+    assert vice.u8(0xC091) != 0x42
+
+    # step_back(count=...) lands on exact prior PC and register state
+    pc0 = vice.regs()["PC"]
+    x0 = vice.regs()["X"]
+    vice.step(1)
+    pc1 = vice.regs()["PC"]
+    vice.step(2)
+    assert vice.regs()["PC"] != pc1
+    back = vice.step_back(2)
+    assert back.reason == "step_back"
+    assert back.pc == pc1
+    back0 = vice.step_back(1)
+    assert back0.pc == pc0
+    assert back0.regs["X"] == x0
+    with pytest.raises(ValueError, match="count"):
+        vice.step_back(0)
+    s.close()
+    assert not snap_path.exists()
+
+    # snapshot() immediately after restore() must preserve the restored cycle, not stale history
+    s1 = vice.snapshot()
+    vice.step(10)
+    s1.restore()
+    s2 = vice.snapshot()
+    assert s2.cycle == s1.cycle
+    vice.step(3)
+    target_pc = vice.regs()["PC"]
+    vice.step(2)
+    back_s2 = vice.step_back(2, snapshot=s2)
+    assert back_s2.pc == target_pc
+    s1.close()
+    s2.close()
+
+    # step_back() across a >128-cycle gap exercises delta // 64 replay leaps
+    vice.poke(0xC060, [0xEA] * 80 + [0x4C, 0x60, 0xC0])
+    vice.set_reg(pc=0xC060)
+    s_far = vice.snapshot()
+    vice.step(75)
+    pc_75 = vice.regs()["PC"]
+    vice.step(1)
+    back_far = vice.step_back(1, snapshot=s_far)
+    assert back_far.pc == pc_75
+    s_far.close()
+
+    # Rollback context manager restores even after exception + deletes temp file
+    vice.poke(0xC092, 0x11)
+    ctx_path: Path | None = None
+    with pytest.raises(RuntimeError, match="boom"), vice.snapshot() as ctx_snap:
+        ctx_path = ctx_snap.path
+        assert ctx_path.exists()
+        vice.poke(0xC092, 0x99)
+        raise RuntimeError("boom")
+    assert ctx_path is not None and not ctx_path.exists()
+    assert vice.u8(0xC092) == 0x11
+
+    # O(log N) bisect finds exact failing frame k and returns snapshot at k-1
+    # Minimal frame counter incremented on rasterline 100 in a loop at $c050:
+    # wait via normal execution? Even simpler: IRQ-free ROM-friendly check using
+    # a tiny raster-line-driven loop already running on C64!
+    vice.reset(hard=True)
+    vice.step_frames(1)
+    # Count frame transitions using VICE's built-in software jiffy clock ($00a2)
+    vice.poke(0x00A2, 0x00)
+    target_jiffy = 4
+    result = vice.bisect(lambda v: v.u8(0x00A2) >= target_jiffy, frames=10, timeout=10.0)
+    assert result is not None
+    bad_frame, s_prev = result
+    assert bad_frame >= 1
+    assert vice.u8(0x00A2) >= target_jiffy
+    s_prev.restore()
+    assert vice.u8(0x00A2) < target_jiffy
+    s_prev.close()
+
+    # When bad_fn never triggers, bisect returns None and restores start state
+    vice.poke(0x00A2, 0x00)
+    assert vice.bisect(lambda v: v.u8(0x00A2) == 0xFF, frames=3, timeout=10.0) is None
+    assert vice.u8(0x00A2) == 0x00

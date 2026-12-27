@@ -56,6 +56,9 @@ v.find([0x8D, 0x16, 0xD0], start=0x0800, end=0x2000)
 v.poke(0xC000, [0xA9, 0x05, 0x60]); v.set_reg(a=0x01, pc="start")
 v.keys("PRINT 1+1\n"); v.joy(2)             # empty = release
 v.save_snapshot("/tmp/s.vsf"); v.load_snapshot("/tmp/s.vsf")
+with v.snapshot(): v.step_frames(1)         # temp rollback handle (or s = v.snapshot(); s.restore())
+bad_f, s_prev = v.bisect(lambda v: v.u8("err") != 0, frames=60)  # O(log N) first bad frame
+v.step_back(2)                              # reverse-step from latest snapshot <= target cycle
 ```
 
 ### Batch / CI
@@ -75,7 +78,7 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 | Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `reload(cmd, prg, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` (`symbols[name]`, `name in symbols`) |
 | Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0, kind="exec")` |
 | Memory / CPU | `mem(addr, length, bank="cpu", memspace=0, sidefx=False)`, `poke(addr, data, ...)`, `find(pattern, start=0, end=0xFFFF, ...)`, `u8(addr, ...)`, `u16(addr, ...)`, `hexdump(addr, length=64, ...)`, `regs(memspace=0)`, `set_reg(memspace=0, **values)`, `disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)`, `trace(count=10, step_over=False, collapse=True)`, `history(count=20, memspace=0)`, `where(disasm_lines=6, bank="cpu")` |
-| HW / I/O / state | `screen_text()`, `frame(crop="visible")` (`Frame`: `.raster_row(line)`, `.pixel(x, y)`), `frame_diff(prev, crop="visible")`, `raster_map(margin=32, lines=None)`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
+| HW / I/O / state | `screen_text()`, `frame(crop="visible")` (`Frame`: `.raster_row(line)`, `.pixel(x, y)`), `frame_diff(prev, crop="visible")`, `raster_map(margin=32, lines=None)`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `snapshot()`, `step_back(count=1, snapshot=None)`, `bisect(bad_fn, frames=60, timeout=10.0)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
 
 ## 4. Toolchains
 
