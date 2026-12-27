@@ -1,6 +1,6 @@
 # C64 Open Borders (PAL 6569)
 
-Verified live on `x64sc` (PAL 6569). Working full example: [../examples/open_borders.s](../examples/open_borders.s).
+Verified live on `x64sc` (PAL 6569). Working full example: [open_borders.s](../assets/examples/open-borders/open_borders.s).
 
 External ground truth: see [sources.md](./sources.md) (`Bauer §3.8.1`, `VICE-testprogs/VICII/`).
 
@@ -75,7 +75,7 @@ Inside `51..247`, badlines stall the CPU until `CYC=55` (too late for `STX $D016
   - After line `145` (runs on `146`, `&7=2`): `$D011 = $19` (`YSCROLL=1`, skips `147..151`)
   - After line `151` (runs on `152`, `&7=0`): `$D011 = $1F` (`YSCROLL=7`, skips `152..157`)
   - After line `157` (runs on `158`, `&7=6`): `$D011 = $1B` (`YSCROLL=3`, restores cleanly)
-- Note: [../examples/open_borders.s](../examples/open_borders.s) enters `open_lines` at `(140, 52)` (writes `$C0` at cyc `55`, `$C8` at cyc `59`) and stays locked at `CYC=52` on every line `140..162`.
+- Note: [open_borders.s](../assets/examples/open-borders/open_borders.s) enters `open_lines` at `(140, 52)` (writes `$C0` at cyc `55`, `$C8` at cyc `59`) and stays locked at `CYC=52` on every line `140..162`.
 
 ## 5. Right-Border Sprite Quirks (PAL 6569, Verified Live in `x64sc`)
 
@@ -90,11 +90,11 @@ Two distinct effects occur as sprites approach the right border (`Bauer §3.6.3`
 - **Cycle-58 `X >= 356` (`$164`) quirk:** Cycles `55–56` check `MxE` (`$D015`) + `SPR_Y == RASTER` for DMA; cycle `58` turns sprite *display* on. For `X <= 355`, row 0 starts on `SPR_Y + 1`. For `X >= 356`, display turns on *before* the beam reaches `X`, triggering **1 scanline early** and shifting out **`$FF` (byte 0) + `IDLE_BYTE` (`$3FFF`, byte 1)**.
 - **Workarounds:**
   - Single sprite (`spr2–7`): keep `SPR_Y` constant, blank row 20 (`$00`), mask the premature line with `BG0` color on `VIC_SPRx_CL`, restore next line (`0` cycle drift).
-  - All 8 sprites simultaneously: keep horizontal range **`X <= 330`** so even `spr0` never smears (as in [../examples/open_borders.s](../examples/open_borders.s)).
+  - All 8 sprites simultaneously: keep horizontal range **`X <= 330`** so even `spr0` never smears (as in [open_borders.s](../assets/examples/open-borders/open_borders.s)).
 
 ## 6. All-Borders with All 8 Sprites (`DEC/INC $D016` + CIA1 Self-Sync)
 
-Implemented and verified in [../examples/open_borders.s](../examples/open_borders.s) (`0` bad frames over `L020..L282`):
+Implemented and verified in [open_borders.s](../assets/examples/open-borders/open_borders.s) (`0` bad frames over `L020..L282`):
 - **Sideborders with `0..8` active sprites:** `STX/STA $D016` blocks on Sprites `0–1`. Instead, execute **`DEC $D016` (`$C8→$C7`) at `CYC=050`** followed by **`INC $D016` (`$C7→$C8`) at `CYC=056`**. `DEC` writes `$C7` at `55` (opens right border); `INC` finishes after sprite DMA (writes `$C8` before `CYC=17`, opening left border).
 - **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**. After `DEC/INC $D016` and `$D011` update, compute `lda #SYNC_CONST; sec; sbc $dc04; lsr; bcc @even` (`bcc`, **not** `bcs`, gives exact monotonic 1-cycle parity!) and branch into a 16-NOP slide.
 - **Badline suppression across `48..247`:** toggle `$D011` between `$1F` (`YSCROLL=7`) and `$1A` (`YSCROLL=2`) only when `(L+1) & 7` is `0` or `4` (matches neither old nor new `YSCROLL`).

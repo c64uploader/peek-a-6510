@@ -1,5 +1,5 @@
 [project]
-name = "c64agent"
+name = "peek-a-6510"
 version = "0.1.0"
 description = "VICE Binary Monitor Python driver and agent skill for Commodore 64 development."
 requires-python = ">=3.12"
@@ -13,7 +13,7 @@ dev = [
 ]
 
 [tool.pytest.ini_options]
-pythonpath = ["skill/scripts"]
+pythonpath = ["skills/peek-a-6510/scripts"]
 testpaths = ["tests"]
 
 [tool.ruff]
@@ -24,4 +24,4 @@ target-version = "py312"
 select = ["E", "W", "F", "I", "UP", "B", "SIM"]
 
 [tool.ty.environment]
-root = ["skill/scripts"]
+root = ["skills/peek-a-6510/scripts"]

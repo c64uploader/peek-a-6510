@@ -1,9 +1,12 @@
 ---
-name: c64-vice-debugging
-description: "Build, run, inspect, and debug Commodore 64 programs interactively in VICE (x64sc) from pysess."
+name: peek-a-6510
+description: "Build, run, inspect, and debug Commodore 64 software in VICE (x64sc). Use for 6510 assembly, raster and VIC-II effects, cycle-accurate debugging, screenshots, or C64 hardware inspection."
+license: Apache-2.0
 ---
 
-# C64 VICE Debugging
+# Peek-a-6510
+
+The interactive workflows below use [pysess](https://github.com/tsaarni/pysess) for persistent Python sessions.
 
 ## 1. Start & connect
 
@@ -21,7 +24,7 @@ pysess exec vice -c 'v = vd.Vice("127.0.0.1:6502")'
 
 ### Boot & inspect
 ```bash
-cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg <skill-dir>/examples/hello.s
+cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg <skill-dir>/assets/examples/hello/hello.s
 pysess exec vice -t 15 -c 'v.load_symbols("/tmp/hello.lbl", clear=True); v.autostart("/tmp/hello.prg"); v.until("loop")'
 pysess exec vice -c 'v.where()'
 pysess exec vice -c 'v.screen_text()'

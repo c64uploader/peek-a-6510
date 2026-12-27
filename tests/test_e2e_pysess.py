@@ -1,4 +1,4 @@
-"""End-to-end test driving x64sc from a real pysess session following skill/SKILL.md."""
+"""End-to-end test driving x64sc following the Peek-a-6510 skill."""
 
 from __future__ import annotations
 
@@ -39,8 +39,9 @@ def test_e2e_pysess_workflow(tmp_path: Path) -> None:
         pytest.skip("x64sc, cl65, and pysess are required for e2e test")
 
     repo_root = Path(__file__).resolve().parent.parent
-    skill_scripts = repo_root / "skill" / "scripts"
-    hello_s = repo_root / "skill" / "examples" / "hello.s"
+    skill_root = repo_root / "skills" / "peek-a-6510"
+    skill_scripts = skill_root / "scripts"
+    hello_s = skill_root / "assets" / "examples" / "hello" / "hello.s"
     prg = tmp_path / "hello.prg"
     lbl = tmp_path / "hello.lbl"
     shot = tmp_path / "hello.png"
