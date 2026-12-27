@@ -20,6 +20,14 @@ class SymbolTable:
     def __len__(self) -> int:
         return len(self._by_name)
 
+    def __getitem__(self, name: str) -> int:
+        return self.resolve(name)
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        return name.strip().lstrip(".") in self._by_name
+
     def clear(self) -> None:
         self._by_name.clear()
         self._by_addr.clear()

@@ -71,11 +71,11 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 | Group | Methods |
 |---|---|
-| Run | `launch(headless=True, warp=True, port=0, extra_args=(), binary="x64sc", timeout=10.0)`, `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `running()`, `paused()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
-| Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `reload(cmd, prg, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` |
-| Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0)` |
+| Run | `launch(headless=True, warp=True, port=0, extra_args=(), binary="x64sc", timeout=10.0)`, `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `running()`, `paused()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, hits=1, timeout=5.0)`, `until_raster(line, cyc=None, hits=1, timeout=5.0)`, `step_frames(n=1, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
+| Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `reload(cmd, prg, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` (`symbols[name]`, `name in symbols`) |
+| Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0, kind="exec")` |
 | Memory / CPU | `mem(addr, length, bank="cpu", memspace=0, sidefx=False)`, `poke(addr, data, ...)`, `find(pattern, start=0, end=0xFFFF, ...)`, `u8(addr, ...)`, `u16(addr, ...)`, `hexdump(addr, length=64, ...)`, `regs(memspace=0)`, `set_reg(memspace=0, **values)`, `disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)`, `trace(count=10, step_over=False, collapse=True)`, `history(count=20, memspace=0)`, `where(disasm_lines=6, bank="cpu")` |
-| HW / I/O / state | `screen_text()`, `frame(crop="visible")`, `frame_diff(prev, crop="visible")`, `raster_map(margin=32)`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
+| HW / I/O / state | `screen_text()`, `frame(crop="visible")` (`Frame`: `.raster_row(line)`, `.pixel(x, y)`), `frame_diff(prev, crop="visible")`, `raster_map(margin=32, lines=None)`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
 
 ## 4. Toolchains
 
@@ -94,6 +94,8 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 - `$01` banking: `cpu` (default) follows 6510 mapping; use `ram` under ROM/I/O, `io` for VIC/SID/CIA, `rom` for ROM.
 - `mem()`, `u8()`, `u16()`, `vic()`, `sid()`, and `cia()` default to `sidefx=False` so `$D019`/`$DC0D` IRQs are not cleared.
 - VICE 3.10: `WarpMode` is missing—use `resource("Speed")` / `set_resource("Speed", ...)`.
+- VICE monitor conditions have no operator precedence: parenthesize compound expressions (e.g. `(RL == $8c) && (CY >= $10)`).
+- Write watchpoints stop *after* the store (`PC` = next instruction; write-only I/O like SID cannot be read back).
 - macOS: `x64sc` needs `~/.config/vice` and loopback TCP (outside the default sandbox).
 
 ## 6. References

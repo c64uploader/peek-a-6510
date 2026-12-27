@@ -105,6 +105,12 @@ def test_symbol_table_parse_and_resolve(tmp_path: Path) -> None:
     assert st.resolve("0x0900") == 0x0900
     assert st.resolve("main") == 0x080D
     assert st.resolve(".main") == 0x080D
+    assert st["main"] == 0x080D
+    assert st[".main"] == 0x080D
+    assert "main" in st
+    assert ".main" in st
+    assert "missing" not in st
+    assert 0x080D not in st
     assert st.resolve("drive_fn") == 0x1000
     assert st.resolve("helper") == 0x0900
     assert st.name_for(0x080D) == "main"
@@ -384,3 +390,58 @@ def test_trace_multiloc_collect_and_reload(
     vice.set_reg(pc=0xC020, x=0x00)
     expanded = repr(vice.trace(count=5, collapse=False)).splitlines()
     assert len(expanded) == 5
+
+
+def test_until_hits_raster_step_frames_and_watch_collect(
+    vice: Vice,
+    clean_bps: None,
+    sample_prg: tuple[Path, Path],
+) -> None:
+    prg, lbl = sample_prg
+    vice.load_prg(prg, symbols=lbl, run_at="main")
+
+    with pytest.raises(ValueError, match="hits"):
+        vice.until("loop", hits=0)
+    stop = vice.until("loop", hits=3, timeout=5.0)
+    assert stop.pc == vice.symbols["loop"]
+    assert stop.regs["X"] == 2
+    assert vice.bps() == []
+
+    vice.set_reg(pc="main")
+    with pytest.raises(ValueError, match="kind"):
+        vice.collect("counter", ("counter",), count=1, kind="bad")  # ty: ignore[invalid-argument-type]
+    writes = vice.collect("counter", ("sym", "counter"), count=3, kind="write", timeout=5.0)
+    assert len(writes) == 3
+    assert [r[1] for r in writes] == [0, 1, 2]
+    assert vice.bps() == []
+
+    # I/O write watchpoint on $d016 (post-store PC; register readable)
+    vice.poke(
+        0xC040,
+        [0xA9, 0xC0, 0x8D, 0x16, 0xD0, 0xA9, 0xC8, 0x8D, 0x16, 0xD0, 0x4C, 0x40, 0xC0],
+    )
+    vice.set_reg(pc=0xC040)
+    io_writes = vice.collect(0xD016, ("A", "$d016"), count=2, kind="write", timeout=5.0)
+    assert io_writes == [(0xC0, 0xC0), (0xC8, 0xC8)]
+    assert vice.bps() == []
+
+    with pytest.raises(ValueError, match="line"):
+        vice.until_raster(-1)
+    with pytest.raises(ValueError, match="cyc"):
+        vice.until_raster(100, cyc=-1)
+    with pytest.raises(ValueError, match="hits"):
+        vice.until_raster(100, hits=0)
+    with pytest.raises(ValueError, match="n must be"):
+        vice.step_frames(0)
+
+    s1 = vice.until_raster(120, timeout=5.0)
+    assert s1.regs["LIN"] == 120
+    s2 = vice.until_raster(140, cyc=20, timeout=5.0)
+    assert s2.regs["LIN"] == 140
+    assert s2.regs["CYC"] >= 20
+    assert vice.bps() == []
+
+    start_lin = vice.regs()["LIN"]
+    sf = vice.step_frames(2, timeout=5.0)
+    assert sf.regs["LIN"] == start_lin
+    assert vice.bps() == []

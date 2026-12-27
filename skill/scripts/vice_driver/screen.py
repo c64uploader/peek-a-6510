@@ -4,12 +4,48 @@ from __future__ import annotations
 
 import struct
 import zlib
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 
 from .hardware import _COLOR_NAMES
 
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PUNCT_27_31 = "[£]↑←"
+
+
+@dataclass(frozen=True, slots=True)
+class Frame:
+    """Indexed-8 display frame with crop origin in full VIC raster coordinates."""
+
+    pixels: bytes
+    width: int
+    height: int
+    x0: int = 0
+    y0: int = 0
+
+    def __iter__(self) -> Iterator[bytes | int]:
+        yield self.pixels
+        yield self.width
+        yield self.height
+
+    def __repr__(self) -> str:
+        return f"Frame({self.width}x{self.height}, origin=({self.x0}, {self.y0}))"
+
+    def raster_row(self, line: int) -> bytes:
+        """Return one row of palette indices for VIC-II rasterline ``line``."""
+        y = line - self.y0
+        if not 0 <= y < self.height:
+            raise IndexError(
+                f"Rasterline {line} outside frame range [{self.y0}, {self.y0 + self.height})"
+            )
+        start = y * self.width
+        return self.pixels[start : start + self.width]
+
+    def pixel(self, x: int, y: int) -> int:
+        """Return the palette index at crop-local coordinates ``(x, y)``."""
+        if not (0 <= x < self.width and 0 <= y < self.height):
+            raise IndexError(f"Pixel ({x}, {y}) outside {self.width}x{self.height} frame")
+        return self.pixels[y * self.width + x]
 
 
 def _screen_code_to_char(code: int, lowercase: bool) -> str:
@@ -40,6 +76,30 @@ def decode_screen_ram(raw: bytes, lowercase: bool = False) -> str:
     return "\n".join(lines)
 
 
+def _crop_bounds(
+    dw: int,
+    dh: int,
+    xo: int,
+    yo: int,
+    iw: int,
+    ih: int,
+    crop: str = "visible",
+) -> tuple[int, int, int, int]:
+    if crop == "full":
+        return 0, 0, dw, dh
+    if crop == "inner":
+        return max(0, xo), max(0, yo), min(dw, xo + iw), min(dh, yo + ih)
+    if crop == "visible":
+        pad = 32
+        return (
+            max(0, xo - pad),
+            max(0, yo - pad),
+            min(dw, xo + iw + pad),
+            min(dh, yo + ih + pad),
+        )
+    raise ValueError(f"Unknown crop mode {crop!r}; expected 'inner', 'visible', or 'full'")
+
+
 def crop_display(
     pixels: bytes,
     dw: int,
@@ -51,18 +111,9 @@ def crop_display(
     crop: str = "visible",
 ) -> tuple[bytes, int, int]:
     """Crop an indexed-8 DISPLAY_GET framebuffer to ``inner``, ``visible``, or ``full``."""
+    x0, y0, x1, y1 = _crop_bounds(dw, dh, xo, yo, iw, ih, crop=crop)
     if crop == "full":
         return pixels, dw, dh
-    if crop == "inner":
-        x0, y0, x1, y1 = max(0, xo), max(0, yo), min(dw, xo + iw), min(dh, yo + ih)
-    elif crop == "visible":
-        pad = 32
-        x0 = max(0, xo - pad)
-        y0 = max(0, yo - pad)
-        x1 = min(dw, xo + iw + pad)
-        y1 = min(dh, yo + ih + pad)
-    else:
-        raise ValueError(f"Unknown crop mode {crop!r}; expected 'inner', 'visible', or 'full'")
     out = bytearray()
     for y in range(y0, y1):
         row_start = y * dw
@@ -87,12 +138,20 @@ def format_raster_map(
     iw: int,
     ih: int,
     margin: int = 32,
+    lines: tuple[int, int] | None = None,
 ) -> str:
     """Compress visible scanlines into run-length bands keyed by VIC raster line."""
     if margin < 0:
         raise ValueError(f"margin must be >= 0, got {margin}")
-    y0 = max(0, yo - margin)
-    y1 = min(dh, yo + ih + margin)
+    if lines is not None:
+        start_line, end_line = lines
+        if start_line > end_line:
+            raise ValueError(f"lines start {start_line} exceeds end {end_line}")
+        y0 = max(0, start_line)
+        y1 = min(dh, end_line + 1)
+    else:
+        y0 = max(0, yo - margin)
+        y1 = min(dh, yo + ih + margin)
     x0 = max(0, xo - margin)
     x1 = min(dw, xo + iw + margin)
     ix0 = max(x0, xo)
@@ -112,11 +171,11 @@ def format_raster_map(
             bands[-1] = (bands[-1][0], y, summary)
         else:
             bands.append((y, y, summary))
-    lines = []
+    out_lines: list[str] = []
     for start, end, summary in bands:
         label = f"L{start:03d}" if start == end else f"L{start:03d}-L{end:03d}"
-        lines.append(f"{label:<9} {summary}")
-    return "\n".join(lines)
+        out_lines.append(f"{label:<9} {summary}")
+    return "\n".join(out_lines)
 
 
 def diff_frames(before: bytes, after: bytes, width: int, height: int) -> str:

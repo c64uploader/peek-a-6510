@@ -11,6 +11,7 @@ import pytest
 from vice_driver import (
     JOY_FIRE,
     JOY_LEFT,
+    Frame,
     Vice,
     crop_display,
     decode_screen_ram,
@@ -108,6 +109,26 @@ def test_format_raster_map() -> None:
     with pytest.raises(ValueError):
         format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, margin=-1)
 
+    sliced = format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, lines=(2, 3))
+    assert sliced == "L002-L003 L=ltblue S=blue R=ltblue"
+    with pytest.raises(ValueError, match="exceeds"):
+        format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, lines=(5, 2))
+
+    frame = Frame(bytes(range(12)), 4, 3, x0=104, y0=19)
+    assert repr(frame) == "Frame(4x3, origin=(104, 19))"
+    fp, fw, fh = frame
+    assert (fp, fw, fh) == (bytes(range(12)), 4, 3)
+    assert frame.raster_row(20) == bytes([4, 5, 6, 7])
+    assert frame.pixel(2, 1) == 6
+    with pytest.raises(IndexError):
+        frame.raster_row(18)
+    with pytest.raises(IndexError):
+        frame.raster_row(22)
+    with pytest.raises(IndexError):
+        frame.pixel(4, 0)
+    with pytest.raises(IndexError):
+        frame.pixel(0, 3)
+
     f1 = bytes([0] * 16)
     f2 = bytearray(f1)
     f2[5] = 1
@@ -185,12 +206,21 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
         ("visible", (320, 200)),
         ("full", (320, 200)),
     ):
-        fpix, fw, fh = vice.frame(crop=crop)
+        frame = vice.frame(crop=crop)
+        assert isinstance(frame, Frame)
+        assert repr(frame).startswith(f"Frame({frame.width}x{frame.height}, origin=(")
+        fpix, fw, fh = frame.pixels, frame.width, frame.height
         assert len(fpix) == fw * fh
         assert all(0 <= b <= 15 for b in fpix)
         assert len(set(fpix)) >= 2
         if crop == "inner":
             assert (fw, fh) == (320, 200)
+            assert (frame.x0, frame.y0) == (136, 51)
+        elif crop == "full":
+            assert (frame.x0, frame.y0) == (0, 0)
+        else:
+            assert (frame.x0, frame.y0) == (104, 19)
+            assert len(frame.raster_row(100)) == fw
         out = vice.screenshot(tmp_path / f"shot_{crop}.png", crop=crop)
         chunks = _read_png_chunks(out.read_bytes())
         w, h, bpp, color_type = struct.unpack_from(">IIBB", chunks[b"IHDR"], 0)
@@ -203,6 +233,8 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
     rmap = repr(vice.raster_map())
     assert "border=" in rmap
     assert "L=" in rmap and "S=" in rmap and "R=" in rmap
+    rmap_slice = repr(vice.raster_map(lines=(100, 105))).splitlines()
+    assert rmap_slice[0].startswith("L100")
 
     prev = vice.frame(crop="visible")
     assert repr(vice.frame_diff(prev, crop="visible")) == "identical"

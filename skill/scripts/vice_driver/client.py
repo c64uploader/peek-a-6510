@@ -61,6 +61,8 @@ from .protocol import (
     iter_sized_items,
 )
 from .screen import (
+    Frame,
+    _crop_bounds,
     crop_display,
     decode_screen_ram,
     diff_frames,
@@ -903,15 +905,76 @@ class Vice:
         for cp in self.bps():
             self.clear(cp["id"])
 
+    def _remaining(self, deadline: float | None) -> float | None:
+        return None if deadline is None else deadline - time.monotonic()
+
+    def _hit_raster_cond(self, cond: str, deadline: float | None, desc: str) -> Stop:
+        cp = self._set_checkpoint(0x0000, 0xFFFF, OP_EXEC, stop=True, cond=cond, temp=False)
+        try:
+            remaining = self._remaining(deadline)
+            if remaining is not None and remaining <= 0:
+                raise TimeoutError(f"{desc} timed out")
+            return self.cont(timeout=remaining)
+        finally:
+            with contextlib.suppress(Exception):
+                self.clear(cp["id"])
+
     def until(
         self,
         loc: int | str,
         cond: str | None = None,
+        hits: int = 1,
         timeout: float | None = 5.0,
     ) -> Stop:
-        """Run until hitting ``loc`` via a temporary breakpoint."""
+        """Run until hitting ``loc`` via a temporary breakpoint (``hits`` times)."""
+        if hits < 1:
+            raise ValueError(f"hits must be >= 1, got {hits}")
+        deadline = None if timeout is None else time.monotonic() + timeout
         with self.temp_bp(loc, cond=cond):
-            return self.cont(timeout=timeout)
+            stop: Stop | None = None
+            for _ in range(hits):
+                remaining = self._remaining(deadline)
+                if remaining is not None and remaining <= 0:
+                    raise TimeoutError(f"until({loc!r}) timed out after {timeout}s")
+                stop = self.cont(timeout=remaining)
+            assert stop is not None
+            return stop
+
+    def until_raster(
+        self,
+        line: int,
+        cyc: int | None = None,
+        hits: int = 1,
+        timeout: float | None = 5.0,
+    ) -> Stop:
+        """Run until reaching VIC-II rasterline ``line`` (and optional cycle ``cyc``)."""
+        if line < 0:
+            raise ValueError(f"line must be >= 0, got {line}")
+        if cyc is not None and cyc < 0:
+            raise ValueError(f"cyc must be >= 0, got {cyc}")
+        if hits < 1:
+            raise ValueError(f"hits must be >= 1, got {hits}")
+        # VICE monitor conditions have no operator precedence; parenthesize both sides.
+        cond = f"RL == ${line:x}" if cyc is None else f"(RL == ${line:x}) && (CY >= ${cyc:x})"
+        hop_cond = f"RL != ${line:x}"
+        deadline = None if timeout is None else time.monotonic() + timeout
+        stop: Stop | None = None
+        for i in range(hits):
+            if i > 0:
+                self._hit_raster_cond(hop_cond, deadline, f"until_raster({line})")
+            stop = self._hit_raster_cond(cond, deadline, f"until_raster({line})")
+        assert stop is not None
+        return stop
+
+    def step_frames(self, n: int = 1, timeout: float | None = 5.0) -> Stop:
+        """Advance ``n`` full frames from the current rasterline (``LIN``)."""
+        if n < 1:
+            raise ValueError(f"n must be >= 1, got {n}")
+        cur = self.regs()["LIN"]
+        deadline = None if timeout is None else time.monotonic() + timeout
+        self._hit_raster_cond(f"RL != ${cur:x}", deadline, f"step_frames({n})")
+        remaining = self._remaining(deadline)
+        return self.until_raster(cur, hits=n, timeout=remaining)
 
     def collect(
         self,
@@ -921,8 +984,11 @@ class Vice:
         cond: str | None = None,
         until: Callable[[Any], Any] | None = None,
         timeout: float | None = 5.0,
+        kind: Literal["exec", "read", "write", "rw"] = "exec",
     ) -> _Samples:
-        """Hit temporary breakpoint(s) at ``loc`` up to ``count`` times and collect samples."""
+        """Hit temporary checkpoint(s) at ``loc`` up to ``count`` times and collect samples."""
+        if kind not in ("exec", "read", "write", "rw"):
+            raise ValueError(f"kind must be 'exec', 'read', 'write', or 'rw', got {kind!r}")
         if isinstance(loc, (int, str)):
             locs: tuple[int | str, ...] = (loc,)
         else:
@@ -959,7 +1025,10 @@ class Vice:
         cp_ids: set[int] = set()
         try:
             for target in locs:
-                cp = self.bp(target, cond=cond)
+                if kind == "exec":
+                    cp = self.bp(target, cond=cond)
+                else:
+                    cp = self.watch(target, wtype=kind, cond=cond)
                 cp_ids.add(cp["id"])
             for _ in range(count):
                 remaining = None if deadline is None else deadline - time.monotonic()
@@ -1184,27 +1253,34 @@ class Vice:
     def frame(
         self,
         crop: Literal["visible", "inner", "full"] = "visible",
-    ) -> tuple[bytes, int, int]:
-        """Return ``(pixels, width, height)`` palette indices (0..15) for the current display."""
+    ) -> Frame:
+        """Return a ``Frame`` of palette indices (0..15) with crop origin ``(x0, y0)``."""
         pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
-        return crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
+        x0, y0, _x1, _y1 = _crop_bounds(dw, dh, xo, yo, iw, ih, crop=crop)
+        cropped, width, height = crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
+        return Frame(cropped, width, height, x0=x0, y0=y0)
 
-    def raster_map(self, margin: int = 32) -> _Text:
+    def raster_map(self, margin: int = 32, lines: tuple[int, int] | None = None) -> _Text:
         """Compress visible scanlines into run-length color bands keyed by VIC raster line."""
         pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
-        return _Text(format_raster_map(pixels, dw, dh, xo, yo, iw, ih, margin=margin))
+        return _Text(format_raster_map(pixels, dw, dh, xo, yo, iw, ih, margin=margin, lines=lines))
 
     def frame_diff(
         self,
-        prev: tuple[bytes, int, int],
+        prev: Frame | tuple[bytes, int, int],
         crop: Literal["visible", "inner", "full"] = "visible",
     ) -> _Text:
         """Diff current display against a previous ``v.frame()`` result."""
-        before, bw, bh = prev
-        after, aw, ah = self.frame(crop=crop)
-        if (bw, bh) != (aw, ah):
-            raise ValueError(f"Frame size mismatch: prev {(bw, bh)} vs current {(aw, ah)}")
-        return _Text(diff_frames(before, after, aw, ah))
+        if isinstance(prev, Frame):
+            before, bw, bh = prev.pixels, prev.width, prev.height
+        else:
+            before, bw, bh = prev
+        cur = self.frame(crop=crop)
+        if (bw, bh) != (cur.width, cur.height):
+            raise ValueError(
+                f"Frame size mismatch: prev {(bw, bh)} vs current {(cur.width, cur.height)}"
+            )
+        return _Text(diff_frames(before, cur.pixels, cur.width, cur.height))
 
     def screenshot(
         self,
@@ -1212,9 +1288,9 @@ class Vice:
         crop: Literal["visible", "inner", "full"] = "visible",
     ) -> Path:
         """Capture the current VICE display as an 8-bit indexed PNG file."""
-        cropped, width, height = self.frame(crop=crop)
+        cur = self.frame(crop=crop)
         out = Path(path)
-        out.write_bytes(encode_indexed_png(cropped, width, height, self.palette))
+        out.write_bytes(encode_indexed_png(cur.pixels, cur.width, cur.height, self.palette))
         return out
 
     def vic(self) -> _Text:

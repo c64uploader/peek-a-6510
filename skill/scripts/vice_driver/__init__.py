@@ -13,6 +13,7 @@ from .disasm import disasm_bytes, disasm_one
 from .hardware import format_cia, format_sid, format_vic
 from .protocol import ViceError
 from .screen import (
+    Frame,
     crop_display,
     decode_screen_ram,
     diff_frames,
@@ -22,6 +23,7 @@ from .screen import (
 from .symbols import SymbolTable
 
 __all__ = [
+    "Frame",
     "JOY_DOWN",
     "JOY_FIRE",
     "JOY_LEFT",
