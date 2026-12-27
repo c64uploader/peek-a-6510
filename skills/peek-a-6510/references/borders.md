@@ -94,14 +94,23 @@ Two distinct effects occur as sprites approach the right border (`Bauer §3.6.3`
 
 ## 6. All-Borders with All 8 Sprites (`DEC/INC $D016` + CIA1 Self-Sync)
 
-Implemented and verified in [open_borders.s](../assets/examples/open-borders/open_borders.s) (`0` bad frames over `L020..L282`):
-- **Sideborders with `0..8` active sprites:** `STX/STA $D016` blocks on Sprites `0–1`. Instead, execute **`DEC $D016` (`$C8→$C7`) at `CYC=050`** followed by **`INC $D016` (`$C7→$C8`) at `CYC=056`**. `DEC` writes `$C7` at `55` (opens right border); `INC` finishes after sprite DMA (writes `$C8` before `CYC=17`, opening left border).
-- **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**. After `DEC/INC $D016` and `$D011` update, compute `lda #SYNC_CONST; sec; sbc $dc04; lsr; bcc @even` (`bcc`, **not** `bcs`, gives exact monotonic 1-cycle parity!) and branch into a 16-NOP slide.
+Implemented and verified in [open_borders.s](../assets/examples/open-borders/open_borders.s) (CYC-locked on every line `L020..L283`):
+- **Sideborders with active sprites:** `STX/STA $D016` blocks on Sprites `0–1`. Instead, execute **`DEC $D016` (`$C8→$C7`) at `CYC=050`**: it writes `$C7` at `55` and opens the right border. With the right border open the left one never closes, so the restore to `$C8` (`STX $D016`) may land anywhere before the next `DEC`.
+- **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**, phased so it reads `31` at the sync point on a line without sprites. Then `lda $dc04; eor #$1f; lsr; bcc @even` (`bcc`, **not** `bcs`, gives exact monotonic 1-cycle parity!) yields the cycles to skip in a NOP slide. Set the phase without moving code: start the timer from a different first value, then write `62` to the latch.
+- **Cycle budget:** the loop with one `$D011` and one `$D021` write per line absorbs at most `13` stolen cycles (two separate sprites cost `10`; all 8 cost more and overrun the slide). Keep the loop in one page, since a branch that crosses a page costs an extra cycle.
 - **Badline suppression across `48..247`:** toggle `$D011` between `$1F` (`YSCROLL=7`) and `$1A` (`YSCROLL=2`) only when `(L+1) & 7` is `0` or `4` (matches neither old nor new `YSCROLL`).
 - **Vblank ghost-sprite wraparound:** because the VIC-II Y-comparator only checks the lower 8 bits of `RASTER`, sprites at **`Y = 35..55`** also trigger at `LIN = 291..311` and wrap through vblank into `LIN = 0..19`, stealing DMA cycles from `irq1`/`irq2`. Fix: clear `$D015 = $00` in `after_open` and restore `$D015 = $FF` in `irq2` (after starting CIA1 Timer A at its fixed cycle phase).
-- **Loop-exit symmetry:** when adding a tail loop past `255` lines (`L275..L283`), match branch cycles exactly (`dey; beq @tail_go; jmp @loop; @tail_go: nop` = `7` cyc on both paths) to avoid a 1-cycle bump at line `275`.
+- **Loop-exit symmetry:** when adding a tail loop past `255` lines (`L275..L283`), match branch cycles exactly (`dey; beq tail_go; jmp open_loop; tail_go: ldy #9` = `7` cyc on both paths) to avoid a 1-cycle bump at line `275`.
 
-## 7. 1-Turn Verification (`vice_driver`)
+## 7. Full-Width Raster Bars Behind Sprites
+
+With all borders open, `$D021` colors the whole line. Implemented in [open_borders.s](../assets/examples/open-borders/open_borders.s):
+- **Write position:** `DEC $D016` at `CYC=050`, `STX $D016`, then `STA $D021` (writes at cyc `0` of the next line, later with sprite DMA). Writing at cyc `59` is too early: the last 8 px show the next color plus a grey dot on the 8565.
+- **No erase pass:** draw each bar into a 256-byte line buffer with backdrop-colored padding on both sides, at least as wide as its largest move per frame. The padding erases the old position and outlines overlapping bars.
+- **3D order:** for bars trailing each other on a sine, draw the leader first in one half of the screen and last in the other. Flip when the middle bar is at the center, where neighbours do not overlap.
+- **Vblank budget:** 8 sprites + 5 bars finish at line `10`, before `irq1` at line `14`. Check with `v.collect("vblank_done", ("LIN", "CYC"))`.
+
+## 8. 1-Turn Verification (`vice_driver`)
 
 ```python
 with v.paused():

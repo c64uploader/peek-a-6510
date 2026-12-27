@@ -1,16 +1,19 @@
-; PAL C64 all-borders 8-sprite evolving sine-wave demo (ca65).
-; Opens ALL 4 borders (top, bottom, left, right) across lines 20..274 using:
+; PAL C64 all-borders demo: 8 sprites over 3D raster bars (ca65).
+; Opens ALL 4 borders (top, bottom, left, right) across lines 20..283 using:
 ;   - Double-IRQ 0-jitter stabilizer on lines 14 -> 16 (no badlines)
 ;   - Bottom + top border: $D011 RSEL 1->0 ($13) on line 249, restore $1B on line 255
-;   - Left + right sideborders: DEC/INC $D016 with CIA1 Timer A (period 63) self-sync
-;     (handles 0..8 arbitrary sprites per scanline!)
+;   - Left + right sideborders: DEC/STX $D016 with CIA1 Timer A (period 63) self-sync
+;     (absorbs 0..13 stolen DMA cycles per line; this ribbon needs at most 10)
 ;   - Badline suppression across 48..247 via YSCROLL toggling ($1F / $1A)
 ;   - 8 distinct funny 24x21 pixel-art sprites flowing in an evolving sine ribbon
+;   - 5 shaded raster bars rolling around a virtual cylinder behind the sprites:
+;     $D021 is written once per line in horizontal blank, so with the borders open
+;     the bars span the full width of the screen
 ;
 ; Build: cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln open_borders.lbl -o open_borders.prg open_borders.s
 
 .segment "CODE"
-.export start, irq1, irq2, open_lines, after_open, frame_cnt
+.export start, irq1, irq2, open_lines, open_loop, tail_loop, after_open, vblank_done, frame_cnt
 
 VIC_SPR_MSB = $d010
 VIC_CTRL1   = $d011
@@ -29,12 +32,50 @@ SPR_DATA    = $2000     ; 8 sprites x 64 bytes = $2000..$21ff (pointers 128..135
 IDLE_BYTE   = $3fff
 IRQ_VEC     = $0314
 
+; Zero-page temporaries
+ZP_LO       = $fb
+ZP_MSB      = $fc
+ZP_MIN1     = $fd
+ZP_MIN2     = $fe
+
+; Page-aligned RAM tables, built at startup
+BAR_BUF     = $2200     ; $D021 per line: BAR_BUF+n is raster line 277-n (n = 1..255)
+BAR_Y       = $2300     ; bar position in BAR_BUF per phase (8..231)
+SPR_Y       = $2400     ; sprite Y per phase (51..243)
+SPR_WOB     = $2500     ; horizontal wobble added to sprite X per phase (4..98)
+
+BASE        = $00       ; backdrop behind the bars (black)
+
 RASTER_IRQ1 = 14
 RASTER_IRQ2 = 16
 LINE_COUNT  = 255       ; lines 20..274 (255 iterations, Y counts 255 down to 1)
 
 .macro burn cycles
     .repeat cycles / 2
+        nop
+    .endrepeat
+.endmacro
+
+; Pad so the next byte lands at page offset `ofs` (CODE is linked at $080D)
+.macro page_offset ofs
+    .res (ofs - (* - start) - $0d) & $ff, $ea
+.endmacro
+
+; Wait out the rest of the line. Timer A reads 31 here on a line without sprites and
+; 1 less for each cycle stolen by sprite DMA, so 31 - timer = cycles to skip.
+; 29 cycles minus the stolen ones. All branches must stay within one page.
+.macro sync_line
+    .local even, jump, slide
+    lda $dc04           ; 4 cyc
+    eor #$1f            ; 2 cyc: 31 - timer
+    lsr                 ; 2 cyc (bit 0 -> carry for exact 1-cycle parity)
+    bcc even            ; 3 cyc if even, 2 cyc if odd
+even:
+    sta jump+1          ; 4 cyc
+jump:
+    bpl slide           ; 3 cyc (self-modified branch offset!)
+slide:
+    .repeat 6           ; 12..0 cyc
         nop
     .endrepeat
 .endmacro
@@ -49,9 +90,8 @@ start:
 
     lda #$00
     sta IDLE_BYTE
-    lda #$06            ; Blue border (matches BG0 so lines outside 20..283 blend seamlessly)
+    lda #BASE           ; Border matches BG0 so lines outside 20..283 blend seamlessly
     sta VIC_BORDER
-    lda #$06            ; Blue background
     sta VIC_BG0
 
     ; Clear screen ($0400-$07e7) and set light-blue color RAM ($d800-$dbe7)
@@ -80,33 +120,52 @@ start:
     inx
     bne @cp0
 
-    ; Set sprite pointers (128..135), colors, and multicolor mode
+    ; Build the lookup tables, and an empty bar buffer
+    ldx #$00
+@tables:
+    lda sin_tbl,x
+    lsr
+    lsr
+    sta SPR_WOB,x       ; sin/4 ...
+    lsr
+    sta ZP_LO
+    clc
+    adc SPR_WOB,x       ; ... + sin/8 + 4
+    adc #4
+    tay
+    lda sin_tbl,x
+    sec
+    sbc SPR_WOB,x       ; sin - sin/4 + 51
+    clc
+    adc #51
+    sta SPR_Y,x
+    tya
+    sta SPR_WOB,x
+    lda sin_tbl,x
+    sec
+    sbc ZP_LO           ; sin - sin/8 + 8
+    clc
+    adc #8
+    sta BAR_Y,x
+    lda #BASE
+    sta BAR_BUF,x
+    inx
+    bne @tables
+
+    ; Multicolor mode (pointers and colors are set by update_sprites)
     lda #$ff
     sta VIC_SPR_MC      ; ALL 8 sprites multicolor (12x21 double-wide = 24x21)
     lda #$00
     sta VIC_SPR_MC0     ; shared multicolor 1: black outlines/features
     lda #$01
     sta VIC_SPR_MC1     ; shared multicolor 2: white highlights/eyes/teeth
-    ldx #7
-@sp:
-    txa
-    clc
-    adc #(SPR_DATA / 64)
-    sta SPR_PTRS,x
-    lda spr_colors,x
-    sta $d027,x
-    dex
-    bpl @sp
 
     ; Initialize sprite positions cleanly
     jsr update_sprites
+    jsr draw_bars
 
     lda #$ff            ; Enable ALL 8 sprites!
     sta VIC_SPR_EN
-
-    ; Build per-line $D011 table for Y=255..1 (covering raster lines 20..274)
-    ; Note: d011_tbl is indexed by Y (255 = line 20, ..., 1 = line 274).
-    ; Wait: store inside code segment as a precomputed table below.
 
     lda #<irq1
     sta IRQ_VEC
@@ -139,6 +198,7 @@ irq1:
     .endrepeat
     jmp $ea81
 
+    page_offset 0       ; irq2 and the line loops share one page: no branch crosses
 irq2:
     txs
     burn 12
@@ -152,74 +212,61 @@ irq2:
     lda #$c8            ; 40-col mode
     sta VIC_CTRL2
 
-    ; Start CIA1 Timer A free-running at exact period 63 cycles ($003E)
-    ; (MUST stay at exact original cycle phase!)
+    ; Start CIA1 Timer A free-running at exact period 63 cycles ($003E).
+    ; The first countdown starts from SYNC_PHASE, which sets the phase for sync_line.
     lda #$00
     sta $dc0e
-    lda #62
-    sta $dc04
-    lda #0
     sta $dc05
+    lda #SYNC_PHASE
+    sta $dc04
     lda #$11            ; force load + start continuous
     sta $dc0e
+    lda #62             ; reload value from the first underflow on
+    sta $dc04
 
     lda #$ff            ; Re-enable ALL 8 sprites for the active frame (after vblank)
     sta VIC_SPR_EN
 
-    ; Delay from line 17 to line 20 CYC=48 (LDX+LDY=4 cyc -> first DEC $d016 at CYC=50)
-    burn 190
+    ; Delay from line 17 to line 20 so that the first DEC $D016 starts at CYC=50
+    ldx #36
+@delay:
+    dex
+    bne @delay
+    bit $ea
 
 open_lines:
-    ldx #9              ; pre-load tail counter (no 2-cyc bump between loops!)
+    ldx #$c8            ; 40-col $D016 value, kept in X through both loops
     ldy #LINE_COUNT
-@loop:
+    lda #BASE           ; color of line 21
+open_loop:
     dec VIC_CTRL2       ; 6 cyc: $C8 -> $C7 (CYC=50..55 -> opens RIGHT border!)
-    inc VIC_CTRL2       ; 6 + stolen cyc: $C7 -> $C8 (before CYC=17 -> opens LEFT border!)
+    stx VIC_CTRL2       ; 4 cyc: back to $C8, ready for the next DEC
+    sta VIC_BG0         ; 4 cyc: color of the next line, written in horizontal blank
     lda d011_tbl-1,y    ; 4 cyc: YSCROLL toggle / bottom+top RSEL open
     sta VIC_CTRL1       ; 4 cyc
-    ; Self-sync to exact next CYC=050 using CIA1 Timer A ($DC04)
-    lda #SYNC_CONST     ; 2 cyc
-    sec                 ; 2 cyc
-    sbc $dc04           ; 4 cyc (higher when more sprites stole DMA -> fewer NOPs!)
-    lsr                 ; 2 cyc (bit 0 -> carry for exact 1-cycle parity)
-    bcc @even           ; 3 cyc if even (C=0), 2 cyc if odd (C=1) -> exact monotonic 1 cyc!
-@even:
-    sta @jmp+1          ; 4 cyc
-@jmp:
-    bpl @slide          ; 3 cyc (self-modified branch offset!)
-@slide:
-    .repeat 16          ; up to 32 cyc variable delay (covers 0..8 sprites!)
-        nop
-    .endrepeat
+    sync_line
+    lda BAR_BUF,y       ; 4 cyc: color of line L+2 (L = 275 - Y)
     dey                 ; 2 cyc
-    beq @tail_go        ; 3 cyc taken -> @tail_go adds 2 = 7 cyc total!
-    jmp @loop           ; 3 cyc (+2 not-taken +2 dey = 7 cyc total!)
-@tail_go:
-    nop                 ; 2 cyc -> exact 7 cyc match with loop path!
+    beq tail_go         ; 3 cyc taken, + 2 below = 5 cyc
+    jmp open_loop       ; 3 cyc, + 2 not taken  = 5 cyc
+tail_go:
+    ldy #9              ; 2 cyc
 
     ; Tail loop: 9 more lines (275..283) so the bottom-left/right corners are 100% open
-@tail:
+tail_loop:
     dec VIC_CTRL2       ; 6 cyc
-    inc VIC_CTRL2       ; 6 + stolen cyc
+    stx VIC_CTRL2       ; 4 cyc
+    sta VIC_BG0         ; 4 cyc
     bit $ea             ; 3 cyc
     bit $ea             ; 3 cyc
     nop                 ; 2 cyc (matches 8 cyc d011 load/store)
-    lda #SYNC_CONST
-    sec
-    sbc $dc04
-    lsr
-    bcc @t_even
-@t_even:
-    sta @t_jmp+1
-@t_jmp:
-    bpl @t_slide
-@t_slide:
-    .repeat 16
-        nop
-    .endrepeat
-    nop                 ; 2 cyc (matches 7-cyc exit in main @loop!)
-    dex
-    bne @tail
+    sync_line
+    lda #BASE           ; 2 cyc (bars never reach lines 277+)
+    nop                 ; 2 cyc
+    nop                 ; 2 cyc
+    dey                 ; 2 cyc
+    bne tail_loop       ; 3 cyc
+    .assert >* = >irq2, error, "line loops must stay within one page"
 
 after_open:
     lda #$00            ; Disable sprites during vblank (prevents Y=35..55 ghost-wrapping
@@ -240,7 +287,10 @@ after_open:
 @skip_slow:
     inc phase_y         ; +1.5/frame average
     jsr update_sprites
+    inc bar_phase
+    jsr draw_bars
     inc frame_cnt
+vblank_done:            ; must be reached before RASTER_IRQ1 (line 14)
 
     lda #$01
     sta VIC_IRR
@@ -252,20 +302,41 @@ after_open:
     sta IRQ_VEC+1
     jmp $ea81
 
+; Copy character Y to hardware sprite `slot`. Its X bit 8 is shifted into ZP_MSB, so
+; after slots 0..7 in order every bit is in place.
+.macro set_slot slot
+    lda spr_ptrs,y
+    sta SPR_PTRS+(slot)
+    lda spr_colors,y
+    sta $d027+(slot)
+    lda char_x_lo,y
+    sta $d000+2*(slot)
+    lda char_y,y
+    sta $d001+2*(slot)
+    lda char_x_hi,y
+    lsr
+    ror ZP_MSB
+.endmacro
+
+; Advance Y to the next character that is not already in slot 0 or 1
+.macro next_char
+    .local next
+next:
+    iny
+    cpy ZP_MIN1
+    beq next
+    cpy ZP_MIN2
+    beq next
+.endmacro
+
 ; Update all 8 characters along an evolving 2D sine-wave ribbon spanning
 ; X = 4..353 (left border -> screen -> deep right border, right to screen edge!)
 ; Y = 51..243 (top edge -> screen -> open bottom border!)
-; Fast zero-page version: finishes well before LIN=311 (solid 50 Hz PAL!).
+; Uses lookup tables and unrolled register writes to leave vblank time for the bars.
 ; Places the 2 leftmost characters in spr0/spr1 (avoiding spr0 X=331 / spr1 X=347
 ; own-DMA smear) and the 6 rightmost in spr2..spr7 (clean through X=355).
-ZP_LO    = $fb
-ZP_HI    = $fc
-ZP_MOD   = $fd
-ZP_MIN1  = $fe
-ZP_MIN2  = $ff
-
 update_sprites:
-    ; 1. Compute logical positions for characters 0..7 (~700 cyc total = ~11 lines!)
+    ; 1. Compute logical positions for characters 0..7
     ldx #$07
 @calc_loop:
     lda mul32_tbl,x     ; c * 32
@@ -274,51 +345,23 @@ update_sprites:
     tay
     lda sin_tbl,y       ; 0..255 (main horizontal wave)
     sta ZP_LO
-    lda #$00
-    sta ZP_HI
-
     lda mul64_tbl,x     ; c * 64
     clc
     adc phase_w
     tay
-    lda sin_tbl,y       ; 0..255
-    lsr
-    lsr                 ; /4 (0..63)
-    sta ZP_MOD
+    lda SPR_WOB,y       ; 4..98 (slow wobble)
     clc
-    adc ZP_LO
-    sta ZP_LO
-    bcc :+
-    inc ZP_HI
-:   lda ZP_MOD
-    lsr                 ; /8 (0..31)
-    clc
-    adc ZP_LO
-    bcc :+
-    inc ZP_HI
-    clc
-:   adc #4              ; +4 -> 4..353
-    bcc :+
-    inc ZP_HI
-:   sta char_x_lo,x
-    lda ZP_HI
+    adc ZP_LO           ; 4..353, bit 8 in carry
+    sta char_x_lo,x
+    lda #$00
+    rol
     sta char_x_hi,x
 
-    ; Y coordinate (51..243): sin - sin/4 + 51
     lda mul32_tbl,x     ; c * 32
     clc
     adc phase_y
     tay
-    lda sin_tbl,y       ; 0..255
-    sta ZP_LO
-    lsr
-    lsr                 ; /4 (0..63)
-    sta ZP_MOD
-    lda ZP_LO
-    sec
-    sbc ZP_MOD          ; 0..192
-    clc
-    adc #51             ; 51..243 (extends to L263 inside open bottom border!)
+    lda SPR_Y,y         ; 51..243 (extends to L263 inside open bottom border!)
     sta char_y,x
 
     dex
@@ -363,100 +406,93 @@ update_sprites:
     bne @find_mins
 
     ; 3. Assign min1->spr0, min2->spr1, remaining 6->spr2..spr7 directly!
-    lda #$00
-    sta ZP_MOD          ; tmp_msb
-
-    ; Slot 0 = ZP_MIN1
     ldy ZP_MIN1
-    tya
-    clc
-    adc #(SPR_DATA / 64)
-    sta SPR_PTRS
-    lda spr_colors,y
-    sta $d027
-    lda char_x_lo,y
-    sta $d000
-    lda char_y,y
-    sta $d001
-    lda char_x_hi,y
-    beq :+
-    lda #$01
-    ora ZP_MOD
-    sta ZP_MOD
-:
-    ; Slot 1 = ZP_MIN2
+    set_slot 0
     ldy ZP_MIN2
-    tya
-    clc
-    adc #(SPR_DATA / 64)
-    sta SPR_PTRS+1
-    lda spr_colors,y
-    sta $d028
-    lda char_x_lo,y
-    sta $d002
-    lda char_y,y
-    sta $d003
-    lda char_x_hi,y
-    beq :+
-    lda #$02
-    ora ZP_MOD
-    sta ZP_MOD
-:
-    ; Slots 2..7 = remaining 6 characters
-    ldx #2              ; hardware slot s = 2..7
-    ldy #0              ; logical char c = 0..7
-@assign_rest:
-    cpy ZP_MIN1
-    beq @ar_next
-    cpy ZP_MIN2
-    beq @ar_next
-    tya
-    clc
-    adc #(SPR_DATA / 64)
-    sta SPR_PTRS,x
-    lda spr_colors,y
-    sta $d027,x
-    lda char_x_hi,y
-    beq :+
-    lda bit_tbl,x
-    ora ZP_MOD
-    sta ZP_MOD
-:   lda char_x_lo,y
-    sta ZP_LO
-    lda char_y,y
-    sta ZP_HI
-    txa
-    asl
-    sta tmp_off
-    tya
-    pha
-    ldy tmp_off
-    lda ZP_LO
-    sta $d000,y
-    lda ZP_HI
-    sta $d001,y
-    pla
-    tay
-    inx
-@ar_next:
-    iny
-    cpy #8
-    bne @assign_rest
-
-    lda ZP_MOD
+    set_slot 1
+    ldy #$ff
+    .repeat 6, n
+        next_char
+        set_slot n+2
+    .endrepeat
+    lda ZP_MSB
     sta VIC_SPR_MSB
     rts
 
-SYNC_CONST = 42         ; tuned live in x64sc so DEC $D016 hits exact CYC=050
+; Draw the 5 bars into BAR_BUF. They follow each other around a cylinder, so the front
+; one must be drawn last: the leader passes behind the others at the top of the
+; screen and in front of them at the bottom. The order flips when the middle bar is
+; halfway between, where neighbours are too far apart to overlap.
+; Each bar carries 3 BASE lines on both sides. They erase its previous position (it
+; moves at most 3 lines per frame) and outline it against the bar behind it.
+BAR_GAP  = 22           ; phase distance between bars
 
-bit_tbl:
-    .byte $01, $02, $04, $08, $10, $20, $40, $80
+.macro bar_sub leader_ofs, c0, c1, c2, c3, c4, c5, c6, c7, c8
+    lda bar_phase
+    clc
+    adc #leader_ofs
+    tay
+    ldx BAR_Y,y
+    lda #BASE
+    .repeat 3, k
+        sta BAR_BUF+k,x
+        sta BAR_BUF+22-k,x
+    .endrepeat
+    bar_pair 3, c0
+    bar_pair 4, c1
+    bar_pair 5, c2
+    bar_pair 6, c3
+    bar_pair 7, c4
+    bar_pair 8, c5
+    bar_pair 9, c6
+    bar_pair 10, c7
+    lda #c8
+    sta BAR_BUF+11,x
+    rts
+.endmacro
+
+.macro bar_pair k, color
+    lda #color
+    sta BAR_BUF+k,x
+    sta BAR_BUF+22-k,x
+.endmacro
+
+draw_bars:
+    lda bar_phase
+    clc
+    adc #2*BAR_GAP
+    tay
+    lda BAR_Y,y         ; middle bar: high = upper half of the screen
+    bpl @lower
+    jsr bar4
+    jsr bar3
+    jsr bar2
+    jsr bar1
+    jmp bar0
+@lower:
+    jsr bar0
+    jsr bar1
+    jsr bar2
+    jsr bar3
+    jmp bar4
+
+; Shades ordered by luminance, edge to center
+bar0: bar_sub 0*BAR_GAP, $06, $06, $04, $0e, $0e, $03, $03, $0d, $01  ; ice blue
+bar1: bar_sub 1*BAR_GAP, $06, $0b, $04, $04, $0e, $0a, $0f, $0f, $01  ; violet
+bar2: bar_sub 2*BAR_GAP, $09, $02, $02, $08, $08, $0a, $0a, $07, $01  ; ember
+bar3: bar_sub 3*BAR_GAP, $09, $09, $08, $08, $0a, $0f, $07, $07, $01  ; gold
+bar4: bar_sub 4*BAR_GAP, $09, $0b, $0b, $05, $05, $03, $0d, $0d, $01  ; emerald
+
+SYNC_PHASE  = 67        ; tuned live in x64sc: Timer A reads 31 in sync_line without sprites
 
 mul32_tbl:
     .byte 0, 32, 64, 96, 128, 160, 192, 224
 
 mul64_tbl:
     .byte 0, 64, 128, 192, 0, 64, 128, 192
+
+spr_ptrs:
+    .byte 128, 129, 130, 131, 132, 133, 134, 135    ; SPR_DATA / 64 + c
 
 spr_colors:
     .byte $07, $08, $03, $0d, $0a, $04, $07, $0e
@@ -465,22 +501,13 @@ phase_x:   .byte 0
 phase_y:   .byte 40
 phase_w:   .byte 0
 frame_cnt: .byte 0
-tmp_off:   .byte 0
-tmp_lo:    .byte 0
-tmp_hi:    .byte 0
-tmp_msb:   .byte 0
-tmp_y:     .byte 0
-tmp_y_sub: .byte 0
-tmp_mod:    .byte 0
-min1_idx:   .byte 0
-min2_idx:   .byte 0
+bar_phase: .byte 0
 char_x_lo:  .res 8
 char_x_hi:  .res 8
 char_y:     .res 8
-char_order: .res 8
 
 ; Per-line $D011 table for Y=1..255 (index Y corresponds to raster line L = 275 - Y).
-; Wait: written AFTER INC $D016 on line L, so takes effect on line L+1 (CYC=12..20)!
+; Written after $D016 on line L, so takes effect on line L+1 (CYC=12..20)!
 ; Rules:
 ;   - Lines 20..47:   $1F (RSEL=1, YSCROLL=7)
 ;   - Lines 48..247:  suppress badlines by switching YSCROLL 7 <-> 2 safely:
@@ -488,6 +515,7 @@ char_order: .res 8
 ;                       switch to $1F (YSCROLL=7) after line L where (L&7)==0 (runs on 1)
 ;   - Line 248 (takes effect on 249): $13 (RSEL=0 -> opens BOTTOM border at line 251!)
 ;   - Line 254 (takes effect on 255): $1B (RSEL=1 -> keeps next frame's TOP border open!)
+    page_offset 1       ; d011_tbl-1,y never crosses a page
 d011_tbl:
     .repeat 255, idx
         .if (274 - idx) >= 254
@@ -506,3 +534,5 @@ d011_tbl:
 ; Sprite pixel data (8 x 64 bytes = 512 bytes) + 256-entry sine table
 sprite_gfx:
 .include "sprites_data.inc"
+
+.assert * <= SPR_DATA, lderror, "program overlaps sprite data"
