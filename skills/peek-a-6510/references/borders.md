@@ -113,9 +113,10 @@ With all borders open, `$D021` colors the whole line. Implemented in [open_borde
 ### Sprite text in the bottom border
 
 - Reuse all 8 sprites below the last flying one: rewrite X, pointers and Y on lines without sprite DMA. Sprite Y is 8 bits, so line `259` is `Y = 3`: disable sprites in vblank or they show up at the top.
-- With 8 sprites on a line, DMA holds the CPU from cyc `56` to `10`. That is constant, so no sync is needed, but `$D021` can no longer change in blanking: keep the background solid and color the text through `$D025`.
+- With 8 sprites on a line, DMA holds the CPU from cyc `56` to `10`. That is constant, so no sync is needed, but `$D021` can no longer change in blanking: keep the background solid and color the text through sprite colors.
+- Per-line text colors: the write lands at cyc `14`, about 9 px inside the left border. Draw even rows with `$D025` and odd rows with `$D026`, and write each register while the other one is shown.
 - Seamless scroll: X-expanded letters `54` px apart cover the visible `384` px plus one letter. Assign sprites left to right (`spr0` leftmost), which keeps `spr0`/`spr1` away from the right edge. Left of the screen, X continues from `503` downwards.
-- For `X >= 356` the garbage row (section 5) uses `$D026`: set it to the background color until the first row has passed.
+- For `X >= 356` the garbage row (section 5) uses `$D026`: set it to the background color until line `Y + 1`.
 
 ## 8. 1-Turn Verification (`vice_driver`)
 

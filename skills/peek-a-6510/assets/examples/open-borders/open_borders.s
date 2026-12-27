@@ -11,7 +11,8 @@
 ;       252..258  no sprites; all 8 are set up again as letters
 ;       259..279  8 X-expanded letters scroll through the open bottom border. DMA is the
 ;                 same on every line, so no sync. Free time computes the next scroll step
-;   - 3-voice SID player; each bar glows with one instrument
+;   - 3-voice SID player: drums, filtered bass, one-note-per-frame arpeggio chords, lead.
+;     With every new chord the next bar swells slowly and fades again
 ;
 ; Build: cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln open_borders.lbl -o open_borders.prg open_borders.s
 
@@ -52,13 +53,23 @@ char_y      = $78
 P_TICK      = $80       ; music: frames left in this row
 P_ROW       = $81
 P_BAR       = $82
-P_DRUM      = $83       ; index into the drum tables, $ff = none
-P_LEAD_CNT  = $84
-P_LEAD_POS  = $85
-P_LEAD_LO   = $86
-P_LEAD_HI   = $87
-P_VIB       = $88
-GLOW        = $90       ; per bar: 0 (dim) .. 15 (instrument just triggered)
+P_EV1       = $83       ; next event of voice 1 and 2, fetched early for the hard restart
+P_EV2       = $84
+P_DRUM1     = $85       ; index into the drum tables, $ff = none
+P_DRUM2     = $86
+P_WAVE1     = $87       ; control register of the voice when no drum plays
+P_WAVE2     = $88
+P_CUT       = $89       ; position in the bass filter envelope
+P_ARP       = $8a       ; 2, 1, 0: chord note of this frame
+P_CHORD     = $8b       ; index into chord_notes
+P_LEAD_CNT  = $8c
+P_LEAD_POS  = $8d
+P_LEAD_LO   = $8e
+P_LEAD_HI   = $8f
+P_VIB       = $90
+P_SWELL     = $91       ; frames since the chord changed
+P_SWELL_BAR = $92       ; raster bar that swells with it
+SWELL       = $93       ; per raster bar: 0 .. 4
 ZP_LO       = $fb
 ZP_MSB      = $fc
 ZP_MIN1     = $fd
@@ -478,7 +489,7 @@ update_sprites:
 ; halfway between, where neighbours are too far apart to overlap.
 ; Each bar carries 3 BASE lines on both sides. They erase its previous position (it
 ; moves at most 3 lines per frame) and outline it against the bar behind it.
-; Its GLOW selects one of 4 ramps: the lit core widens when its instrument plays.
+; SWELL moves the ramp outwards by 0..4 rows, so the lit core widens one row at a time.
 BAR_GAP  = 22           ; phase distance between bars
 
 .macro bar_sub bar
@@ -493,16 +504,13 @@ BAR_GAP  = 22           ; phase distance between bars
         sta BAR_BUF+k,x
         sta BAR_BUF+22-k,x
     .endrepeat
-    lda GLOW + bar
-    lsr
-    lsr
-    tay                 ; ramp 0..3
+    ldy SWELL + bar
     .repeat 8, k
-        lda ramps + 4*k,y
+        lda ramps + k,y
         sta BAR_BUF+3+k,x
         sta BAR_BUF+19-k,x
     .endrepeat
-    lda ramps + 32,y
+    lda ramps + 8,y
     sta BAR_BUF+11,x
     rts
 ramps:
@@ -528,181 +536,227 @@ draw_bars:
     jsr bar3
     jmp bar4
 
-; Ramps ordered by luminance: 9 rows from edge to center, one column per glow level
-bar0: bar_sub 0  ; ice blue: chords
-    .byte $06, $06, $06, $04
-    .byte $06, $06, $06, $0e
-    .byte $06, $04, $04, $0e
-    .byte $04, $04, $0e, $03
-    .byte $04, $0e, $0e, $03
-    .byte $04, $0e, $03, $0d
-    .byte $0e, $0e, $03, $0d
-    .byte $0e, $03, $0d, $01
-    .byte $0e, $03, $01, $01
-bar1: bar_sub 1  ; violet: lead
-    .byte $06, $06, $06, $0b
-    .byte $06, $0b, $0b, $0b
-    .byte $06, $0b, $04, $04
-    .byte $0b, $04, $04, $0e
-    .byte $0b, $04, $0e, $0a
-    .byte $04, $04, $0a, $0a
-    .byte $04, $0e, $0f, $0f
-    .byte $04, $0e, $0f, $01
-    .byte $04, $0a, $01, $01
-bar2: bar_sub 2  ; ember: kick
-    .byte $09, $09, $09, $02
-    .byte $09, $09, $02, $02
-    .byte $09, $02, $02, $08
-    .byte $02, $02, $08, $08
-    .byte $02, $02, $08, $0a
-    .byte $02, $08, $0a, $0a
-    .byte $02, $08, $0a, $07
-    .byte $08, $0a, $07, $07
-    .byte $08, $0a, $01, $01
-bar3: bar_sub 3  ; gold: snare
-    .byte $09, $09, $09, $08
-    .byte $09, $09, $09, $08
-    .byte $09, $09, $08, $0a
-    .byte $09, $08, $08, $0a
-    .byte $08, $08, $0a, $0f
-    .byte $08, $08, $0f, $07
-    .byte $08, $0a, $07, $07
-    .byte $08, $0a, $07, $01
-    .byte $08, $0f, $01, $01
-bar4: bar_sub 4  ; emerald: bass
-    .byte $09, $09, $09, $0b
-    .byte $0b, $0b, $0b, $0b
-    .byte $0b, $0b, $0b, $05
-    .byte $0b, $05, $05, $05
-    .byte $05, $05, $05, $03
-    .byte $05, $05, $03, $03
-    .byte $05, $05, $0d, $0d
-    .byte $05, $03, $0d, $01
-    .byte $05, $03, $01, $01
+; Ramps ordered by luminance, edge to center. A bar at rest shows the first 9 entries.
+bar0: bar_sub 0  ; ice blue
+    .byte $06, $06, $06, $04, $04, $0e, $0e, $03, $03, $03, $0d, $0d, $01
+bar1: bar_sub 1  ; violet
+    .byte $06, $06, $0b, $0b, $04, $04, $04, $0a, $0a, $0f, $0f, $0f, $01
+bar2: bar_sub 2  ; ember
+    .byte $09, $09, $09, $02, $02, $08, $08, $0a, $0a, $0a, $07, $07, $01
+bar3: bar_sub 3  ; gold
+    .byte $09, $09, $09, $08, $08, $08, $0a, $0f, $0f, $07, $07, $07, $01
+bar4: bar_sub 4  ; emerald
+    .byte $09, $09, $0b, $0b, $05, $05, $05, $03, $03, $03, $0d, $0d, $01
 
 ; ---------------------------------------------------------------------------------------
-; Music: 16 bars of 16 rows. Voice 1 plays drums and bass, voice 2 broken chords, voice 3
-; the lead. Each voice starts its notes in a different frame to spread the work.
+; Music: 16 bars of 16 rows. Voice 1 plays kick and bass, voice 2 chords, snare and hat,
+; voice 3 the lead. `effects` runs every frame (drums, arpeggio, vibrato, pulse width,
+; filter); the rest of the work is spread over the frames of a row:
+;   tick 6: start voice 1, hard restart voice 3     tick 2: advance the row
+;   tick 5: start voice 2                           tick 1: hard restart voice 1
+;   tick 4: start voice 3                           tick 0: hard restart voice 2
+; Hard restart: gate off and ADSR = $0F00 two frames before a note, then one frame of
+; gate + test bit ($09). Without it the SID starts envelopes late at random.
 SPEED_ROW = 7               ; frames per row
 
-KICK  = 1                   ; codes in the rhythm table
-SNARE = 2
-BASS  = 3
+KICK  = 1                   ; events of voice 1
+BASS  = 2
 OCT   = BASS + 12
+CHORD = 1                   ; events of voice 2
+SNARE = 2
+HAT   = 3
 
-.macro trigger voice, wave
-    lda #wave
+FILTER_BASS = $f1           ; full resonance, voice 1 through the filter
+FILTER_OFF  = $f0
+
+.macro hard_restart voice, wave     ; `wave` keeps the waveform, without the gate bit
+    lda #$0f
+    sta $d405 + 7*voice
+    lda #$00
+    sta $d406 + 7*voice
+    .ifnblank wave
+        lda wave
+        and #$fe
+        sta wave
+    .else
+        lda #$40
+    .endif
     sta $d404 + 7*voice
-    lda #wave | 1
+.endmacro
+
+.macro start_note voice, ad, sr
+    lda #ad
+    sta $d405 + 7*voice
+    lda #sr
+    sta $d406 + 7*voice
+    lda #$09
     sta $d404 + 7*voice
 .endmacro
 
 music_init:
+    ldx #SWELL + 4 - P_TICK
+    lda #0
+@clear:
+    sta P_TICK,x
+    dex
+    bpl @clear
+
     ldx #$18
 @regs:
     lda sid_init,x
     sta $d400,x
     dex
     bpl @regs
-    lda #0
-    ldx #4
-@glow:
-    sta GLOW,x
-    dex
-    bpl @glow
+    ldx #$ff
+    stx P_DRUM1
+    stx P_DRUM2
+    stx P_SWELL_BAR
+    inx
+    stx P_ROW
+    lda #SPEED_ROW          ; the first call starts row 0
     sta P_TICK
-    sta P_LEAD_POS
-    sta P_VIB
-    sta P_LEAD_LO
-    sta P_LEAD_HI
-    lda #15
-    sta P_ROW
-    sta P_BAR
-    lda #1
+    lda #KICK
+    sta P_EV1
+    lda #CHORD
+    sta P_EV2
     sta P_LEAD_CNT
-    lda #$ff
-    sta P_DRUM
     rts
 
 play:
+    jsr effects
     ldy P_TICK
     dey
     bpl :+
     ldy #SPEED_ROW - 1
 :   sty P_TICK
-    cpy #SPEED_ROW - 1
-    beq new_row
-    cpy #SPEED_ROW - 2
-    bne :+
-    jmp lead
-:   cpy #SPEED_ROW - 3
-    bne :+
-    jmp chords
-:   jmp effects
+    lda tick_lo,y
+    sta ZP_LO
+    lda tick_hi,y
+    sta ZP_LO + 1
+    jmp (ZP_LO)
 
-new_row:                    ; voice 1: drums and bass
+tick_lo:
+    .byte <restart2, <restart1, <advance, <no_tick, <lead, <start2, <start1
+tick_hi:
+    .byte >restart2, >restart1, >advance, >no_tick, >lead, >start2, >start1
+
+advance:
     ldx P_ROW
     inx
     txa
     and #15
     sta P_ROW
-    bne :+
+    bne no_tick
     ldx P_BAR
     inx
     txa
     and #15
     sta P_BAR
-:   ldy P_BAR
+no_tick:
+    rts
+
+restart1:
+    jsr pattern_row
+    lda rhythm1,x
+    sta P_EV1
+    beq no_tick
+    lda #$ff
+    sta P_DRUM1
+    hard_restart 0, P_WAVE1
+    rts
+
+restart2:
+    jsr pattern_row
+    lda rhythm2,x
+    sta P_EV2
+    beq no_tick
+    cmp #HAT
+    beq no_tick
+    lda #$ff
+    sta P_DRUM2
+    hard_restart 1, P_WAVE2
+    rts
+
+pattern_row:
+    ldy P_BAR
     lda bar_rhythm,y
     clc
     adc P_ROW
     tax
-    lda rhythm,x
+    rts
+
+start1:
+    dec P_LEAD_CNT          ; voice 3 ends its note here if the next one starts at tick 4
     bne :+
-    jmp effects
-:   cmp #KICK
+    hard_restart 2
+:   lda P_EV1
+    beq no_tick
+    cmp #KICK
     beq @kick
-    cmp #SNARE
-    beq @snare
-    clc                     ; bass: BASS or BASS + 12
+    ldy P_BAR
+    clc                     ; BASS or BASS + 12
     adc bar_root,y
     tax
     lda freq_lo - BASS,x
     sta $d400
     lda freq_hi - BASS,x
     sta $d401
-    lda #$ff
-    sta P_DRUM
-    lda #$0a
-    sta $d405
-    lda #$00
-    sta $d406
-    trigger 0, $40
-    lda #13
-    sta GLOW + 4
-    jmp effects
+    lda #0
+    sta P_CUT
+    lda #$21                ; sawtooth: many harmonics for the filter
+    sta P_WAVE1
+    lda #FILTER_BASS
+    sta $d417
+    start_note 0, $09, $c5
+    rts
 @kick:
-    lda #15
-    sta GLOW + 2
     lda #drum_kick - drum_wave
-    beq @drum
+    sta P_DRUM1
+    lda #FILTER_OFF
+    sta $d417
+    start_note 0, $00, $f7
+    rts
+
+start2:
+    lda P_ROW               ; new chord: the next raster bar swells
+    bne :+
+    sta P_SWELL
+    ldx P_SWELL_BAR
+    inx
+    cpx #5
+    bcc @bar
+    ldx #0
+@bar:
+    stx P_SWELL_BAR
+:   lda P_EV2
+    beq @done
+    cmp #SNARE
+    beq @snare
+    bcs @hat
+    ldy P_BAR
+    lda bar_chord,y
+    sta P_CHORD
+    lda #$41
+    sta P_WAVE2
+    start_note 1, $0a, $69
+@done:
+    rts
+@hat:
+    lda #drum_hat - drum_wave
+    sta P_DRUM2
+    rts
 @snare:
-    lda #15
-    sta GLOW + 3
     lda #drum_snare - drum_wave
-@drum:
-    sta P_DRUM
-    lda #$00
-    sta $d405
-    lda #$f8
-    sta $d406
-    jmp effects
+    sta P_DRUM2
+    lda #$80
+    sta P_WAVE2
+    start_note 1, $00, $f8
+    rts
 
 lead:                       ; voice 3: note, length in rows
-    dec P_LEAD_CNT
-    beq :+
-    jmp effects
-:   ldy P_LEAD_POS
+    lda P_LEAD_CNT
+    bne @done
+    ldy P_LEAD_POS
     lda lead_notes + 1,y
     sta P_LEAD_CNT
     lda lead_notes,y
@@ -713,55 +767,73 @@ lead:                       ; voice 3: note, length in rows
     ldy #0
 :   sty P_LEAD_POS
     tax
-    bne @note
-    lda #$40
-    sta $d412
-    jmp effects
-@note:
+    beq @done               ; rest
     lda freq_lo,x
     sta P_LEAD_LO
     lda freq_hi,x
     sta P_LEAD_HI
-    trigger 2, $40
+    start_note 2, $3a, $79
     lda #0
     sta P_VIB
-    lda #15
-    sta GLOW + 1
-    jmp effects
+@done:
+    rts
 
-chords:                     ; voice 2: one chord note per row
-    lda P_ROW
-    and #7
-    tax
-    ldy P_BAR
-    lda bar_chord,y
+effects:
+    ldy P_DRUM1             ; voice 1: next step of the kick, or the bass waveform
+    bmi @bass
+    lda drum_pitch,y
+    sta $d401
+    lda drum_wave,y
+    sta $d404
+    iny
+    lda drum_wave,y
+    bne :+
+    ldy #$ff
+    lda #$10
+    sta P_WAVE1
+:   sty P_DRUM1
+    jmp @voice2
+@bass:
+    lda P_WAVE1
+    sta $d404
+
+@voice2:
+    ldx P_ARP               ; the arpeggio keeps running under the drums
+    dex
+    bpl :+
+    ldx #2
+:   stx P_ARP
+    ldy P_DRUM2
+    bmi @chord
+    lda drum_pitch,y
+    sta $d408
+    lda drum_wave,y
+    sta $d40b
+    iny
+    lda drum_wave,y
+    bne :+
+    ldy #$ff
+:   sty P_DRUM2
+    jmp @voice3
+@chord:
+    txa                     ; one chord note per frame
     clc
-    adc chord_steps,x
+    adc P_CHORD
     tax
     ldy chord_notes,x
     lda freq_lo,y
     sta $d407
     lda freq_hi,y
     sta $d408
-    trigger 1, $40
-    lda #10
-    sta GLOW + 0
+    lda P_WAVE2
+    sta $d40b
 
-effects:
-    ldy P_DRUM
-    bmi @no_drum
-    lda drum_pitch,y
-    sta $d401
-    lda drum_wave,y
-    sta $d404
-    beq @drum_end
-    iny
-    .byte $2c               ; bit abs: skip the next instruction
-@drum_end:
-    ldy #$ff
-    sty P_DRUM
-@no_drum:
-    ldy P_VIB               ; lead vibrato, starting after 16 frames
+@voice3:
+    ldy P_VIB               ; vibrato, starting after 16 frames
+    bne :+
+    lda #$41                ; the first frame of a note replaces the test bit
+    sta $d412
+:
     lda vib_next,y
     sta P_VIB
     lda P_LEAD_LO
@@ -771,20 +843,64 @@ effects:
     lda P_LEAD_HI
     adc vib_hi,y
     sta $d40f
-    ldy phase_w             ; slow filter sweep over the chords
-    lda SPR_WOB,y
-    clc
-    adc #$18
-    sta $d416
-    lda phase_x             ; pulse width movement
+
+    ldy phase_x             ; pulse width of the chords: 2.5 s per sweep
+    ldx SPR_WOB,y
+    lda nibble_lo,x
     sta $d409
-    rts
+    lda nibble_hi,x
+    sta $d40a
+
+    ldy phase_w             ; bass filter: a fast decay per note on top of a 10 s sweep
+    lda SPR_WOB,y
+    lsr
+    lsr
+    lsr
+    lsr
+    ldy P_CUT
+    clc
+    adc cutoff,y
+    sta $d416
+    cpy #CUT_LEN - 1
+    bcs :+
+    inc P_CUT
+
+:   lda P_SWELL             ; raster bar: up and down again within one bar of music
+    lsr
+    lsr
+    tay
+    lda swell_tbl,y
+    ldx P_SWELL_BAR
+    bmi :+
+    sta SWELL,x
+    inc P_SWELL
+:   rts
 
 sid_init:
-    .byte 0, 0, 0, $08, $00, $0a, $00       ; voice 1
-    .byte 0, 0, 0, $04, $00, $09, $00       ; voice 2: plucked
-    .byte 0, 0, 0, $06, $00, $3a, $79       ; voice 3: soft attack, long release
-    .byte 0, $30, $42, $1f                  ; low-pass on voice 2, volume 15
+    .byte 0, 0, 0, $08, $08, 0, 0           ; voice 1
+    .byte 0, 0, 0, $08, $08, 0, 0           ; voice 2
+    .byte 0, 0, 0, $06, $08, 0, 0           ; voice 3
+    .byte 0, $30, FILTER_BASS, $1f          ; low-pass, volume 15
+
+; Bass filter envelope ($D416), one step per frame. It suits both chips: a 6581 closes from
+; $70 to $20 (2 kHz to 250 Hz) and stays there, an 8580 (47 Hz per step) all the way down.
+; Software cannot tell which filter an emulated SID uses.
+CUT_LEN = 16
+cutoff:
+    .byte $70, $70, $60, $52, $45, $39, $2f, $26, $1f, $19, $14, $10, $0d, $0a, $08, $06
+
+nibble_lo:                  ; 0..98 -> pulse width $200..$820
+    .repeat 100, n
+        .byte <(n * 16)
+    .endrepeat
+nibble_hi:
+    .repeat 100, n
+        .byte >(n * 16 + $200)
+    .endrepeat
+
+swell_tbl:                  ; one step per 4 frames, 28 steps per bar of music
+    .byte 0, 1, 1, 2, 2, 3, 3, 4, 4, 4, 4, 4, 3, 3, 3, 3, 2, 2, 2, 2, 1, 1, 1, 1, 0, 0, 0, 0
+    .byte 0
 
 ; Notes: 0 = C-1
 C_ = 0
@@ -797,10 +913,16 @@ B_ = 11
 O4 = 36
 O5 = 48
 
-rhythm:
-    .byte KICK, 0, BASS, 0, SNARE, 0, BASS, 0, KICK, 0, OCT, BASS, SNARE, 0, BASS, 0
-    .byte KICK, 0, BASS, 0, SNARE, 0, BASS, KICK, 0, BASS, KICK, 0, SNARE, 0, SNARE, SNARE
-    .byte KICK, 0, 0, 0, BASS, 0, 0, OCT, KICK, 0, 0, 0, BASS, 0, OCT, 0
+; Voice 1: kick and bass. Voice 2: chords, snare and hi-hat (a hat only borrows the
+; waveform for 2 frames, so the chord rings on)
+rhythm1:
+    .byte KICK, 0, BASS, 0, BASS, 0, OCT, BASS, KICK, 0, BASS, 0, BASS, 0, BASS, OCT
+    .byte KICK, 0, BASS, 0, BASS, 0, OCT, BASS, KICK, 0, KICK, 0, BASS, 0, OCT, BASS
+    .byte KICK, 0, BASS, 0, 0, 0, OCT, 0, KICK, 0, BASS, 0, 0, OCT, BASS, 0
+rhythm2:
+    .byte CHORD, 0, HAT, 0, SNARE, 0, CHORD, 0, HAT, 0, CHORD, 0, SNARE, 0, CHORD, HAT
+    .byte CHORD, 0, HAT, 0, SNARE, 0, CHORD, 0, HAT, 0, CHORD, 0, SNARE, 0, SNARE, SNARE
+    .byte CHORD, 0, 0, 0, HAT, 0, 0, 0, SNARE, 0, CHORD, 0, HAT, 0, 0, 0
 bar_rhythm:
     .byte 0, 0, 0, 16, 0, 0, 0, 16, 32, 32, 32, 32, 0, 0, 0, 16
 bar_root:                   ; Am F C G  Am Em F G
@@ -809,16 +931,14 @@ bar_root:                   ; Am F C G  Am Em F G
     .endrepeat
 bar_chord:
     .repeat 2
-        .byte 0, 4, 8, 12, 0, 16, 4, 12
+        .byte 0, 3, 6, 9, 0, 12, 3, 9
     .endrepeat
-chord_steps:
-    .byte 0, 1, 2, 3, 2, 3, 1, 2
-chord_notes:
-    .byte 24+A_, O4+C_, O4+E_, O4+A_        ; Am
-    .byte 24+A_, O4+C_, O4+F_, O4+A_        ; F
-    .byte 24+G_, O4+C_, O4+E_, O4+G_        ; C
-    .byte 24+G_, 24+B_, O4+D_, O4+G_        ; G
-    .byte 24+G_, 24+B_, O4+E_, O4+G_        ; Em
+chord_notes:                ; above middle C, where fast arpeggios stay clear
+    .byte O4+A_, O5+C_, O5+E_       ; Am
+    .byte O4+A_, O5+C_, O5+F_       ; F
+    .byte O4+G_, O5+C_, O5+E_       ; C
+    .byte O4+G_, O4+B_, O5+D_       ; G
+    .byte O4+G_, O4+B_, O5+E_       ; Em
 lead_notes:                 ; 256 rows
     .byte O5+E_, 6, O5+D_, 2, O5+C_, 4, O4+A_, 4
     .byte O5+C_, 6, O5+D_, 2, O4+A_, 8
@@ -838,14 +958,18 @@ lead_notes:                 ; 256 rows
     .byte O5+D_, 8, O4+B_, 8
 lead_end:
 
-drum_wave:                  ; one byte per frame, 0 = end
+; One step per frame: noise for the attack, then a falling pulse and triangle tone.
+drum_wave:                  ; 0 = end
 drum_kick:
-    .byte $81, $41, $41, $11, $11, $11, $10, 0
+    .byte $81, $41, $41, $11, $11, $11, $11, $11, $10, $10, 0
 drum_snare:
-    .byte $81, $41, $81, $81, $80, $80, 0
-drum_pitch:
-    .byte $38, $1a, $10, $0b, $08, $06, $05, 0
-    .byte $40, $16, $38, $34, $30, $2c, 0
+    .byte $81, $41, $41, $81, $81, $81, $80, $80, $80, $80, $80, 0
+drum_hat:
+    .byte $81, $81, 0
+drum_pitch:                 ; high byte: 15 Hz per step
+    .byte $48, $20, $15, $0f, $0c, $09, $07, $05, $04, $04, 0
+    .byte $60, $1a, $13, $48, $54, $60, $60, $68, $68, $70, $70, 0
+    .byte $d0, $f0, 0
 
 vib_next:                   ; 16 frames of rest, then loop over 8
     .repeat 23, n
@@ -927,8 +1051,6 @@ text:                       ; P E K - A 6 5 1 0 = glyphs 0..8, blank = 9
         .byte GLYPH_PTR+3, GLYPH_PTR+5, GLYPH_PTR+6, GLYPH_PTR+7, GLYPH_PTR+8
         .byte BLANK, BLANK, BLANK, BLANK, BLANK
     .endrepeat
-fade_next:
-    .byte 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
     next_page
 gradient:                   ; 32 colors, repeated so that phase + row stays inside
     .repeat 2
@@ -1039,23 +1161,23 @@ next:
     next_color line
 .endmacro
 
-; Line with all 8 letters: DMA holds the CPU from CYC=56 to CYC=10. A = letter color.
-.macro text_line
+; Line with all 8 letters: DMA holds the CPU from CYC=56 to CYC=10, so a color write lands
+; inside the left border. Even letter rows use $D025 and odd rows $D026: A = color of the
+; next row, written while this row shows the other register.
+.macro text_line row
     dec VIC_CTRL2
-    sta VIC_SPR_MC0
+    .if (row) & 1
+        sta VIC_SPR_MC0
+    .else
+        sta VIC_SPR_MC1
+    .endif
     stx VIC_CTRL2
 .endmacro
 
 .macro end_text_line row, used
     pad TEXT_FREE - (used)
     ldy TX_GRAD
-    lda gradient + (row) + 1,y
-.endmacro
-
-.macro fade glow            ; 10 cyc
-    ldy glow
-    lda fade_next,y
-    sta glow
+    lda gradient + (row) + 2,y
 .endmacro
 
 .macro copy from, to        ; 7 cyc
@@ -1091,20 +1213,26 @@ kernel:
     sta VIC_SPR_XX
     lda #PANEL              ; hides the garbage row that sprites at X >= 356 show early
     sta VIC_SPR_MC1
-    end_free_line 257, 19
+    lda #SHADOW
+    .repeat 4, i
+        sta $d027 + i
+    .endrepeat
+    end_free_line 257, 37
     free_line 258
-    pad 63 - 14 - 6 - 7
+    lda #SHADOW
+    .repeat 4, i
+        sta $d02b + i
+    .endrepeat
+    pad 63 - 14 - 6 - 18 - 15
     ldy TX_GRAD
     lda gradient,y
+    sta VIC_SPR_MC0         ; row 0
+    lda gradient + 1,y
 
     ; Lines 259..279: letters. The spare time computes the next scroll step.
     .repeat 21, row
-        text_line
-        .if row = 0
-            lda #SHADOW
-            sta VIC_SPR_MC1
-            end_text_line row, 6
-        .elseif row = 1
+        text_line row
+        .if row = 1
             ldy TX_FINE     ; fine position, and wrap to the next letter
             sty TX_OLD
             lda fine_next,y
@@ -1137,13 +1265,6 @@ kernel:
             lda grad_step,y
             sta TX_GRAD
             end_text_line row, 11
-        .elseif row >= 13 && row < 15
-            fade GLOW + 2*(row-13)
-            fade GLOW + 2*(row-13) + 1
-            end_text_line row, 20
-        .elseif row = 15
-            fade GLOW + 4
-            end_text_line row, 10
         .elseif row < 20
             end_text_line row, 0
         .else
