@@ -65,7 +65,7 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 - Do not detect the chip to choose a filter table: the known trick reads oscillator 3, and an emulated SID can combine 6581 waveforms with an 8580 filter.
 - On the C64 Ultimate check `c64ctl config get "UltiSID Configuration"`: filter curve and resonance change the sound. Ask before changing them.
 
-**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step (64: 578 Hz, 256: 2268, 512: 4566). The VICE 6581 stays at 340 to 460 Hz below about 130.
+**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step (64: 578 Hz, 256: 2268, 512: 4566). The VICE 6581 stays at 340 to 460 Hz below about 130. Other emulators put the same 8580 values 20 to 40% lower ([sid-offline.md](./sid-offline.md) section 4), so exact cutoffs, such as the vowels below, may sound darker on hardware.
 
 **Vowel choir** (three voices, one singer; `synth.inc`, `INST_FORMANT` in the song). A vowel is two resonances:
 
@@ -81,6 +81,8 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 - To stop: `$7F` to `$DD0D`, stop the timer, read `$DD0D`, and only then restore the screen and the vector. Leave the NMI vector on an `RTI`: RESTORE uses it too.
 
 ## 5. Check without hearing
+
+Many variants, solo voices or statistics: record the register writes once and render them in seconds, [sid-offline.md](./sid-offline.md). It also has more analysis tips.
 
 **Notes, waveforms, envelopes** (warp, headless). One line per frame; compare with the score and tables (note names mean nothing for noise):
 

@@ -8,7 +8,7 @@ v.load_symbols("/tmp/p.lbl"); v.autostart("/tmp/p.prg")  # after the boot, unlik
 v.run(20); v.quit()                                    # quit() completes the file
 ```
 
-Solo voices, compare SID chips and check the result: [sid.md](./sid.md).
+Faster than real time, for many variants: [sid-offline.md](./sid-offline.md). Solo voices, compare SID chips and check the result: [sid.md](./sid.md).
 
 ## Video (C64 Ultimate)
 

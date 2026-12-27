@@ -326,11 +326,15 @@ class Vice:
     ) -> Self:
         """Spawn a managed ``x64sc`` instance, wait for Binary Monitor, and connect.
 
-        ``sound=True`` plays audio and ``sound="out.wav"`` records it (complete after
-        ``quit()``). Both need ``warp=False``.
+        ``sound=True`` plays audio, ``sound="out.wav"`` records it, and ``sound="out.sidlog"``
+        lists all SID register writes for ``sid_offline.read_log()``. Files are complete after
+        ``quit()``. Playing and WAV need ``warp=False``.
         """
-        if sound and warp:
-            raise ValueError("sound needs warp=False")
+        suffix = "" if isinstance(sound, bool) else os.path.splitext(sound)[1].lower()
+        if not isinstance(sound, bool) and suffix not in (".wav", ".sidlog"):
+            raise ValueError(f"sound must be a .wav or .sidlog path, not {os.fspath(sound)!r}")
+        if sound and warp and suffix != ".sidlog":
+            raise ValueError("sound needs warp=False, except for a .sidlog")
         exe = shutil.which(binary)
         if exe is None:
             raise FileNotFoundError(f"VICE binary not found on PATH: {binary!r}")
@@ -342,7 +346,8 @@ class Vice:
         if not sound:
             cmd += ["-sounddev", "dummy"]
         elif sound is not True:
-            cmd += ["-sounddev", "wav", "-soundarg", os.path.abspath(sound)]
+            driver = "dump" if suffix == ".sidlog" else "wav"
+            cmd += ["-sounddev", driver, "-soundarg", os.path.abspath(sound)]
         if headless:
             cmd.append("-console")
         if warp:
@@ -729,8 +734,8 @@ class Vice:
         Pauses a resumed target first, and resumes it on exit.
         """
         with self.paused():
-            if self.resource("SoundDeviceName") == "wav":
-                raise RuntimeError("fast() would restart the WAV recording")
+            if self.resource("SoundDeviceName") in ("wav", "dump"):
+                raise RuntimeError("fast() would restart the sound recording")
             saved = {name: self.resource(name) for name in ("Speed", "Sound")}
             try:
                 self.set_resource("Sound", 0)
@@ -1893,6 +1898,10 @@ class Vice:
             entries.append((self._map_regs(raw_regs), cycle, instr))
             pos = item_end
         return entries
+
+    def cycle(self) -> int:
+        """CPU cycles since power-on, for example to cut a part out of a ``.sidlog``."""
+        return self._cpu_cycle()
 
     def _cpu_cycle(self, memspace: int = 0) -> int:
         entries = self._read_history(1, memspace=memspace)

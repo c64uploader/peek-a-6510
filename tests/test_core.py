@@ -266,6 +266,8 @@ def test_sound_recording(tmp_path: Path) -> None:
         pytest.skip("x64sc not found on PATH")
     with pytest.raises(ValueError, match="warp=False"):
         Vice.launch(sound=True)
+    with pytest.raises(ValueError, match="sidlog"):
+        Vice.launch(warp=False, sound=tmp_path / "out.mp3")
     out = tmp_path / "out.wav"
     v = Vice.launch(warp=False, sound=out)
     try:

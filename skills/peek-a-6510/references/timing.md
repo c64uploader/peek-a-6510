@@ -34,6 +34,8 @@ v.always("update", "RL >= $11c", frames=500)                     # never starts 
 - Tune delays only after startup is stable: check that the *first* frame starts on the same cycle as later ones.
 - Test a cold start (`autostart`) and a hot reload (`reload`): leftover chip state and latched interrupts differ.
 
+**Simulated input:** `joy()` has no effect on VICE's default joystick device. Launch with `extra_args=("-controlport1device", "37")` and pass raw active-low levels: `joy(1, 0x1F)` released (set this first), `joy(1, 0x0F)` fire. On port 1, fire is also the SPACE line, so it tests programs that scan `$DC01`; `keys()` only fills the KERNAL buffer.
+
 ## 3. What timing checks miss
 
 - **Pixels:** a color write can be locked and still land a cycle early. Compare the first and last pixels of each `v.frame("full").raster_row(line)` with the rest of the line; the default crop hides the outermost ones. Mask sprites that touch the edge.

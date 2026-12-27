@@ -12,6 +12,7 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 
 - [`SKILL.md`](skills/peek-a-6510/SKILL.md) contains the activation description and primary workflow.
 - [`scripts/vice_driver/`](skills/peek-a-6510/scripts/vice_driver/) provides the VICE binary-monitor client.
+- [`scripts/sid_offline.py`](skills/peek-a-6510/scripts/sid_offline.py) turns recorded SID register writes into sound, for fast sound analysis.
 - [`references/`](skills/peek-a-6510/references/) contains focused C64 hardware guidance.
 - [`assets/examples/`](skills/peek-a-6510/assets/examples/) contains buildable 6502 assembly examples.
 - [`tests/`](tests/) contains unit and integration tests.

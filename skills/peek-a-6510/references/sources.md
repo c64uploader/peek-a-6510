@@ -13,6 +13,8 @@ Canonical bibliography of ground-truth hardware docs, test suites, and emulator 
 
 - **`Triad`** — *A SID player routine*: hard restart and why it needs two frames. <https://df.lth.se/~triad/krad/sidmidi.html>
 - **`reSID`** — envelope generator source with the ADSR delay bug explained. <https://sources.debian.org/src/lmms/1.1.3-8.1/plugins/sid/envelope.cc/>
+- **`pyresidfp`** — the detailed reSIDfp emulation of libsidplayfp as a Python package (GPL). <https://github.com/pyresidfp/pyresidfp>
+- **`cRSID`** — small SID player in C by Hermit (WTFPL). Its `libcRSID/C64/SID*.c` is a short, readable SID emulation: envelope with the ADSR delay bug, sync and ring routing, filter. <https://github.com/mdodkins/cRSID>
 - **`NESdev`** — *Arpeggio*: fast arpeggios and why low notes get muddy. <https://nesdev.org/wiki/Arpeggio>
 
 ## Emulators & Test Suites
