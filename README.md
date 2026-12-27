@@ -2,9 +2,11 @@
 
 Peek-a-6510 is an agent skill and Python driver for building, running, inspecting, and debugging Commodore 64 software with VICE.
 
-[![Peek-a-Border demo running on a C64 Ultimate](https://img.youtube.com/vi/wvd9D-iyfwk/maxresdefault.jpg)](https://www.youtube.com/watch?v=wvd9D-iyfwk)
+Agents use VICE interactively through [pysess](https://github.com/tsaarni/pysess), which keeps a Python session and its emulator connection alive between commands.
 
-*[Watch Peek-a-Border](https://www.youtube.com/watch?v=wvd9D-iyfwk), a [demo](#examples) built with this skill, running on a C64 Ultimate.*
+<a href="https://www.youtube.com/watch?v=wvd9D-iyfwk"><img src="docs/peek-a-border.png" width="384" alt="Peek-a-Border demo running on a C64 Ultimate"></a>
+
+*[Peek-a-Border](skills/peek-a-6510/assets/examples/peek-a-border/), a demo built with this skill. [Watch on YouTube](https://www.youtube.com/watch?v=wvd9D-iyfwk).*
 
 The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 
