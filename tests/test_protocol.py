@@ -211,6 +211,7 @@ def _make_bare_vice(conn: Connection | None = None) -> Vice:
     v._pc = 0x1000
     v._cached_regs = {"PC": 0x1000}
     v._last_cp_id = None
+    v._hit_ids = set()
     v._jammed = False
     v._exited = False
     v._cont_fut = None

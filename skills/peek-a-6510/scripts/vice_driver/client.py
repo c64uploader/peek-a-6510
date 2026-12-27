@@ -22,6 +22,7 @@ from typing import Any, Literal, Self
 
 from .disasm import disasm_bytes, disasm_one
 from .hardware import format_cia, format_sid, format_vic
+from .perf import Perf, breakdown
 from .protocol import (
     CMD_ADVANCE_INSTRUCTIONS,
     CMD_AUTOSTART,
@@ -276,6 +277,7 @@ class Vice:
         self._pc = 0
         self._cached_regs: dict[str, int] = {}
         self._last_cp_id: int | None = None
+        self._hit_ids: set[int] = set()  # every checkpoint hit since the last resume
         self._jammed = False
         self._exited = False
         self._cont_fut: Future[Stop] | None = None
@@ -443,6 +445,7 @@ class Vice:
                 self._jammed = False
                 self._restored_cycle = None
                 self._last_cp_id = None
+                self._hit_ids.clear()
                 self._cond.notify_all()
             elif pkt.resp_type == RESP_JAM:
                 self._jammed = True
@@ -454,6 +457,7 @@ class Vice:
                     info = decode_checkpoint_info(pkt.body)
                     if info["hit"]:
                         self._last_cp_id = info["id"]
+                        self._hit_ids.add(info["id"])
 
     def _map_regs(self, raw_regs: list[tuple[int, int]]) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -573,6 +577,7 @@ class Vice:
         with self._cond:
             seq = self._stop_seq
             self._last_cp_id = None
+            self._hit_ids.clear()
         self._conn.request(cmd, body=body, timeout=timeout, cmd_name=cmd_name)
         wait_to = self.timeout if timeout is None else timeout
         if not self._wait_stop_after(seq, timeout=wait_to):
@@ -586,6 +591,7 @@ class Vice:
         with self._cond:
             seq = self._stop_seq
             self._last_cp_id = None
+            self._hit_ids.clear()
         self._conn.request(CMD_EXIT, cmd_name="EXIT")
         try:
             stopped = self._wait_stop_after(seq, timeout=timeout)
@@ -619,6 +625,7 @@ class Vice:
         with self._cond:
             seq = self._stop_seq
             self._last_cp_id = None
+            self._hit_ids.clear()
         fut: Future[Stop] = Future()
         fut.set_running_or_notify_cancel()
         self._cont_fut = fut
@@ -737,6 +744,7 @@ class Vice:
         with self._cond:
             seq = self._stop_seq
             self._last_cp_id = None
+            self._hit_ids.clear()
             self._jammed = False
         reset_type = 1 if hard else 0
         self._conn.request(CMD_RESET, body=struct.pack("<B", reset_type), cmd_name="RESET")
@@ -995,10 +1003,26 @@ class Vice:
             remaining = self._remaining(deadline)
             if remaining is not None and remaining <= 0:
                 raise TimeoutError(f"{desc} timed out")
-            return self.cont(timeout=remaining)
+            return self._cont_to(cp["id"], remaining, desc)
         finally:
             with contextlib.suppress(Exception):
                 self.clear(cp["id"])
+
+    def _hit(self, cp_id: int) -> bool:
+        """Return whether checkpoint ``cp_id`` was hit since the last resume."""
+        with self._cond:
+            return cp_id in self._hit_ids
+
+    def _cont_to(self, cp_id: int, timeout: float | None, desc: str) -> Stop:
+        """Resume until checkpoint ``cp_id``; raise if anything else stops the target first."""
+        deadline = None if timeout is None else time.monotonic() + timeout
+        stop = self.cont(timeout=timeout)
+        if stop.reason == "halted":
+            # A stepout() cut short by a checkpoint stays armed in VICE and stops once more.
+            stop = self.cont(timeout=self._remaining(deadline))
+        if stop.jammed or stop.exited or not self._hit(cp_id):
+            raise RuntimeError(f"{desc} interrupted by {stop!r}")
+        return stop
 
     def until(
         self,
@@ -1007,17 +1031,20 @@ class Vice:
         hits: int = 1,
         timeout: float | None = 5.0,
     ) -> Stop:
-        """Run until hitting ``loc`` via a temporary breakpoint (``hits`` times)."""
+        """Run until hitting ``loc`` via a temporary breakpoint (``hits`` times).
+
+        Raises RuntimeError (target stays paused) if another checkpoint or a jam stops it first.
+        """
         if hits < 1:
             raise ValueError(f"hits must be >= 1, got {hits}")
         deadline = None if timeout is None else time.monotonic() + timeout
-        with self.temp_bp(loc, cond=cond):
+        with self.temp_bp(loc, cond=cond) as cp:
             stop: Stop | None = None
-            for _ in range(hits):
+            for i in range(hits):
                 remaining = self._remaining(deadline)
                 if remaining is not None and remaining <= 0:
                     raise TimeoutError(f"until({loc!r}) timed out after {timeout}s")
-                stop = self.cont(timeout=remaining)
+                stop = self._cont_to(cp["id"], remaining, f"until({loc!r}) hit {i + 1}/{hits}")
             assert stop is not None
             return stop
 
@@ -1134,6 +1161,111 @@ class Vice:
                 with contextlib.suppress(Exception):
                     self.clear(cp_id)
         return rows
+
+    def always(
+        self,
+        loc: int | str | Sequence[int | str],
+        cond: str,
+        frames: int = 50,
+        timeout: float = 60.0,
+    ) -> _Text:
+        """Assert that ``cond`` holds every time ``loc`` executes, for at least ``frames`` frames.
+
+        Runs at full speed. Raises AssertionError at the first violation (target stays paused
+        there), or if any ``loc`` is not reached within ``frames`` frames.
+        """
+        if frames < 1:
+            raise ValueError(f"frames must be >= 1, got {frames}")
+        locs = [loc] if isinstance(loc, (int, str)) else list(loc)
+        if not locs:
+            raise ValueError("loc must not be empty")
+        _, frame_cycles = self._timing_geom()
+        deadline = time.monotonic() + timeout
+        with contextlib.ExitStack() as stack:
+            # VICE conditions have no NOT operator.
+            bad = {
+                stack.enter_context(self.temp_bp(x, cond=f"({cond}) == $00"))["id"]: x for x in locs
+            }
+            unseen = {stack.enter_context(self.temp_bp(x))["id"]: x for x in locs}
+            begin = self._cpu_cycle()
+            while (elapsed := self._cpu_cycle() - begin) < frames * frame_cycles:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        f"always timed out after {timeout}s "
+                        f"({elapsed / frame_cycles:.0f}/{frames} frames)"
+                    )
+                stop = self.run(min(remaining, 0.1))
+                for cp_id, name in bad.items():
+                    if self._hit(cp_id):
+                        n = (self._cpu_cycle() - begin) / frame_cycles
+                        raise AssertionError(
+                            f"{name}: {cond} violated after {n:.1f} frames\n{self.where()}"
+                        )
+                seen = [cp_id for cp_id in unseen if self._hit(cp_id)]
+                for cp_id in seen:
+                    del unseen[cp_id]
+                    self.clear(cp_id)
+                    begin = self._cpu_cycle()
+                if stop.jammed or stop.exited or (stop.cp_id is not None and not seen):
+                    raise RuntimeError(f"always interrupted by {stop!r}")
+            if unseen:
+                names = ", ".join(str(x) for x in unseen.values())
+                raise AssertionError(f"{names} not reached in {frames} frames")
+        names = ", ".join(str(x) for x in locs)
+        return _Text(f"{names}: {cond} held for {elapsed // frame_cycles} frames")
+
+    def perf(
+        self,
+        start: int | str,
+        end: int | str | None = None,
+        count: int = 1,
+        top: int = 0,
+        timeout: float | None = 10.0,
+    ) -> Perf:
+        """Measure exact cycles from ``start`` to ``end`` (default: its RTS), ``count`` times.
+
+        ``top=N`` adds the N most expensive routines of the slowest run. Interrupts taken
+        during a run count toward its total and show up there as ``[irq]``.
+        """
+        if count < 1:
+            raise ValueError(f"count must be >= 1, got {count}")
+        if top < 0:
+            raise ValueError(f"top must be >= 0, got {top}")
+        start_addr = self.symbols.resolve(start)
+        same = end is not None and self.symbols.resolve(end) == start_addr
+        line_cycles, frame_cycles = self._timing_geom()
+        deadline = None if timeout is None else time.monotonic() + timeout
+        label = f"{start}..{'rts' if end is None else end}"
+        cycles: list[int] = []
+        rows: dict[str, int] = {}
+        span = ""
+        stop = self.until(start, timeout=timeout)
+        for i in range(count):
+            if i and not same:
+                stop = self.until(start, timeout=self._remaining(deadline))
+            begin, clock = stop, self._cpu_cycle()
+            if end is None:
+                stop = self.stepout(timeout=self._remaining(deadline))
+                if stop.regs["SP"] != (begin.regs["SP"] + 2) & 0xFF:
+                    raise RuntimeError(
+                        f"perf({start!r}) did not reach its RTS ({stop!r}); pass end="
+                    )
+            else:
+                stop = self.until(end, timeout=self._remaining(deadline))
+            # History clocks are off by the instruction in progress; the raster position is
+            # exact but wraps every frame. Together they give the exact count.
+            rough = self._cpu_cycle() - clock
+            a, b = begin.regs, stop.regs
+            part = (b["LIN"] - a["LIN"]) * line_cycles + b["CYC"] - a["CYC"]
+            took = part + round((rough - part) / frame_cycles) * frame_cycles
+            if not cycles or took > max(cycles):
+                span = f"L{a['LIN']}:{a['CYC']}->L{b['LIN']}:{b['CYC']}"
+                if top:
+                    history = self._read_history(min(took // 2 + 16, 0xFFFF))
+                    rows = breakdown(history, start_addr, took, self.symbols)
+            cycles.append(took)
+        return Perf(label, tuple(cycles), span, line_cycles, frame_cycles, rows, top)
 
     def _mem_header(
         self,

@@ -1,0 +1,45 @@
+# Verifying Timing and Performance
+
+Verified live on `x64sc` (PAL). Worked example: [open_borders.s](../assets/examples/open-borders/open_borders.s).
+
+## 1. Frame budget
+
+| Question | Call |
+|---|---|
+| Does the vblank work fit? | `v.perf("after_open", "vblank_done", count=50)`; compare `max` with the cycles to the next IRQ |
+| Is it locked to 50/60 Hz? | `v.perf("irq1", "irq1", count=6)`: `max` is `100% frame`, a dropped frame shows `200%` |
+| What costs the most? | add `top=5`; the table describes the slowest run |
+
+- PAL: `63` cyc/line, `312` lines, `19656` cyc/frame. Badlines and sprite DMA are included in the count.
+- `end` defaults to the `RTS` of `start`. IRQ handlers leave by `RTI` or `jmp $ea81`: pass `end`.
+- Interrupts during the run count toward the total and appear as `[irq]` in the table.
+- History holds roughly 25,000 instructions. Longer runs keep exact totals, but the table says it is partial.
+- Inputs drive cost: sample enough frames (`count`) to cover the worst case of an animation or a game state.
+
+## 2. Soak tests
+
+`v.always(loc, cond, frames)` checks every execution at full speed and stops at the first violation.
+
+```python
+v.always(["open_loop", "tail_loop"], "CY == $32", frames=4000)   # raster code stays locked
+v.always("update", "RL >= $11c", frames=500)                     # never starts before line 284
+```
+
+- Conditions use VICE registers (`A X Y SP RL CY`) and hex values. Parenthesize: `(A < $08) && (X != $00)`.
+- It fails if `loc` is never reached, so a wrong label cannot pass.
+- On failure the target is paused at the violation: use `v.history(20)`, or `v.bisect()` for bad memory state.
+
+## 3. What timing checks miss
+
+- **Pixels:** a color write can be locked and still land a cycle early. Compare the first and last pixels of each `v.frame("full").raster_row(line)` with the rest of the line; the default crop hides the outermost ones. Mask sprites that touch the edge.
+- **Values:** compare hardware registers with positions computed in Python from the same inputs.
+- **Chip revision:** repeat with `v.set_resource("VICIIModel", 0)` (6569) and `1` (8565, shows grey dots).
+
+## 4. Making 6502 code faster
+
+1. Measure with `top=`, and change only the largest rows.
+2. Precompute page-aligned tables at startup instead of shifting and adding per item.
+3. Replace indexed loops over hardware registers with unrolled absolute writes.
+4. Select only what is needed (the 2 smallest of 8) instead of sorting everything.
+5. Draw with padding that erases the previous position instead of a separate clear pass.
+6. Keep timed loops within one page: a taken branch across pages costs 1 extra cycle.
