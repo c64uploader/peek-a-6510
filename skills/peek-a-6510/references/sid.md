@@ -17,10 +17,18 @@ The envelope counter can otherwise start a note late, at random: weak, uneven dr
 
 | Frame | Write |
 |---|---|
-| -2 | waveform **without gate**, `AD = $0F`, `SR = $00` |
-| 0 | final `AD`/`SR`, frequency, control `$09` (gate + test) |
+| -2 | waveform **without gate**, `AD = $00`, `SR = $00` |
+| 0 | control `$09` (gate + test) **first**, then the final `AD`/`SR`, frequency |
 | 1 | waveform with gate |
 
+- Both details matter. Notes that started a frame or more late, of 121 (attack 0, two frames of restart, VICE 8580 / 6581):
+
+  | | `AD/SR`, then gate | gate, then `AD/SR` |
+  |---|---|---|
+  | `AD = $0F` at frame -2 (the common recipe) | 89 / 76 | 10 / 6 |
+  | `AD = $00` at frame -2 | 76 / 88 | **0 / 0** |
+
+  Registers look perfect in all four cases; only the envelope shows it (section 5).
 - Keep the old waveform at frame -2. Changing it (saw to pulse) makes an audible blip.
 - Look one row ahead to know if a note follows. Run per-frame effects *before* the note code, or they overwrite `$09`.
 - Spread the voices over the frames of a row (start 1, 2, 3, then restart 1, 2) to keep the worst frame short.
@@ -35,6 +43,12 @@ The envelope counter can otherwise start a note late, at random: weak, uneven dr
 | Chord | Arpeggio: a new chord note **every frame**, `$41`, `ADSR 0A69`, slow pulse width sweep `$200..$820`. Keep the notes above middle C, below it they turn to mud |
 | Bass | Saw `$21`, `ADSR 09C5`, `$D417 = $F1`, cutoff falls on every note (section 4) plus a slow sweep |
 | Lead | Pulse `$41`, `ADSR 3A79`, vibrato (6 Hz, about 7 cents each way) only after 16 frames |
+
+More tricks:
+
+- **Swell:** raising sustain on a held note does not make it louder. Use a slow attack with release `F`: gate off holds the level, gate on without a restart climbs on from there. Measured envelope: 61, held 60, 116, held 113, 169.
+- **Unison:** a fixed detune is wide in the bass and vanishes higher up. Add `k * frequency / 1024` instead: 1.7 cents per `k` at every pitch; `k` = 8..12 is a wide analog unison.
+- **Player cost:** the peak is the frame that starts the notes. Read and prepare events in the frames before; a voice in its gate + test frame is silent, so skip its pitch and pulse width until the waveform starts.
 
 ## 4. Filter: chips differ
 
@@ -65,6 +79,8 @@ def sid_row(v, s):
     return " | ".join(f"{note(r[i] | r[i+1] << 8)} {r[i+4]:02x} {r[i+5]:02x}{r[i+6]:02x}" for i in (0, 7, 14)) + f" | cut {r[22]:02x} {r[23]:02x}"
 print(*v.collect("vblank_done", sid_row, count=60, timeout=20), sep="\n")
 ```
+
+**Envelope:** late notes do not show in the registers, but in `ENV3` (`$D41C`, voice 3). Let the *program* copy it to a zero-page byte each frame: a monitor read returned 0. Launch with `warp=False, sound="/tmp/x.wav"`: with the default `launch()` it stayed constant. Compare many notes, as the fault is random; one good run proves nothing.
 
 **Sound:** record both chips, and solo a voice to see its filter or drum envelope:
 
