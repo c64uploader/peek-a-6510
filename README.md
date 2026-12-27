@@ -11,6 +11,23 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 - [`tests/`](tests/) contains unit and integration tests.
 - [`pyproject.toml`](pyproject.toml) configures Python development tooling.
 
+## Examples
+
+You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.sourceforge.io/) to run them (macOS: `brew install cc65 vice`).
+
+| Example | Shows |
+|---|---|
+| [`hello`](skills/peek-a-6510/assets/examples/hello/hello.s) | Minimal program |
+| [`peek-a-border`](skills/peek-a-6510/assets/examples/peek-a-border/peek_a_border.s) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
+
+```bash
+cd skills/peek-a-6510/assets/examples/peek-a-border
+cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln peek_a_border.lbl -o peek_a_border.prg peek_a_border.s
+x64sc peek_a_border.prg
+```
+
+The `.prg` also runs on real hardware. `hello` builds the same way with its own file names.
+
 ## Development
 
 ```bash
