@@ -28,11 +28,18 @@ pysess exec vice -c 'v.screenshot("/tmp/hello.png")'   # crop: "visible" | "inne
 pysess exec vice -c 'v.quit()' && pysess kill vice
 ```
 
-### ~5ms hot-reload in a live window
-Reserve `autostart()` for a fresh BASIC/KERNAL boot; after edits, reload into the same running `x64sc`:
+### ~5ms hot-reload (1-turn build + verify)
+Reserve `autostart()` for a fresh BASIC/KERNAL boot. After edits, assemble, reload, and verify in one call; sweep timing tweaks in a `pysess` loop and reserve `screenshot()` for final sign-off:
 ```python
-with v.paused():  # halts if resumed, restores running on exit (even on exception)
-    v.load_prg("/tmp/raster_sprite.prg", symbols="/tmp/raster_sprite.lbl", run_at="start")
+def reload(src="/tmp/prog.s"):
+    import subprocess
+    subprocess.run(["cl65", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
+                    "-Ln", "/tmp/p.lbl", "-o", "/tmp/p.prg", src], check=True)
+    with v.paused():  # halts if resumed, restores running on exit (even on exception)
+        v.load_prg("/tmp/p.prg", symbols="/tmp/p.lbl", run_at="start")
+        rows = v.collect("open_lines", ("LIN", "CYC"), count=8)
+        pix, w, h = v.frame("visible")
+    return rows, len(set(pix)), (w, h)
 ```
 
 ### Cycle & raster debugging
@@ -69,7 +76,7 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 | Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` |
 | Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0)` |
 | Memory / CPU | `mem(addr, length, bank="cpu", memspace=0, sidefx=False)`, `poke(addr, data, ...)`, `find(pattern, start=0, end=0xFFFF, ...)`, `u8(addr, ...)`, `u16(addr, ...)`, `hexdump(addr, length=64, ...)`, `regs(memspace=0)`, `set_reg(memspace=0, **values)`, `disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)`, `history(count=20, memspace=0)`, `where(disasm_lines=6, bank="cpu")` |
-| HW / I/O / state | `screen_text()`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
+| HW / I/O / state | `screen_text()`, `frame(crop="visible")`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
 
 ## 4. Toolchains
 

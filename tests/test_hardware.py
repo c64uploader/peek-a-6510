@@ -134,6 +134,12 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
         ("visible", (320, 200)),
         ("full", (320, 200)),
     ):
+        fpix, fw, fh = vice.frame(crop=crop)
+        assert len(fpix) == fw * fh
+        assert all(0 <= b <= 15 for b in fpix)
+        assert len(set(fpix)) >= 2
+        if crop == "inner":
+            assert (fw, fh) == (320, 200)
         out = vice.screenshot(tmp_path / f"shot_{crop}.png", crop=crop)
         chunks = _read_png_chunks(out.read_bytes())
         w, h, bpp, color_type = struct.unpack_from(">IIBB", chunks[b"IHDR"], 0)

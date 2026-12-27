@@ -981,12 +981,11 @@ class Vice:
         raw = self.mem(screen_addr, 1000, bank="ram", sidefx=False)
         return _Text(decode_screen_ram(raw, lowercase=lowercase))
 
-    def screenshot(
+    def frame(
         self,
-        path: str | os.PathLike[str],
         crop: Literal["visible", "inner", "full"] = "visible",
-    ) -> Path:
-        """Capture the current VICE display as an 8-bit indexed PNG file."""
+    ) -> tuple[bytes, int, int]:
+        """Return ``(pixels, width, height)`` palette indices (0..15) for the current display."""
         self._check_not_running()
         pkt, _ = self._conn.request(CMD_DISPLAY_GET, body=b"\x00\x00", cmd_name="DISPLAY_GET")
         body = pkt.body
@@ -999,7 +998,15 @@ class Vice:
         if len(pixels) < dw * dh:
             # VICE 3.10 DISPLAY_GET can omit the last few border bytes.
             pixels += b"\x00" * (dw * dh - len(pixels))
-        cropped, width, height = crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
+        return crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
+
+    def screenshot(
+        self,
+        path: str | os.PathLike[str],
+        crop: Literal["visible", "inner", "full"] = "visible",
+    ) -> Path:
+        """Capture the current VICE display as an 8-bit indexed PNG file."""
+        cropped, width, height = self.frame(crop=crop)
         out = Path(path)
         out.write_bytes(encode_indexed_png(cropped, width, height, self.palette))
         return out
