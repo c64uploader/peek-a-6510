@@ -80,9 +80,10 @@ def test_crop_display_and_png_encoding() -> None:
 
 def test_format_vic_sid_cia() -> None:
     vic_regs = bytearray(0x2F)
-    vic_regs[0x11] = 0x9B  # den=on, raster bit8=1
+    vic_regs[0x11] = 0x9B  # den=on, raster bit8=1, 25row, yscroll=3
     vic_regs[0x12] = 0x32  # raster=$132
     vic_regs[0x15] = 0x01  # sprite 0 enabled
+    vic_regs[0x16] = 0xC8  # 40col, xscroll=0
     vic_regs[0x00] = 100
     vic_regs[0x01] = 120
     vic_regs[0x18] = 0x15  # screen $0400, char $1000
@@ -94,8 +95,14 @@ def test_format_vic_sid_cia() -> None:
     vic_text = format_vic(bytes(vic_regs), dd00=0x03)
     assert "mode=text" in vic_text
     assert "raster=$132(306)" in vic_text
+    assert "geom=25row/40col xscroll=0 yscroll=3" in vic_text
     assert "screen=$0400" in vic_text
     assert "spr0: x=100 y=120 col=1(white)" in vic_text
+
+    vic_regs[0x11] = 0x15  # 24row, yscroll=5
+    vic_regs[0x16] = 0xC2  # 38col, xscroll=2
+    vic_border = format_vic(bytes(vic_regs), dd00=0x03)
+    assert "geom=24row/38col xscroll=2 yscroll=5" in vic_border
 
     sid_regs = bytearray(0x19)
     sid_regs[0x04] = 0x21  # SAW + gate

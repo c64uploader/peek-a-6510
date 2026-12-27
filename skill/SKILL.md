@@ -17,7 +17,7 @@ Use `x64sc` with Binary Monitor v2 driven by the stdlib-only [vice_driver](./scr
   - `KEYMATRIX_SET (0x74)` and `JOYSTICK_SET (0xa3)` return `INVALID_TYPE (0x83)`; use `keys()` (`0x72`) and `joy()` (`0xa2`).
   - `DISPLAY_GET (0x84)` omits the last 4 overscan bytes of `504x312`; `screenshot()` pads them automatically.
 - **macOS**: `x64sc` needs access to `~/.config/vice` and localhost TCP (outside the default sandbox).
-- **`autostart()` vs `load_prg()`**: `autostart()` only auto-runs a BASIC `$0801` `SYS` stub; use `load_prg()` to copy raw machine code directly to RAM.
+- **`autostart()` vs `load_prg()`**: reserve `autostart()` for fresh BASIC/KERNAL boots (it takes ~2s and only auto-runs a `$0801` `SYS` stub). For fast ~5ms edit-rebuild-run loops, use `load_prg(path, symbols=..., run_at=...)`.
 
 ## Start VICE with `runagent`
 
@@ -41,30 +41,54 @@ Exported constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`.
 | `v.cont(timeout=None)` | Resume until checkpoint/JAM/timeout/`KeyboardInterrupt`; pauses cleanly on interrupt or timeout. |
 | `v.run(seconds)` | Resume for up to `seconds`, returning early on stop or halting cleanly (never raises `TimeoutError`). |
 | `v.resume()` / `v.wait(timeout=None)` / `v.halt()` | Async run across `pysess` turns; `halt()` is idempotent when paused. |
-| `v.running()` | Context manager that resumes inside the block and halts cleanly on exit. |
+| `v.running()` / `v.paused()` | Context managers: `running()` resumes and halts on exit; `paused()` halts a resumed target and restores running on exit. |
 | `v.step(count=1)` / `v.next(count=1)` / `v.stepout(timeout=None)` | Step into, step over subroutines, or run until `RTS`. |
+| `v.until(loc, cond=None, timeout=5.0)` | Run until hitting `loc` via a temporary breakpoint in one call. |
 | `v.reset(hard=False)` / `v.quit()` / `v.close()` | Soft/hard reset, clean emulator exit (`rc=0`), or close socket. |
-| `v.autostart(path, run=True, file_index=0)` / `v.load_prg(path)` | Autostart PRG/D64/T64, or load a PRG directly into RAM and return its load address. |
+| `v.autostart(path, run=True, file_index=0)` | Full BASIC/KERNAL boot + autostart of PRG/D64/T64. |
+| `v.load_prg(path, symbols=None, run_at=None)` | ~5ms hot-reload directly into RAM; optionally clears & loads `.lbl`/`.vs` and sets `PC = run_at` (int or symbol). |
 | `v.load_symbols(path, clear=False)` / `v.symbols` | Load VICE `.lbl`/`.vs` labels (`al`, `add_label`) for symbolic addresses and annotations. |
 | `v.bp(loc, cond=None, temp=False, memspace=0)` | Execution breakpoint at int, `"$xxxx"`, `"0xxxxx"`, or symbol name. |
 | `v.watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)` | Watchpoint (`"read"`, `"write"`, or `"rw"`). |
 | `v.tracepoint(loc, cond=None, memspace=0)` | Non-stopping execution tracepoint. |
 | `v.temp_bp(...)` / `v.temp_watch(...)` | Context managers that always delete the checkpoint on exit. |
 | `v.bps()` / `v.toggle(cp_id, enabled)` / `v.clear(cp_id)` / `v.clear_all()` | List (with `addr` and `kind`), toggle, or delete checkpoints. |
-| `v.collect(loc, fn=None, count=10, cond=None, until=None, timeout=None)` | Hit a temporary breakpoint up to `count` times; returns partial rows on timeout after ≥1 hit. |
+| `v.collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0)` | Hit a temporary bp up to `count` times. `fn` may be a callable, a field sequence like `("LIN", "CYC", "sprite_x")` (regs or `u8(sym)`), or `None`. |
 | `v.mem(addr, length, bank="cpu", memspace=0, sidefx=False)` | Read bytes (`addr` accepts int/hex/symbol). |
 | `v.poke(addr, data, bank="cpu", memspace=0, sidefx=False)` | Write `int`, `bytes`, `bytearray`, or `Iterable[int]` (e.g. `[0xa9, 0x05, 0x60]`). |
+| `v.find(pattern, start=0, end=0xFFFF, bank="cpu", memspace=0)` | Search memory range for a byte pattern (`bytes`/`Iterable[int]`) and return matching addresses. |
 | `v.u8(addr, ...)` / `v.u16(addr, ...)` / `v.hexdump(addr, length=64, ...)` | Read unsigned byte, little-endian word, or formatted hex + ASCII dump. |
-| `v.regs(memspace=0)` / `v.set_reg(memspace=0, **values)` | Read or set registers (case-insensitive, e.g. `set_reg(a=0x42, pc=0x080d)`). |
-| `v.disasm(addr=None, count=12, bank="cpu", memspace=0)` | Client-side 6502/6510 disassembly (including undocumented opcodes) with symbol labels. |
+| `v.regs(memspace=0)` / `v.set_reg(memspace=0, **values)` | Read or set registers (case-insensitive; `pc` accepts symbols/hex strings, e.g. `set_reg(pc="start")`). |
+| `v.disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)` | Client-side 6502/6510 disassembly (with undocumented opcodes, labels, and optional `[cycles]`). |
 | `v.history(count=20, memspace=0)` | Formatted disassembly lines for recent executed instructions (`A`/`X`/`Y`/`SP`, `cyc`). |
 | `v.where(disasm_lines=6, bank="cpu")` | One-shot summary: PC + symbol, `A`/`X`/`Y`/`SP`, `NV-BDIZC`, `$00`/`$01`, `LIN`/`CYC`, disassembly. |
 | `v.screen_text()` | Decode the active 40x25 text screen respecting `$DD00` VIC bank and `$D018`. |
 | `v.screenshot(path, crop="visible")` | Write stdlib-only 8-bit indexed PNG (`"inner"`, `"visible"`, or `"full"`). |
-| `v.vic()` / `v.sid()` / `v.cia()` | Formatted VIC-II, SID, and CIA1/CIA2 state (`sidefx=False`). |
+| `v.vic()` / `v.sid()` / `v.cia()` | Formatted VIC-II (including `25row`/`24row`, `40col`/`38col`, `xscroll`/`yscroll`), SID, and CIA1/CIA2 state (`sidefx=False`). |
 | `v.keys(text)` / `v.joy(port, *inputs)` | Feed PETSCII keys (`\n` → `\r`, uppercased for `str`; raw `bytes` verbatim) or joystick directions/bitmasks (empty = release). |
 | `v.save_snapshot(path, roms=False, disks=False)` / `v.load_snapshot(path)` | Save/restore `.vsf` snapshot (`load_snapshot` returns new PC). |
 | `v.resource(name)` / `v.set_resource(name, value)` | Read/write VICE integer or string resources. |
+
+### Hot-reload loop (~5ms) vs `autostart()`
+
+Use `autostart()` once for a fresh BASIC/KERNAL boot. After editing and reassembling, reload straight into the same running `x64sc` window without restarting or waiting for boot:
+
+```python
+with v.paused():
+    v.load_prg("/tmp/raster_sprite.prg", symbols="/tmp/raster_sprite.lbl", run_at="start")
+```
+
+When the target is running interactively (`v.resume()`), `with v.paused():` halts on enter, lets you inspect or reload, and automatically resumes on exit—even if an exception occurs.
+
+### Multi-frame raster stability check
+
+A single `screenshot()` can hide 1-cycle raster jitter or flicker. Sample the IRQ entry point across several frames with field tuples:
+
+```python
+v.collect("open_lines", ("LIN", "CYC"), count=8)
+```
+
+For cycle-exact timing work, pass `cycles=True` to `v.disasm("irq2", count=10, cycles=True)`.
 
 ### Quick loop example
 
@@ -75,9 +99,8 @@ cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg sk
 
 pysess exec vice -t 15 <<'EOF'
 v.load_symbols("/tmp/hello.lbl", clear=True)
-v.bp("loop")
 v.autostart("/tmp/hello.prg", run=True)
-v.cont(timeout=5)
+v.until("loop", timeout=5)
 EOF
 
 pysess exec vice -c 'v.where()'

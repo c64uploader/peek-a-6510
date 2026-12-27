@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 from vice_driver import SymbolTable, Vice, ViceError, disasm_bytes, disasm_one
-from vice_driver.disasm import OPCODES
+from vice_driver.disasm import OPCODE_CYCLES, OPCODES
 
 
 @pytest.fixture(autouse=False)
@@ -117,6 +117,7 @@ def test_symbol_table_parse_and_resolve(tmp_path: Path) -> None:
 
 def test_disasm_all_modes_and_undocumented() -> None:
     assert len(OPCODES) == 256
+    assert len(OPCODE_CYCLES) == 256
     st = SymbolTable()
     st._by_name["target"] = 0x1234
     st._by_addr[0x1234] = "target"
@@ -160,6 +161,18 @@ def test_disasm_all_modes_and_undocumented() -> None:
     )
     assert lines[0] == "> $080d  a9 05     LDA #$05"
     assert lines[1] == "  $080f  20 34 12  JSR $1234 ; target"
+
+    cyc_lines = disasm_bytes(
+        bytes([0xA9, 0x05, 0x20, 0x34, 0x12, 0x20]),
+        0x080D,
+        3,
+        symbols=st,
+        highlight_pc=0x080D,
+        cycles=True,
+    )
+    assert cyc_lines[0].endswith("[2]")
+    assert cyc_lines[1].endswith("[6]")
+    assert "[" not in cyc_lines[2]
 
 
 def test_checkpoints_symbols_cond_watch_trace(
@@ -252,16 +265,26 @@ def test_collect_disasm_and_where(
         "loop",
         fn=lambda _v, s: s.regs["X"],
         count=10,
-        until=lambda x: x == 3,
+        until=lambda x: x == 2,
         timeout=5.0,
     )
-    assert rows == [0, 1, 2, 3]
+    assert rows == [0, 1, 2]
     assert vice.bps() == []
 
-    d_text = repr(vice.disasm(addr="loop", count=4))
+    tuple_rows = vice.collect("loop", ("LIN", "CYC", "counter"), count=2, timeout=5.0)
+    assert len(tuple_rows) == 2
+    assert len(tuple_rows[0]) == 3
+    assert all(isinstance(v, int) for v in tuple_rows[0])
+    assert vice.bps() == []
+
+    with pytest.raises(TypeError):
+        vice.collect("loop", fn="LIN")
+
+    d_text = repr(vice.disasm(addr="loop", count=4, cycles=True))
     assert "loop:" in d_text
     assert "JSR" in d_text
     assert "; helper" in d_text
+    assert "[6]" in d_text
 
     w_text = repr(vice.where(disasm_lines=4))
     assert "PC=" in w_text
@@ -270,3 +293,26 @@ def test_collect_disasm_and_where(
     assert "01=" in w_text
     assert "LIN=" in w_text
     assert "CYC=" in w_text
+
+
+def test_hot_reload_until_and_symbolic_set_reg(
+    vice: Vice,
+    clean_bps: None,
+    sample_prg: tuple[Path, Path],
+) -> None:
+    prg, lbl = sample_prg
+    load_addr = vice.load_prg(prg, symbols=lbl, run_at="main")
+    assert load_addr == 0x0801
+    assert vice.regs()["PC"] == vice.symbols.resolve("main")
+
+    with pytest.raises(TypeError):
+        vice.set_reg(a="main")
+
+    stop = vice.until("done", timeout=None)
+    assert stop.pc == vice.symbols.resolve("done")
+    assert vice.u8("counter") == 5
+    assert vice.bps() == []
+
+    vice.set_reg(pc="main")
+    assert len(vice.collect("loop", ("A",), count=2, timeout=None)) == 2
+    assert vice.bps() == []

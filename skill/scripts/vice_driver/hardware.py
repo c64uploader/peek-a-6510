@@ -61,8 +61,14 @@ def format_vic(vic_regs: bytes, dd00: int) -> str:
     irq_flags = _irq_bits(vic_regs[0x19])
     irq_mask = _irq_bits(vic_regs[0x1A])
 
+    rows = "25row" if ctrl1 & 0x08 else "24row"
+    yscroll = ctrl1 & 0x07
+    cols = "40col" if ctrl2 & 0x08 else "38col"
+    xscroll = ctrl2 & 0x07
+
     lines = [
         f"VIC-II: mode={mode} den={den} raster=${raster:03x}({raster})",
+        f"  geom={rows}/{cols} xscroll={xscroll} yscroll={yscroll}",
         f"  bank={bank_num} (${bank_base:04x}) screen=${screen_base:04x} "
         f"char=${char_base:04x} $d018=${mem_ptr:02x}",
         f"  border={border} bg0={bg0} irq={irq_flags} mask={irq_mask}",

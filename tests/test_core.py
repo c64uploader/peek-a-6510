@@ -116,6 +116,35 @@ def test_cont_timeout_and_resume_halt(vice: Vice) -> None:
     assert "A=$" in repr(stopped)
 
 
+def test_paused_and_find(vice: Vice) -> None:
+    vice.poke(0xC000, bytes([0x4C, 0x00, 0xC0]))
+    vice.set_reg(pc=0xC000)
+
+    with vice.paused():
+        assert vice.regs()["PC"] == 0xC000
+    assert vice.regs()["PC"] == 0xC000
+
+    vice.resume()
+    with pytest.raises(RuntimeError, match="boom"), vice.paused():
+        assert vice.regs()["PC"] == 0xC000
+        raise RuntimeError("boom")
+    with pytest.raises(RuntimeError, match="target is running"):
+        vice.regs()
+    assert vice.halt().pc == 0xC000
+
+    vice.poke(0xC040, bytes([0xAA, 0xAA, 0xAA, 0x00, 0xAA, 0xAA]))
+    assert vice.find(bytes([0xAA, 0xAA]), start=0xC040, end=0xC046) == [0xC040, 0xC041, 0xC044]
+    assert vice.find([0xDE, 0xAD, 0xBE], start=0xC040, end=0xC046) == []
+    assert len(vice.mem(0, 0x10000)) == 0x10000
+    marker = bytes([0x13, 0x37, 0xC6, 0x40, 0x99, 0x66])
+    vice.poke(0xC048, marker)
+    assert 0xC048 in vice.find(marker)
+    with pytest.raises(ValueError):
+        vice.find(b"", start=0xC040, end=0xC046)
+    with pytest.raises(ValueError):
+        vice.find(b"\xaa", start=0xC050, end=0xC040)
+
+
 def test_history_and_reset(vice: Vice) -> None:
     vice.step(count=5)
     hist = repr(vice.history(count=5))

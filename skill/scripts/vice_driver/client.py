@@ -7,7 +7,7 @@ import os
 import struct
 import threading
 import time
-from collections.abc import Callable, Generator, Iterable
+from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
@@ -462,6 +462,18 @@ class Vice:
                 self._cont_fut = None
                 fut.result()
 
+    @contextlib.contextmanager
+    def paused(self) -> Generator[None]:
+        """Temporarily halt a resumed target, then resume on exit."""
+        was_running = self._cont_fut is not None and not self._cont_fut.done()
+        if was_running:
+            self.halt()
+        try:
+            yield
+        finally:
+            if was_running:
+                self.resume()
+
     def step(self, count: int = 1) -> Stop:
         """Step into `count` instructions."""
         if count < 1 or count > 0xFFFF:
@@ -532,13 +544,22 @@ class Vice:
         if resumed and not self._conn.closed:
             self._pause_and_sync(seq)
 
-    def load_prg(self, path: str | os.PathLike[str]) -> int:
+    def load_prg(
+        self,
+        path: str | os.PathLike[str],
+        symbols: str | os.PathLike[str] | None = None,
+        run_at: int | str | None = None,
+    ) -> int:
         """Load a C64 PRG directly into RAM and return its 16-bit load address."""
         data = Path(path).read_bytes()
         if len(data) < 3:
             raise ValueError(f"PRG file too short ({len(data)} bytes)")
         (load_addr,) = struct.unpack_from("<H", data, 0)
         self.poke(load_addr, data[2:], bank="ram")
+        if symbols is not None:
+            self.load_symbols(symbols, clear=True)
+        if run_at is not None:
+            self.set_reg(pc=run_at)
         return load_addr
 
     def quit(self) -> None:
@@ -718,17 +739,44 @@ class Vice:
         for cp in self.bps():
             self.clear(cp["id"])
 
+    def until(
+        self,
+        loc: int | str,
+        cond: str | None = None,
+        timeout: float | None = 5.0,
+    ) -> Stop:
+        """Run until hitting ``loc`` via a temporary breakpoint."""
+        with self.temp_bp(loc, cond=cond):
+            return self.cont(timeout=timeout)
+
     def collect(
         self,
         loc: int | str,
-        fn: Callable[[Self, Stop], Any] | None = None,
+        fn: Callable[[Self, Stop], Any] | Sequence[str] | None = None,
         count: int = 10,
         cond: str | None = None,
         until: Callable[[Any], Any] | None = None,
-        timeout: float | None = None,
+        timeout: float | None = 5.0,
     ) -> list[Any]:
         """Hit a temporary breakpoint up to ``count`` times and collect samples."""
-        sampler = fn or (lambda _v, s: dict(s.regs))
+        if fn is None:
+
+            def sampler(_v: Self, s: Stop) -> Any:
+                return dict(s.regs)
+
+        elif callable(fn):
+            sampler = fn
+        elif isinstance(fn, Sequence) and not isinstance(fn, (str, bytes)):
+            fields = tuple(fn)
+
+            def sampler(v: Self, s: Stop) -> tuple[int, ...]:
+                regs_ci = {k.lower(): val for k, val in s.regs.items()}
+                return tuple(
+                    regs_ci[f.lower()] if f.lower() in regs_ci else v.u8(f) for f in fields
+                )
+
+        else:
+            raise TypeError(f"fn must be callable, sequence of field names, or None, got {fn!r}")
         rows: list[Any] = []
         deadline = None if timeout is None else time.monotonic() + timeout
         with self.temp_bp(loc, cond=cond) as cp:
@@ -784,6 +832,9 @@ class Vice:
         if len(pkt.body) < 2:
             raise ValueError("MEM_GET response too short")
         (resp_len,) = struct.unpack_from("<H", pkt.body, 0)
+        if resp_len == 0 and length == 0x10000:
+            # VICE wraps the uint16 response length to 0 for a full 64 KiB MEM_GET.
+            return pkt.body[2 : 2 + length]
         return pkt.body[2 : 2 + resp_len]
 
     def poke(
@@ -845,12 +896,37 @@ class Vice:
             lines.append(f"${base + offset:04x}: {hex_part:<47}  {ascii_part}")
         return _Text("\n".join(lines))
 
+    def find(
+        self,
+        pattern: bytes | bytearray | Iterable[int],
+        start: int | str = 0,
+        end: int | str = 0xFFFF,
+        bank: str | int = "cpu",
+        memspace: int = 0,
+    ) -> list[int]:
+        """Search memory range ``start..end`` for ``pattern`` and return matching addresses."""
+        needle = bytes(pattern)
+        if not needle:
+            raise ValueError("pattern must not be empty")
+        start_addr = self.symbols.resolve(start)
+        end_addr = self.symbols.resolve(end)
+        if start_addr > end_addr:
+            raise ValueError(f"start ${start_addr:04x} exceeds end ${end_addr:04x}")
+        data = self.mem(start_addr, end_addr - start_addr + 1, bank=bank, memspace=memspace)
+        hits: list[int] = []
+        pos = data.find(needle, 0)
+        while pos != -1:
+            hits.append(start_addr + pos)
+            pos = data.find(needle, pos + 1)
+        return hits
+
     def disasm(
         self,
         addr: int | str | None = None,
         count: int = 12,
         bank: str | int = "cpu",
         memspace: int = 0,
+        cycles: bool = False,
     ) -> _Text:
         """Disassemble `count` 6502/6510 instructions starting at `addr` (default: PC)."""
         r = self.regs(memspace=memspace)
@@ -858,7 +934,9 @@ class Vice:
         start = pc if addr is None else self.symbols.resolve(addr)
         length = min(max(count * 3, 1), 0x10000 - start)
         data = self.mem(start, length, bank=bank, memspace=memspace)
-        lines = disasm_bytes(data, start, count, symbols=self.symbols, highlight_pc=pc)
+        lines = disasm_bytes(
+            data, start, count, symbols=self.symbols, highlight_pc=pc, cycles=cycles
+        )
         return _Text("\n".join(lines))
 
     def where(self, disasm_lines: int = 6, bank: str | int = "cpu") -> _Text:
@@ -1069,8 +1147,8 @@ class Vice:
                     self._pc = mapped["PC"]
         return mapped
 
-    def set_reg(self, memspace: int = 0, **values: int) -> dict[str, int]:
-        """Set one or more CPU registers by case-insensitive name (e.g. a=0x42, pc=0x080d)."""
+    def set_reg(self, memspace: int = 0, **values: int | str) -> dict[str, int]:
+        """Set one or more CPU registers by case-insensitive name (``pc`` accepts symbols)."""
         self._check_not_running()
         if not values:
             return self.regs(memspace=memspace)
@@ -1080,6 +1158,10 @@ class Vice:
             if reg_id is None:
                 available = sorted(n for n, _ in self.reg_meta.values())
                 raise ValueError(f"Unknown register {name!r}; available: {available}")
+            if isinstance(val, str):
+                if name.lower() != "pc":
+                    raise TypeError(f"Register {name!r} requires an int, got {val!r}")
+                val = self.symbols.resolve(val)
             items += struct.pack("<BBH", 3, reg_id, val & 0xFFFF)
         body = struct.pack("<BH", memspace, len(values)) + bytes(items)
         pkt, _ = self._conn.request(
