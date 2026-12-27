@@ -122,6 +122,6 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 ## 6. References
 
-Capturing sound or video: [recording.md](./references/recording.md).
+Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [recording.md](./references/recording.md).
 
 Check [references/](./references/) for compact, live-verified topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.

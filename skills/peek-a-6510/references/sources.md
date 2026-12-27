@@ -9,6 +9,12 @@ Canonical bibliography of ground-truth hardware docs, test suites, and emulator 
   - Mirror: <https://www.zimmers.net/cbmpics/cbm/c64/vic-ii.txt>
   - Authoritative for: PAL 6569 / NTSC 6567 raster timing, badlines, graphics modes, FLD, border flip-flops, and sprite DMA/display evaluation (§3.8.1).
 
+## SID (Sound)
+
+- **`Triad`** — *A SID player routine*: hard restart and why it needs two frames. <https://df.lth.se/~triad/krad/sidmidi.html>
+- **`reSID`** — envelope generator source with the ADSR delay bug explained. <https://sources.debian.org/src/lmms/1.1.3-8.1/plugins/sid/envelope.cc/>
+- **`NESdev`** — *Arpeggio*: fast arpeggios and why low notes get muddy. <https://nesdev.org/wiki/Arpeggio>
+
 ## Emulators & Test Suites
 
 - **`VICE-testprogs`** — Hardware regression test suite (VIC-II, CIA, CPU/6510, SID, IRQ/NMI, memory)
