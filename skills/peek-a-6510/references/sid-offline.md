@@ -2,7 +2,7 @@
 
 A SID only sees register writes. [sid_offline.py](../scripts/sid_offline.py) works on that list of `(cycle, register, value)`:
 
-1. **Record** it in VICE, for any program. Works in warp: 97 s of music took 16 s.
+1. **Record** it in VICE, for any program. Works in warp, about 6x real time.
 2. **Edit** it: solo a voice, scale the filter, or leave it.
 3. **Render** it with a software SID in seconds, without running the program again.
 
@@ -40,14 +40,14 @@ EOF
 
 A log is a plain list: write your own to test one sound without a program. `$D41B`/`$D41C` reads and NMIs happened in VICE, so filter FM is in the log. `solo` cannot undo what the program computed from them.
 
-`pyresidfp` (GPL) has ready packages up to Python 3.14. On newer versions the install compiles it: needs a C++ compiler, took 10 s.
+`pyresidfp` (GPL) has ready packages up to Python 3.14. Newer versions need a C++ compiler.
 
-## 2. Analysis that worked
+## 2. Analysis
 
 - **Calibrate first.** Send a known signal (noise through the filter, `filter_peak`) before you believe a cutoff in Hz.
 - **FFT length = the question.** One bin is `48000 / n` Hz: 8192 gives 6 Hz, enough for formants, too coarse for detune (use 65536 or more on a held note). Average many windows for noise.
 - **Random faults need many trials:** a fault in 5% of the notes passes a test of 20 notes 36% of the time (`0.95^20`), of 100 notes 0.6%.
-- **Suspect a perfect result.** Prove that the test can fail: a hard restart test showed 0% late notes for every recipe, because release `0` cannot trigger the bug.
+- **Prove that a test can fail** before trusting a perfect result. Release `0`, for example, never triggers the late-note bug.
 
 ### From a WAV to a fix
 
@@ -66,10 +66,10 @@ Compare bars with each other, with a version you like, or with the other chip: t
 
 | You see | Meaning | Try |
 |---|---|---|
-| 60 and 125 Hz bands 7 to 10 dB lower than in similar bars | bass missing (measured by removing it) | gate, pitch and envelope of the bass: `score`, `solo` |
+| 60 and 125 Hz bands 7 to 10 dB lower than in similar bars | bass missing | gate, pitch and envelope of the bass: `score`, `solo` |
 | One voice alone (`solo`) 10 dB or more below another in the same bands | probably hidden (rule of thumb) | move it an octave, brighter waveform, lower sustain of the louder voice |
 | Level jumps between bars, not in the score | a voice too loud, or a note that died early; the registers can look correct | `solo` each voice, print levels per bar |
-| Bands from 1000 Hz up a few dB low: dark. Bands below 250 Hz low: thin | cutoff or register choice | `scale_cutoff(log, 1.4)`; halving the cutoff took only 2 to 3 dB off, as one voice of three was filtered |
+| Bands from 1000 Hz up a few dB low: dark. Bands below 250 Hz low: thin | cutoff or register choice | `scale_cutoff(log, 1.4)`; only moves the filtered voices, so expect 2 to 3 dB in a full mix |
 | 8580 and 6581 differ by 5 dB in some bands | normal for filtered sound | a separate cutoff table per chip, or leave it |
 | High peak only in the first bar (0.59 against 0.15, 6581) | click from a change of `$D417`/`$D418` (filter routing, volume), also with silent voices | set both once, well before the first note, and keep them |
 | Level of a detuned pair constant over a held note | no beating: detune missing or note too short | one beat lasts `1 / (f2 - f1)` s: 5 cents at 440 Hz is 0.8 s, at 65 Hz 5 s. More cents beat faster, not deeper |
@@ -92,7 +92,7 @@ bar   8 step  0 | G4 0-4-7-10-12 | ~D4            | ~G2
 
 `~` is a new pitch without a new attack, `0-4-7` a fast arpeggio in semitones. Hard restarts are hidden, vibrato is rounded away, and a slide shows the note it reaches.
 
-Checked against the song data of `peek-a-sid` (383 notes and gate-offs): all but 64 agree. Those 64 are drum roll strokes, read a semitone high because the next stroke comes before the pitch has fallen all the way. A wrong `step` gives a wrong table without a warning.
+Fast drum rolls can read a semitone high: the next stroke comes before the pitch has fallen all the way. A wrong `step` gives a wrong table without a warning.
 
 ## 3. Other software SIDs
 
@@ -179,6 +179,6 @@ Notes, balance and unfiltered sound agree. The error is in filtered sound: the w
 | `ReSidFp` | 111 | 445 | 820 | 1758 | 3562 |
 | cRSID | 82 | 393 | 779 | 1447 | 2807 |
 
-Which one is closest to a real 8580 is not tested here; a C64 Ultimate also measured lower than VICE ([sid.md](./sid.md) section 4). Sounds that need an exact cutoff, such as vowels, may differ on hardware: also listen to `scale_cutoff(log, 0.7)` and prefer settings that survive.
+No engine is confirmed against a real 8580; a C64 Ultimate is also lower than VICE ([sid.md](./sid.md) section 4). For sounds that need an exact cutoff, such as vowels, also listen to `scale_cutoff(log, 0.7)` and prefer settings that survive.
 
-**Hard restart:** `ReSidFp` ranks the recipes of [sid.md](./sid.md) section 2 like VICE. Only gate first with `AD = $00` had no late note (300 notes, both chips).
+**Hard restart:** `ReSidFp` ranks the recipes of [sid.md](./sid.md) section 2 like VICE. Only gate first with `AD = $00` never starts late.

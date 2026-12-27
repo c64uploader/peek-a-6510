@@ -150,7 +150,7 @@ irq2:
 
 after_open:
     lda #$00            ; Disable sprites during vblank (prevents Y=35..55 ghost-wrapping
-    sta VIC_SPR_EN      ; through LIN=291..311 -> 0..19 and stalling irq2!)
+    sta VIC_SPR_EN      ; through LIN=291..311 -> 0..19 and stalling irq2)
     jsr animate_sprites
     jsr play
     jsr animate_bars

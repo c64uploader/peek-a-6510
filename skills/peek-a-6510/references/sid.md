@@ -21,7 +21,7 @@ The envelope counter can otherwise start a note late, at random: weak, uneven dr
 | 0 | control `$09` (gate + test) **first**, then the final `AD`/`SR`, frequency |
 | 1 | waveform with gate |
 
-- Both details matter. Notes that started a frame or more late, of 121 (attack 0, two frames of restart, VICE 8580 / 6581):
+- Notes that start a frame or more late, of 121 (attack 0, two frames of restart, VICE 8580 / 6581):
 
   | | `AD/SR`, then gate | gate, then `AD/SR` |
   |---|---|---|
@@ -98,7 +98,7 @@ def sid_row(v, s):
 print(*v.collect("vblank_done", sid_row, count=60, timeout=20), sep="\n")
 ```
 
-**Envelope:** late notes show only in `ENV3` (`$D41C`, voice 3). Let the *program* copy it to a zero-page byte each frame: a monitor read returned 0. Launch with `warp=False, sound="/tmp/x.wav"`: with the default `launch()` it stayed constant. Compare many notes: the fault is random.
+**Envelope:** late notes show only in `ENV3` (`$D41C`, voice 3). Let the *program* copy it to a zero-page byte each frame: a monitor read returns 0. Launch with `warp=False, sound="/tmp/x.wav"`: with the default `launch()` it never changes. Compare many notes: the fault is random.
 
 **Sound:** record both chips, and solo a voice to see its filter or drum envelope:
 

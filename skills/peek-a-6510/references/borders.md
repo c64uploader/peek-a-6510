@@ -1,6 +1,6 @@
 # C64 Open Borders (PAL 6569)
 
-Verified live on `x64sc` (PAL 6569). Working full example: [peek_a_border.s](../assets/examples/peek-a-border/peek_a_border.s).
+All values are for `x64sc`, PAL 6569. Full example: [peek_a_border.s](../assets/examples/peek-a-border/peek_a_border.s).
 
 External ground truth: see [sources.md](./sources.md) (`Bauer §3.8.1`, `VICE-testprogs/VICII/`).
 
@@ -71,12 +71,12 @@ open_lines:             ; enter at (first_line, CYC=53); Sprite 3 active -> 50 b
 Inside `51..247`, badlines stall the CPU until `CYC=55` (too late for `STX $D016` at `53`). Shift `YSCROLL` (`$D011` bits 0–2) inside the burn (`ldy #val; sty $d011` = 6 cyc + 44 burn cyc = 50 cyc) so `(LIN & 7) != YSCROLL` across the sprite band:
 
 - **Pitfall:** code *after* `STX/STA $D016` on line `N` runs at **cyc `3..8` of line `N+1`**. Choose `N` so `(N+1) & 7` matches **neither** the old nor new `YSCROLL`; otherwise a mid-line badline advances `VC` past `$07E7` onto row 24.
-- Verified schedule for `SPR_Y = 141` (`140..162`, restoring `YSCROLL=3` for line `163`):
+- Schedule for `SPR_Y = 141` (`140..162`, restoring `YSCROLL=3` for line `163`):
   - After line `145` (runs on `146`, `&7=2`): `$D011 = $19` (`YSCROLL=1`, skips `147..151`)
   - After line `151` (runs on `152`, `&7=0`): `$D011 = $1F` (`YSCROLL=7`, skips `152..157`)
   - After line `157` (runs on `158`, `&7=6`): `$D011 = $1B` (`YSCROLL=3`, restores cleanly)
 
-## 5. Right-Border Sprite Quirks (PAL 6569, Verified Live in `x64sc`)
+## 5. Right-Border Sprite Quirks
 
 Two distinct effects occur as sprites approach the right border (`Bauer §3.6.3`, `§3.8.1`):
 
@@ -93,9 +93,9 @@ Two distinct effects occur as sprites approach the right border (`Bauer §3.6.3`
 
 ## 6. All-Borders with All 8 Sprites (`DEC/INC $D016` + CIA1 Self-Sync)
 
-Implemented and verified in [sideborder.inc](../assets/examples/peek-a-border/sideborder.inc) (CYC-locked on every line `L020..L283`):
+Implemented in [sideborder.inc](../assets/examples/peek-a-border/sideborder.inc) (CYC-locked on every line `L020..L283`):
 - **Sideborders with active sprites:** `STX/STA $D016` blocks on Sprites `0–1`. Instead, execute **`DEC $D016` (`$C8→$C7`) at `CYC=050`**: it writes `$C7` at `55` and opens the right border. With the right border open the left one never closes, so the restore to `$C8` (`STX $D016`) may land anywhere before the next `DEC`.
-- **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**, phased so it reads `31` at the sync point on a line without sprites. Then `lda $dc04; eor #$1f; lsr; bcc @even` (`bcc`, **not** `bcs`, gives exact monotonic 1-cycle parity!) yields the cycles to skip in a NOP slide. Set the phase without moving code: start the timer from a different first value, then write `62` to the latch.
+- **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**, phased so it reads `31` at the sync point on a line without sprites. Then `lda $dc04; eor #$1f; lsr; bcc @even` (`bcc`, **not** `bcs`) yields the cycles to skip in a NOP slide. Set the phase without moving code: start the timer from a different first value, then write `62` to the latch.
 - **Cycle budget:** unroll the loop (one code block per line). Border, `$D021` and sync then absorb `13` stolen cycles and leave `9` free per line, plus `6` where `$D011` does not change. Work placed there must take a constant time: no page-crossing indexed reads.
 - **Branches in timed code must not cross a page** (1 extra cycle): `jmp` to the next page when a line block does not fit.
 - **Badline suppression across `48..247`:** toggle `$D011` between `$1F` (`YSCROLL=7`) and `$1A` (`YSCROLL=2`) only when `(L+1) & 7` is `0` or `4` (matches neither old nor new `YSCROLL`).

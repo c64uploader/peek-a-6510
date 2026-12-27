@@ -112,7 +112,7 @@ next:
 .endmacro
 
 ; Update all 8 characters along an evolving 2D sine-wave ribbon spanning
-; X = 4..353 (left border -> screen -> deep right border, right to screen edge!)
+; X = 4..353 (left border to the right screen edge)
 ; Y = 51..228 (they must end above SETUP_LINE)
 ; Uses lookup tables and unrolled register writes to leave vblank time for the bars.
 ; Places the 2 leftmost characters in spr0/spr1 (avoiding spr0 X=331 / spr1 X=347
@@ -129,7 +129,7 @@ update_sprites:
         sta char_x_hi + c
     .endrepeat
 
-    ; 2. Fast single-pass 2-min scan in zero page (no char_order buffer!)
+    ; 2. Fast single-pass 2-min scan in zero page
     lda #0
     sta ZP_MIN1
     lda #1
@@ -167,7 +167,7 @@ update_sprites:
     cpx #8
     bne @find_mins
 
-    ; 3. Assign min1->spr0, min2->spr1, remaining 6->spr2..spr7 directly!
+    ; 3. Assign min1->spr0, min2->spr1, remaining 6->spr2..spr7
     ldy ZP_MIN1
     set_slot 0
     ldy ZP_MIN2

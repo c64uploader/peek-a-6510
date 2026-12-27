@@ -30,8 +30,8 @@
 .endenum
 
 ; Song 0: canon with delay, legato, tempo change, tuned and absolute timpani,
-; every table mode, drawn swell. Song 1: the densest texture we
-; expect (32nds, lead + chord arp + bass, busy filter), for timing.
+; every table mode, drawn swell. Song 1: heaviest load, for timing (32nds,
+; lead + chord arp + bass, busy filter).
 SONG_COUNT = 2
 song_lo:    .lobytes song_features, song_heavy
 song_hi:    .hibytes song_features, song_heavy
