@@ -6,7 +6,7 @@
 ;     -Ln peek_a_sid.lbl -o peek_a_sid.prg peek_a_sid.s
 ;
 ; PAL 4x speed: 19656 / 4 = 4914 cycles/tick -> CIA1 Timer A latch = 4913 ($1331).
-; Select one of four vintage-analog patches with PATCH=1..4.
+; Select one of seven vintage-analog patches with PATCH=1..7.
 ; ============================================================================
 
 .ifndef PATCH
@@ -101,7 +101,13 @@ irq_200hz:
     pla
     rti
 
+.if PATCH <= 4
 .include "lab_filter.inc"
+.elseif PATCH <= 7
+.include "lab_polymod.inc"
+.else
+    .error "PATCH must be 1..7"
+.endif
 .include "synth.inc"
 .include "freqs.inc"
 .include "tables.inc"

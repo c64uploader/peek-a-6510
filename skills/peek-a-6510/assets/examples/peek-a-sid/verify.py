@@ -112,17 +112,39 @@ def record_and_analyze(
     }
 
 
+def check_percussion_wavetables(source: Path) -> None:
+    """Reject Noise combined with another waveform in Patch 7's wavetable controls."""
+    text = (source / "lab_polymod.inc").read_text()
+    tables = ("kick_wt", "bongo_wt", "snare_wt", "hat_wt", "cow_lo_wt", "cow_hi_wt")
+    for table in tables:
+        match = re.search(rf"^{table}:\n((?:\s+\.byte[^\n]*\n)+)", text, re.MULTILINE)
+        if match is None:
+            raise RuntimeError(f"missing Patch 7 wavetable: {table}")
+        values = [
+            int(value, 16)
+            for value in re.findall(r"\$([0-9a-fA-F]{2})", match.group(1))
+        ]
+        for wave in values[::2]:
+            if wave & 0x80 and wave & 0x70:
+                raise RuntimeError(
+                    f"illegal combined Noise control ${wave:02x} in {table}"
+                )
+
+
 def run_lab(
     output: Path,
     seconds: float = 6.0,
+    patches: tuple[int, ...] = (1, 2, 3, 4),
 ) -> bool:
     source = Path(__file__).resolve().parent
+    if 7 in patches:
+        check_percussion_wavetables(source)
     output.mkdir(parents=True, exist_ok=True)
     passed = True
     summary: list[dict[str, object]] = []
     binaries: dict[str, str] = {}
 
-    for patch in range(1, 5):
+    for patch in patches:
         prg = output / f"patch{patch}.prg"
         lbl = output / f"patch{patch}.lbl"
         subprocess.run(
@@ -179,8 +201,8 @@ def run_lab(
             summary.append(result)
             print(json.dumps(result, sort_keys=True))
 
-    if len(set(binaries.values())) != 4:
-        raise RuntimeError("PATCH selection failed: all four PRGs do not have distinct hashes")
+    if len(set(binaries.values())) != len(patches):
+        raise RuntimeError("PATCH selection failed: selected PRGs do not have distinct hashes")
 
     (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return passed
@@ -199,11 +221,27 @@ def main() -> None:
         action="store_true",
         help="build and record all four patches on both chips into --out",
     )
+    ap.add_argument(
+        "--lab-polymod",
+        action="store_true",
+        help="build and record Patches 5, 6, and 7 on both chips",
+    )
+    ap.add_argument(
+        "--patches",
+        nargs="+",
+        type=int,
+        choices=range(1, 8),
+        help="build and record selected patches on both chips",
+    )
     ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid_lab"))
     args = ap.parse_args()
 
     if args.lab:
         raise SystemExit(0 if run_lab(args.out, args.seconds) else 1)
+    if args.lab_polymod:
+        raise SystemExit(0 if run_lab(args.out, args.seconds, (5, 6, 7)) else 1)
+    if args.patches:
+        raise SystemExit(0 if run_lab(args.out, args.seconds, tuple(args.patches)) else 1)
     if args.prg is None or args.lbl is None or args.wav is None:
         ap.error("prg, lbl, and --wav are required unless --lab is used")
 
