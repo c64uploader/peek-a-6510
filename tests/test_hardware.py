@@ -16,6 +16,7 @@ from vice_driver import (
     decode_screen_ram,
     encode_indexed_png,
     format_cia,
+    format_raster_map,
     format_sid,
     format_vic,
 )
@@ -76,6 +77,35 @@ def test_crop_display_and_png_encoding() -> None:
     raw = zlib.decompress(chunks[b"IDAT"])
     assert len(raw) == 4 * (1 + 4)
     assert chunks[b"IEND"] == b""
+
+
+def test_format_raster_map() -> None:
+    dw, dh = 10, 8
+    xo, yo, iw, ih = 2, 2, 4, 4
+    buf = bytearray([14] * (dw * dh))  # ltblue border everywhere
+    for x in range(xo, xo + iw):
+        buf[2 * dw + x] = 6  # blue screen row 2
+        buf[3 * dw + x] = 6
+    # 6 distinct colors on row 4 inside screen -> truncated with +2
+    for i, color in enumerate((0, 1, 2, 3, 4, 5)):
+        if i < iw:
+            buf[4 * dw + xo + i] = color
+    buf[4 * dw + xo + 3] = 5
+    # Put 5 colors across a wider screen below
+    rmap = format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, margin=2)
+    lines = rmap.splitlines()
+    assert lines[0] == "L000-L001 border=ltblue"
+    assert lines[1] == "L002-L003 L=ltblue S=blue R=ltblue"
+    assert lines[-1] == "L006-L007 border=ltblue"
+
+    wide = bytearray([0] * 12)
+    for x in range(6):
+        wide[3 + x] = x + 1
+    trunc = format_raster_map(bytes(wide), 12, 1, 3, 0, 6, 1, margin=2)
+    assert "S=white,red,cyan,purple+2" in trunc
+
+    with pytest.raises(ValueError):
+        format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, margin=-1)
 
 
 def test_format_vic_sid_cia() -> None:
@@ -148,6 +178,10 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
         raw = zlib.decompress(chunks[b"IDAT"])
         pixels = {b for row in range(h) for b in raw[row * (w + 1) + 1 : (row + 1) * (w + 1)]}
         assert len(pixels) >= 2
+
+    rmap = repr(vice.raster_map())
+    assert "border=" in rmap
+    assert "L=" in rmap and "S=" in rmap and "R=" in rmap
 
     saved = vice.mem(0x0400, 4, bank="ram")
     try:

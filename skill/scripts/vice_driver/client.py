@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import os
 import struct
+import subprocess
 import threading
 import time
 from collections.abc import Callable, Generator, Iterable, Sequence
@@ -57,7 +58,7 @@ from .protocol import (
     decode_register_info,
     iter_sized_items,
 )
-from .screen import crop_display, decode_screen_ram, encode_indexed_png
+from .screen import crop_display, decode_screen_ram, encode_indexed_png, format_raster_map
 from .symbols import SymbolTable
 
 OP_LOAD = 0x01
@@ -146,6 +147,7 @@ class Vice:
         self.reg_meta: dict[int, tuple[str, int]] = {}
         self._reg_name_to_id: dict[str, int] = {}
         self.palette: list[tuple[int, int, int]] = []
+        self._frame_geom: tuple[int, int] | None = None
         self.symbols = SymbolTable()
 
         self._conn = Connection(
@@ -562,6 +564,27 @@ class Vice:
             self.set_reg(pc=run_at)
         return load_addr
 
+    def reload(
+        self,
+        cmd: str | Sequence[str],
+        prg: str | os.PathLike[str],
+        symbols: str | os.PathLike[str] | None = None,
+        run_at: int | str | None = None,
+    ) -> int:
+        """Build via ``cmd`` and hot-reload ``prg`` on success without touching VICE on failure."""
+        res = subprocess.run(
+            cmd,
+            shell=isinstance(cmd, str),
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if res.returncode != 0:
+            detail = (res.stderr or res.stdout).strip()
+            raise RuntimeError(f"build failed (rc={res.returncode}): {detail}")
+        with self.paused():
+            return self.load_prg(prg, symbols=symbols, run_at=run_at)
+
     def quit(self) -> None:
         """Ask VICE to exit cleanly and close the connection."""
         with contextlib.suppress(ConnectionError, OSError):
@@ -751,14 +774,20 @@ class Vice:
 
     def collect(
         self,
-        loc: int | str,
+        loc: int | str | Sequence[int | str],
         fn: Callable[[Self, Stop], Any] | Sequence[str] | None = None,
         count: int = 10,
         cond: str | None = None,
         until: Callable[[Any], Any] | None = None,
         timeout: float | None = 5.0,
     ) -> list[Any]:
-        """Hit a temporary breakpoint up to ``count`` times and collect samples."""
+        """Hit temporary breakpoint(s) at ``loc`` up to ``count`` times and collect samples."""
+        if isinstance(loc, (int, str)):
+            locs: tuple[int | str, ...] = (loc,)
+        else:
+            locs = tuple(loc)
+            if not locs:
+                raise ValueError("loc must not be empty")
         if fn is None:
 
             def sampler(_v: Self, s: Stop) -> Any:
@@ -769,17 +798,28 @@ class Vice:
         elif isinstance(fn, Sequence) and not isinstance(fn, (str, bytes)):
             fields = tuple(fn)
 
-            def sampler(v: Self, s: Stop) -> tuple[int, ...]:
+            def sampler(v: Self, s: Stop) -> tuple[Any, ...]:
                 regs_ci = {k.lower(): val for k, val in s.regs.items()}
-                return tuple(
-                    regs_ci[f.lower()] if f.lower() in regs_ci else v.u8(f) for f in fields
-                )
+                out: list[Any] = []
+                for name in fields:
+                    key = name.lower()
+                    if key == "sym":
+                        out.append(s.sym or f"${s.pc:04x}")
+                    elif key in regs_ci:
+                        out.append(regs_ci[key])
+                    else:
+                        out.append(v.u8(name))
+                return tuple(out)
 
         else:
             raise TypeError(f"fn must be callable, sequence of field names, or None, got {fn!r}")
         rows: list[Any] = []
         deadline = None if timeout is None else time.monotonic() + timeout
-        with self.temp_bp(loc, cond=cond) as cp:
+        cp_ids: set[int] = set()
+        try:
+            for target in locs:
+                cp = self.bp(target, cond=cond)
+                cp_ids.add(cp["id"])
             for _ in range(count):
                 remaining = None if deadline is None else deadline - time.monotonic()
                 if remaining is not None and remaining <= 0:
@@ -792,12 +832,16 @@ class Vice:
                     if rows:
                         return rows
                     raise
-                if stop.cp_id != cp["id"]:
+                if stop.cp_id not in cp_ids:
                     break
                 row = sampler(self, stop)
                 rows.append(row)
                 if until is not None and until(row):
                     break
+        finally:
+            for cp_id in cp_ids:
+                with contextlib.suppress(Exception):
+                    self.clear(cp_id)
         return rows
 
     def _mem_header(
@@ -981,11 +1025,7 @@ class Vice:
         raw = self.mem(screen_addr, 1000, bank="ram", sidefx=False)
         return _Text(decode_screen_ram(raw, lowercase=lowercase))
 
-    def frame(
-        self,
-        crop: Literal["visible", "inner", "full"] = "visible",
-    ) -> tuple[bytes, int, int]:
-        """Return ``(pixels, width, height)`` palette indices (0..15) for the current display."""
+    def _display_raw(self) -> tuple[bytes, int, int, int, int, int, int]:
         self._check_not_running()
         pkt, _ = self._conn.request(CMD_DISPLAY_GET, body=b"\x00\x00", cmd_name="DISPLAY_GET")
         body = pkt.body
@@ -998,7 +1038,20 @@ class Vice:
         if len(pixels) < dw * dh:
             # VICE 3.10 DISPLAY_GET can omit the last few border bytes.
             pixels += b"\x00" * (dw * dh - len(pixels))
+        return pixels, dw, dh, xo, yo, iw, ih
+
+    def frame(
+        self,
+        crop: Literal["visible", "inner", "full"] = "visible",
+    ) -> tuple[bytes, int, int]:
+        """Return ``(pixels, width, height)`` palette indices (0..15) for the current display."""
+        pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
         return crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
+
+    def raster_map(self, margin: int = 32) -> _Text:
+        """Compress visible scanlines into run-length color bands keyed by VIC raster line."""
+        pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
+        return _Text(format_raster_map(pixels, dw, dh, xo, yo, iw, ih, margin=margin))
 
     def screenshot(
         self,
@@ -1185,8 +1238,11 @@ class Vice:
                     self._pc = mapped["PC"]
         return mapped
 
-    def history(self, count: int = 20, memspace: int = 0) -> _Text:
-        """Return formatted disassembly lines for up to `count` recent CPU instructions."""
+    def _read_history(
+        self,
+        count: int,
+        memspace: int = 0,
+    ) -> list[tuple[dict[str, int], int, bytes]]:
         self._check_not_running()
         if count < 1:
             raise ValueError(f"count must be >= 1, got {count}")
@@ -1194,10 +1250,10 @@ class Vice:
         pkt, _ = self._conn.request(CMD_CPUHISTORY_GET, body=body, cmd_name="CPUHISTORY_GET")
         buf = pkt.body
         if len(buf) < 4:
-            return _Text("")
+            return []
         (entry_count,) = struct.unpack_from("<I", buf, 0)
         pos = 4
-        lines: list[str] = []
+        entries: list[tuple[dict[str, int], int, bytes]] = []
         for _ in range(entry_count):
             if pos >= len(buf):
                 break
@@ -1219,7 +1275,62 @@ class Vice:
             instr_len = buf[rpos]
             rpos += 1
             instr = buf[rpos : rpos + instr_len]
-            r = self._map_regs(raw_regs)
+            entries.append((self._map_regs(raw_regs), cycle, instr))
+            pos = item_end
+        return entries
+
+    def _cpu_cycle(self, memspace: int = 0) -> int:
+        entries = self._read_history(1, memspace=memspace)
+        return entries[0][1] if entries else 0
+
+    def _timing_geom(self) -> tuple[int, int]:
+        if self._frame_geom is None:
+            _, dw, dh, *_ = self._display_raw()
+            cpl = dw // 8
+            self._frame_geom = (cpl, dh * cpl)
+        return self._frame_geom
+
+    def trace(self, count: int = 10, step_over: bool = False) -> _Text:
+        """Step `count` instructions with exact cycle deltas (+dCYC) and changed registers."""
+        if count < 1:
+            raise ValueError(f"count must be >= 1, got {count}")
+        cpl, frame_cycles = self._timing_geom()
+        prev_regs = self.regs()
+        prev_cyc = self._cpu_cycle() if step_over else 0
+        lines: list[str] = []
+        for _ in range(count):
+            pc = prev_regs.get("PC", self._pc)
+            lin0 = prev_regs.get("LIN", 0)
+            cyc0 = prev_regs.get("CYC", 0)
+            data = self.mem(pc, min(3, 0x10000 - pc))
+            text, _ = disasm_one(data, 0, pc, symbols=self.symbols)
+            stop = self.next() if step_over else self.step()
+            lin1 = stop.regs.get("LIN", 0)
+            cyc1 = stop.regs.get("CYC", 0)
+            sub = ((lin1 * cpl + cyc1) - (lin0 * cpl + cyc0)) % frame_cycles
+            if step_over:
+                cyc = self._cpu_cycle()
+                approx = cyc - prev_cyc
+                dcyc = round((approx - sub) / frame_cycles) * frame_cycles + sub
+                prev_cyc = cyc
+            else:
+                dcyc = sub
+            sym = self.symbols.name_for(pc)
+            pc_str = f"${pc:04x} ({sym})" if sym else f"${pc:04x}"
+            changed = " ".join(
+                f"{k}={stop.regs[k]:02x}"
+                for k in ("A", "X", "Y", "SP")
+                if k in stop.regs and stop.regs[k] != prev_regs.get(k)
+            )
+            suffix = f"  {changed}" if changed else ""
+            lines.append(f"{pc_str:<16}  {text:<18}  LIN={lin0:03d} CYC={cyc0:03d} +{dcyc}{suffix}")
+            prev_regs = stop.regs
+        return _Text("\n".join(lines))
+
+    def history(self, count: int = 20, memspace: int = 0) -> _Text:
+        """Return formatted disassembly lines for up to `count` recent CPU instructions."""
+        lines: list[str] = []
+        for r, cycle, instr in self._read_history(count, memspace=memspace):
             pc = r.get("PC", 0)
             if instr:
                 text, size = disasm_one(instr, 0, pc, symbols=self.symbols)
@@ -1231,5 +1342,4 @@ class Vice:
                 f"A={r.get('A', 0):02x} X={r.get('X', 0):02x} "
                 f"Y={r.get('Y', 0):02x} SP={r.get('SP', 0):02x}  cyc={cycle}"
             )
-            pos = item_end
         return _Text("\n".join(lines))

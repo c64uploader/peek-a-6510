@@ -6,6 +6,8 @@ import struct
 import zlib
 from collections.abc import Sequence
 
+from .hardware import _COLOR_NAMES
+
 _PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 _PUNCT_27_31 = "[£]↑←"
 
@@ -66,6 +68,55 @@ def crop_display(
         row_start = y * dw
         out += pixels[row_start + x0 : row_start + x1]
     return bytes(out), x1 - x0, y1 - y0
+
+
+def _fmt_colors(segment: bytes) -> str:
+    colors = sorted({b & 0x0F for b in segment})
+    names = [_COLOR_NAMES[c] for c in colors[:4]]
+    if len(colors) > 4:
+        return f"{','.join(names)}+{len(colors) - 4}"
+    return ",".join(names) or "-"
+
+
+def format_raster_map(
+    pixels: bytes,
+    dw: int,
+    dh: int,
+    xo: int,
+    yo: int,
+    iw: int,
+    ih: int,
+    margin: int = 32,
+) -> str:
+    """Compress visible scanlines into run-length bands keyed by VIC raster line."""
+    if margin < 0:
+        raise ValueError(f"margin must be >= 0, got {margin}")
+    y0 = max(0, yo - margin)
+    y1 = min(dh, yo + ih + margin)
+    x0 = max(0, xo - margin)
+    x1 = min(dw, xo + iw + margin)
+    ix0 = max(x0, xo)
+    ix1 = min(x1, xo + iw)
+    bands: list[tuple[int, int, str]] = []
+    for y in range(y0, y1):
+        row = y * dw
+        full_row = pixels[row + x0 : row + x1]
+        if (y < yo or y >= yo + ih) and len(set(full_row)) == 1:
+            summary = f"border={_COLOR_NAMES[full_row[0] & 0x0F]}"
+        else:
+            left = pixels[row + x0 : row + ix0]
+            mid = pixels[row + ix0 : row + ix1]
+            right = pixels[row + ix1 : row + x1]
+            summary = f"L={_fmt_colors(left)} S={_fmt_colors(mid)} R={_fmt_colors(right)}"
+        if bands and bands[-1][2] == summary:
+            bands[-1] = (bands[-1][0], y, summary)
+        else:
+            bands.append((y, y, summary))
+    lines = []
+    for start, end, summary in bands:
+        label = f"L{start:03d}" if start == end else f"L{start:03d}-L{end:03d}"
+        lines.append(f"{label:<9} {summary}")
+    return "\n".join(lines)
 
 
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:

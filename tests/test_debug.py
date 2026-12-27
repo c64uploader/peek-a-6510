@@ -316,3 +316,40 @@ def test_hot_reload_until_and_symbolic_set_reg(
     vice.set_reg(pc="main")
     assert len(vice.collect("loop", ("A",), count=2, timeout=None)) == 2
     assert vice.bps() == []
+
+
+def test_trace_multiloc_collect_and_reload(
+    vice: Vice,
+    clean_bps: None,
+    sample_prg: tuple[Path, Path],
+) -> None:
+    prg, lbl = sample_prg
+    vice.load_prg(prg, symbols=lbl, run_at="main")
+
+    with pytest.raises(ValueError, match="loc must not be empty"):
+        vice.collect([], ("sym",))
+
+    rows = vice.collect(["loop", "helper"], ("sym", "LIN", "CYC"), count=4, timeout=5.0)
+    assert [r[0] for r in rows] == ["loop", "helper", "loop", "helper"]
+    assert all(isinstance(r[1], int) and isinstance(r[2], int) for r in rows)
+    assert vice.bps() == []
+
+    vice.set_reg(pc="loop")
+    tr_in = repr(vice.trace(count=2, step_over=False)).splitlines()
+    assert "TXA" in tr_in[0] and "+2" in tr_in[0]
+    assert "JSR" in tr_in[1] and "+6" in tr_in[1]
+
+    vice.set_reg(pc="loop")
+    tr_over = repr(vice.trace(count=2, step_over=True)).splitlines()
+    assert "TXA" in tr_over[0] and "+2" in tr_over[0]
+    # JSR(6) + CLC(2) + ADC #$01(2) + RTS(6) = 16 cycles
+    assert "JSR" in tr_over[1] and "+16" in tr_over[1]
+
+    saved_pc = vice.regs()["PC"]
+    with pytest.raises(RuntimeError, match="build failed"):
+        vice.reload(["sh", "-c", "echo boom >&2; exit 2"], prg, symbols=lbl, run_at="main")
+    assert vice.regs()["PC"] == saved_pc
+
+    load_addr = vice.reload(["sh", "-c", "exit 0"], prg, symbols=lbl, run_at="main")
+    assert load_addr == 0x0801
+    assert vice.regs()["PC"] == vice.symbols.resolve("main")
