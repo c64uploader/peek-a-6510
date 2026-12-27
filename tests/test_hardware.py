@@ -250,17 +250,29 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
 
 
 def test_hw_decoders_preserve_irq_flags(vice: Vice) -> None:
-    with vice.running():
-        time.sleep(0.2)
-    d019_before = vice.u8(0xD019, bank="io", sidefx=False)
-    dc0d_before = vice.u8(0xDC0D, bank="io", sidefx=False)
+    # With IRQs masked, let the KERNAL's CIA1 timer and a raster compare become pending, then
+    # check that the program still sees both after inspection. (A bare $DC0D peek while the
+    # KERNAL handler runs can be stale: VICE applies the handler's acknowledge lazily.)
+    code = bytes.fromhex(
+        "78 ad0ddc a9ff 8d19d0"  # sei; ack CIA1; ack VIC-II
+        "a200 a000 ca d0fd 88 d0fa"  # wait > 5 frames
+        "ea ad0ddc 8d00c1 ad19d0 8d01c1 ea"  # $C013: nop; store both flags; nop
+    )
+    with vice.snapshot():
+        vice.poke(0xC000, code)
+        vice.set_reg(pc=0xC000)
+        vice.until(0xC013)
+        flags = [vice.u8(a, bank="io", sidefx=False) for a in (0xDC0D, 0xD019)]
+        assert flags[0] == 0x81
+        assert flags[1] & 0x01
 
-    assert "VIC-II:" in repr(vice.vic())
-    assert "SID:" in repr(vice.sid())
-    assert "CIA1:" in repr(vice.cia())
+        assert "VIC-II:" in repr(vice.vic())
+        assert "SID:" in repr(vice.sid())
+        assert "CIA1:" in repr(vice.cia())
 
-    assert vice.u8(0xD019, bank="io", sidefx=False) == d019_before
-    assert vice.u8(0xDC0D, bank="io", sidefx=False) == dc0d_before
+        assert [vice.u8(a, bank="io", sidefx=False) for a in (0xDC0D, 0xD019)] == flags
+        vice.until(0xC020)
+        assert [vice.u8(0xC100), vice.u8(0xC101)] == flags
 
 
 def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
