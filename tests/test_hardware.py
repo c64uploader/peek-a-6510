@@ -111,6 +111,8 @@ def test_format_raster_map() -> None:
 
     sliced = format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, lines=(2, 3))
     assert sliced == "L002-L003 L=ltblue S=blue R=ltblue"
+    shifted = format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, lines=(3, 4), first_line=1)
+    assert shifted == "L003-L004 L=ltblue S=blue R=ltblue"
     with pytest.raises(ValueError, match="exceeds"):
         format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, lines=(5, 2))
 
@@ -216,8 +218,10 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
         if crop == "inner":
             assert (fw, fh) == (320, 200)
             assert (frame.x0, frame.y0) == (136, 51)
+            background = vice.u8(0xD021, bank="io") & 15
+            assert set(frame.raster_row(51)) == set(frame.raster_row(250)) == {background}
         elif crop == "full":
-            assert (frame.x0, frame.y0) == (0, 0)
+            assert (frame.x0, frame.y0) == (0, 1)
         else:
             assert (frame.x0, frame.y0) == (104, 19)
             assert len(frame.raster_row(100)) == fw
@@ -314,3 +318,22 @@ def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
         assert vice.resource("Speed") == orig_speed
     finally:
         vice.set_resource("Speed", orig_speed)
+
+
+def test_frame_rows_match_raster_lines(vice: Vice) -> None:
+    with vice.snapshot():
+        vice.poke(0xC000, bytes.fromhex("78 4c01c0"))  # sei; jmp *
+        vice.set_reg(pc=0xC000)
+        vice.poke(0xD020, 2, bank="io")
+        vice.step_frames(2)
+        vice.until_raster(100, 0)
+        vice.poke(0xD020, 7, bank="io")
+        vice.until_raster(110)
+        vice.poke(0xD020, 2, bank="io")
+        vice.until_raster(200)
+        frame = vice.frame("full")
+        x = 120  # left border
+        assert [frame.raster_row(n)[x] for n in (99, 100, 109, 111)] == [2, 7, 7, 2]
+        rows = vice.raster_map(lines=(99, 100)).splitlines()
+        assert rows[0].startswith("L099 ") and "L=red" in rows[0]
+        assert rows[1].startswith("L100 ") and "L=yellow" in rows[1]

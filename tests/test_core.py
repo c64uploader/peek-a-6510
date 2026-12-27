@@ -233,3 +233,45 @@ def test_launch_does_not_outlive_python(state: str) -> None:
     )
     with pytest.raises(ProcessLookupError):
         os.kill(int(out.stdout), 0)
+
+
+def test_autostart_missing_file(vice: Vice, tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError, match="nope.prg"):
+        vice.autostart(tmp_path / "nope.prg")
+
+
+def test_timeout_at_basic_prompt_is_explained(vice: Vice) -> None:
+    vice.reset(hard=True)
+    with pytest.raises(TimeoutError, match="BASIC prompt"):
+        vice.until(0xC123, timeout=1.0)
+
+
+def test_fast_and_is_running(vice: Vice) -> None:
+    before = (vice.resource("Speed"), vice.resource("Sound"))
+    assert not vice.is_running
+    vice.resume()
+    try:
+        assert vice.is_running
+        with vice.fast():
+            assert not vice.is_running
+            assert (vice.resource("Speed"), vice.resource("Sound")) == (1000, 0)
+        assert vice.is_running
+    finally:
+        vice.halt()
+    assert (vice.resource("Speed"), vice.resource("Sound")) == before
+
+
+def test_sound_recording(tmp_path: Path) -> None:
+    if shutil.which("x64sc") is None:
+        pytest.skip("x64sc not found on PATH")
+    with pytest.raises(ValueError, match="warp=False"):
+        Vice.launch(sound=True)
+    out = tmp_path / "out.wav"
+    v = Vice.launch(warp=False, sound=out)
+    try:
+        with pytest.raises(RuntimeError, match="recording"), v.fast():
+            pass
+        v.run(1.0)
+    finally:
+        v.quit()
+    assert out.stat().st_size > 48000  # 16-bit samples, at least half a second

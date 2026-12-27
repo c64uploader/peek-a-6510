@@ -60,6 +60,7 @@ from .protocol import (
     RESP_STOPPED,
     Connection,
     Packet,
+    ViceError,
     decode_checkpoint_info,
     decode_register_info,
     iter_sized_items,
@@ -89,6 +90,11 @@ _CP_KINDS: dict[int, str] = {
     OP_STORE: "write",
     OP_LOAD | OP_STORE: "rw",
 }
+
+# Row 0 of the VICE framebuffer shows raster line 1
+_FIRST_LINE = 1
+# KERNAL loop that waits for a key at the BASIC prompt
+_BASIC_IDLE = range(0xE5CD, 0xE5D6)
 
 JOY_UP = 0x01
 JOY_DOWN = 0x02
@@ -316,8 +322,15 @@ class Vice:
         extra_args: Sequence[str] = (),
         binary: str = "x64sc",
         timeout: float = 10.0,
+        sound: bool | str | os.PathLike[str] = False,
     ) -> Self:
-        """Spawn a managed ``x64sc`` instance, wait for Binary Monitor, and connect."""
+        """Spawn a managed ``x64sc`` instance, wait for Binary Monitor, and connect.
+
+        ``sound=True`` plays audio and ``sound="out.wav"`` records it (complete after
+        ``quit()``). Both need ``warp=False``.
+        """
+        if sound and warp:
+            raise ValueError("sound needs warp=False")
         exe = shutil.which(binary)
         if exe is None:
             raise FileNotFoundError(f"VICE binary not found on PATH: {binary!r}")
@@ -325,7 +338,11 @@ class Vice:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
                 probe.bind(("127.0.0.1", 0))
                 port = int(probe.getsockname()[1])
-        cmd = [exe, "-default", "-sounddev", "dummy"]
+        cmd = [exe, "-default"]
+        if not sound:
+            cmd += ["-sounddev", "dummy"]
+        elif sound is not True:
+            cmd += ["-sounddev", "wav", "-soundarg", os.path.abspath(sound)]
         if headless:
             cmd.append("-console")
         if warp:
@@ -604,7 +621,10 @@ class Vice:
         if not stopped:
             self._pause_and_sync(seq)
             stop = self._make_stop("halted")
-            raise TimeoutError(f"cont timed out after {timeout}s (halted at ${stop.pc:04x})")
+            where = f"halted at ${stop.pc:04x}"
+            if stop.pc in _BASIC_IDLE:
+                where += ", BASIC prompt: program crashed, ended, or never started"
+            raise TimeoutError(f"cont timed out after {timeout}s ({where})")
         with self._cond:
             disconnected = self._conn.closed and self._stop_seq <= seq
         if disconnected:
@@ -697,10 +717,35 @@ class Vice:
                 self._cont_fut = None
                 fut.result()
 
+    @property
+    def is_running(self) -> bool:
+        """Whether a ``resume()`` is still in progress."""
+        return self._cont_fut is not None and not self._cont_fut.done()
+
+    @contextlib.contextmanager
+    def fast(self) -> Generator[None]:
+        """Run at up to 10x speed without sound inside the with-block (for ``warp=False``).
+
+        Pauses a resumed target first, and resumes it on exit.
+        """
+        with self.paused():
+            if self.resource("SoundDeviceName") == "wav":
+                raise RuntimeError("fast() would restart the WAV recording")
+            saved = {name: self.resource(name) for name in ("Speed", "Sound")}
+            try:
+                self.set_resource("Sound", 0)
+                self.set_resource("Speed", 1000)
+                yield
+            finally:
+                if self.is_running:
+                    self.halt()
+                for name, value in saved.items():
+                    self.set_resource(name, value)
+
     @contextlib.contextmanager
     def paused(self) -> Generator[None]:
         """Temporarily halt a resumed target, then resume on exit."""
-        was_running = self._cont_fut is not None and not self._cont_fut.done()
+        was_running = self.is_running
         if was_running:
             self.halt()
         try:
@@ -770,7 +815,12 @@ class Vice:
         with self._cond:
             seq = self._stop_seq
         body = struct.pack("<BHB", 1 if run else 0, file_index, len(encoded)) + encoded
-        self._conn.request(CMD_AUTOSTART, body=body, cmd_name="AUTOSTART")
+        try:
+            self._conn.request(CMD_AUTOSTART, body=body, cmd_name="AUTOSTART")
+        except ViceError as exc:
+            if not os.path.exists(path):
+                raise FileNotFoundError(f"autostart file not found: {os.fspath(path)}") from exc
+            raise
         # CMD_AUTOSTART leaves VICE running; re-pause so the next command doesn't trap mid-boot.
         with self._cond:
             resumed = self._cond.wait_for(
@@ -1165,6 +1215,13 @@ class Vice:
                     self.clear(cp_id)
         return rows
 
+    @staticmethod
+    def _fmt_locs(locs: Iterable[int | str]) -> str:
+        names = [f"${x:04x}" if isinstance(x, int) else x for x in locs]
+        if len(names) > 4:
+            return f"{names[0]}..{names[-1]} ({len(names)} locations)"
+        return ", ".join(names)
+
     def always(
         self,
         loc: int | str | Sequence[int | str],
@@ -1203,7 +1260,8 @@ class Vice:
                     if self._hit(cp_id):
                         n = (self._cpu_cycle() - begin) / frame_cycles
                         raise AssertionError(
-                            f"{name}: {cond} violated after {n:.1f} frames\n{self.where()}"
+                            f"{self._fmt_locs([name])}: {cond} violated after {n:.1f} frames\n"
+                            f"{self.where()}"
                         )
                 seen = [cp_id for cp_id in unseen if self._hit(cp_id)]
                 for cp_id in seen:
@@ -1213,10 +1271,9 @@ class Vice:
                 if stop.jammed or stop.exited or (stop.cp_id is not None and not seen):
                     raise RuntimeError(f"always interrupted by {stop!r}")
             if unseen:
-                names = ", ".join(str(x) for x in unseen.values())
+                names = self._fmt_locs(unseen.values())
                 raise AssertionError(f"{names} not reached in {frames} frames")
-        names = ", ".join(str(x) for x in locs)
-        return _Text(f"{names}: {cond} held for {elapsed // frame_cycles} frames")
+        return _Text(f"{self._fmt_locs(locs)}: {cond} held for {elapsed // frame_cycles} frames")
 
     def perf(
         self,
@@ -1464,7 +1521,8 @@ class Vice:
         if len(pixels) < dw * dh:
             # VICE 3.10 DISPLAY_GET can omit the last few border bytes.
             pixels += b"\x00" * (dw * dh - len(pixels))
-        return pixels, dw, dh, xo, yo, iw, ih
+        # VICE reports the screen as starting at raster line 51 (its first line), not at its row.
+        return pixels, dw, dh, xo, yo - _FIRST_LINE, iw, ih
 
     def frame(
         self,
@@ -1474,12 +1532,16 @@ class Vice:
         pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
         x0, y0, _x1, _y1 = _crop_bounds(dw, dh, xo, yo, iw, ih, crop=crop)
         cropped, width, height = crop_display(pixels, dw, dh, xo, yo, iw, ih, crop=crop)
-        return Frame(cropped, width, height, x0=x0, y0=y0)
+        return Frame(cropped, width, height, x0=x0, y0=y0 + _FIRST_LINE)
 
     def raster_map(self, margin: int = 32, lines: tuple[int, int] | None = None) -> _Text:
         """Compress visible scanlines into run-length color bands keyed by VIC raster line."""
         pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
-        return _Text(format_raster_map(pixels, dw, dh, xo, yo, iw, ih, margin=margin, lines=lines))
+        return _Text(
+            format_raster_map(
+                pixels, dw, dh, xo, yo, iw, ih, margin=margin, lines=lines, first_line=_FIRST_LINE
+            )
+        )
 
     def frame_diff(
         self,

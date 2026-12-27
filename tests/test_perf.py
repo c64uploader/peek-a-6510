@@ -168,4 +168,6 @@ def test_always(prog: Vice) -> None:
         prog.always(["work", "never_run"], "X == $00", frames=5)
     with prog.temp_bp("idle"), pytest.raises(RuntimeError, match="interrupted"):
         prog.always("inner", "X == $00", frames=20)
+    many = [prog.symbols["inner"] + n for n in (0, 1, 2)] + ["work", "loop"]
+    assert "(5 locations)" in prog.always(many, "SP > $00", frames=3)
     assert {b["id"] for b in prog.bps()} == before

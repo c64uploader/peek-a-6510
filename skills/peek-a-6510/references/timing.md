@@ -27,8 +27,12 @@ v.always("update", "RL >= $11c", frames=500)                     # never starts 
 
 - Conditions use VICE registers (`A X Y SP RL CY`) and hex values. Parenthesize: `(A < $08) && (X != $00)`.
 - It fails if `loc` is never reached, so a wrong label cannot pass.
-- Unrolled code has too many labels to list: compare the cycle counts of its instructions in `v.history()` instead.
+- Unrolled code: find the instruction that must be on time and check every copy of it.
+  `v.always(v.find([0xCE, 0x16, 0xD0], 0x4000, 0x7000), "CY == $32", frames=520)` checks all 264 `DEC $D016` at once.
+- Cover a full cycle of the motion, not a sample: sprite DMA depends on every sprite's position.
 - On failure the target is paused at the violation: use `v.history(20)`, or `v.bisect()` for bad memory state.
+- Tune delays only after startup is stable: check that the *first* frame starts on the same cycle as later ones.
+- Test a cold start (`autostart`) and a hot reload (`reload`): leftover chip state and latched interrupts differ.
 
 ## 3. What timing checks miss
 

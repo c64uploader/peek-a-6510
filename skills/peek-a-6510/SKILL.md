@@ -11,7 +11,7 @@ The interactive workflows below use [pysess](https://github.com/tsaarni/pysess) 
 ## 1. Start & connect
 
 ```bash
-# Quick managed headless session in Python (pass headless=False, warp=False for a visible window):
+# Quick managed headless session in Python:
 pysess new -n vice -c 'import sys; sys.path.insert(0, "<skill-dir>/scripts"); import vice_driver as vd; v = vd.Vice.launch()'
 
 # Or launch externally via runagent and attach:
@@ -19,6 +19,8 @@ runagent run -n vice -- x64sc -console -default -sounddev dummy -warp \
     -binarymonitor -binarymonitoraddress ip4://127.0.0.1:6502
 pysess exec vice -c 'v = vd.Vice("127.0.0.1:6502")'
 ```
+
+When the user wants to watch, use one visible window (`launch(headless=False, warp=False)`, `sound=True` for audio) and hot-reload into it; `with v.fast():` speeds up checks. Otherwise stay headless.
 
 ## 2. Workflows
 
@@ -87,7 +89,7 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 | Group | Methods |
 |---|---|
-| Run | `launch(headless=True, warp=True, port=0, extra_args=(), binary="x64sc", timeout=10.0)`, `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `running()`, `paused()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, hits=1, timeout=5.0)`, `until_raster(line, cyc=None, hits=1, timeout=5.0)`, `step_frames(n=1, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
+| Run | `launch(headless=True, warp=True, port=0, extra_args=(), binary="x64sc", timeout=10.0, sound=False)`, `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `is_running`, `running()`, `paused()`, `fast()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, hits=1, timeout=5.0)`, `until_raster(line, cyc=None, hits=1, timeout=5.0)`, `step_frames(n=1, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
 | Measure / verify | `perf(start, end=None, count=1, top=0, timeout=10.0)` (`.min`, `.max`, `.avg`, `.cycles`, `.rows`), `always(loc, cond, frames=50, timeout=60.0)` |
 | Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `reload(cmd, prg, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` (`symbols[name]`, `name in symbols`) |
 | Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0, kind="exec")` |
@@ -113,11 +115,13 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 - Parallel VICE instances share one autostart disk image: start them a few seconds apart, or `autostart()` can fail.
 - `$01` banking: `cpu` (default) follows 6510 mapping; use `ram` under ROM/I/O, `io` for VIC/SID/CIA, `rom` for ROM.
 - `mem()`, `u8()`, `u16()`, `vic()`, `sid()`, and `cia()` default to `sidefx=False` so `$D019`/`$DC0D` IRQs are not cleared.
-- VICE 3.10: `WarpMode` is missing—use `resource("Speed")` / `set_resource("Speed", ...)`.
+- VICE 3.10 cannot toggle warp at runtime: use `with v.fast():` (`Speed` is a percentage; `0` does not mean unlimited).
 - VICE monitor conditions have no operator precedence: parenthesize compound expressions (e.g. `(RL == $8c) && (CY >= $10)`).
 - Write watchpoints stop *after* the store (`PC` = next instruction; write-only I/O like SID cannot be read back).
 - macOS: `x64sc` needs `~/.config/vice` and loopback TCP (outside the default sandbox).
 
 ## 6. References
+
+Capturing sound or video: [recording.md](./references/recording.md).
 
 Check [references/](./references/) for compact, live-verified topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.

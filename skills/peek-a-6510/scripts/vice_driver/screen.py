@@ -15,7 +15,7 @@ _PUNCT_27_31 = "[£]↑←"
 
 @dataclass(frozen=True, slots=True)
 class Frame:
-    """Indexed-8 display frame with crop origin in full VIC raster coordinates."""
+    """Indexed-8 display frame. ``y0`` is the raster line (``$D012``) of its first row."""
 
     pixels: bytes
     width: int
@@ -139,16 +139,20 @@ def format_raster_map(
     ih: int,
     margin: int = 32,
     lines: tuple[int, int] | None = None,
+    first_line: int = 0,
 ) -> str:
-    """Compress visible scanlines into run-length bands keyed by VIC raster line."""
+    """Compress visible scanlines into run-length bands keyed by VIC raster line.
+
+    ``first_line`` is the raster line shown in row 0 of ``pixels``.
+    """
     if margin < 0:
         raise ValueError(f"margin must be >= 0, got {margin}")
     if lines is not None:
         start_line, end_line = lines
         if start_line > end_line:
             raise ValueError(f"lines start {start_line} exceeds end {end_line}")
-        y0 = max(0, start_line)
-        y1 = min(dh, end_line + 1)
+        y0 = max(0, start_line - first_line)
+        y1 = min(dh, end_line - first_line + 1)
     else:
         y0 = max(0, yo - margin)
         y1 = min(dh, yo + ih + margin)
@@ -172,7 +176,8 @@ def format_raster_map(
         else:
             bands.append((y, y, summary))
     out_lines: list[str] = []
-    for start, end, summary in bands:
+    for first, last, summary in bands:
+        start, end = first + first_line, last + first_line
         label = f"L{start:03d}" if start == end else f"L{start:03d}-L{end:03d}"
         out_lines.append(f"{label:<9} {summary}")
     return "\n".join(out_lines)
