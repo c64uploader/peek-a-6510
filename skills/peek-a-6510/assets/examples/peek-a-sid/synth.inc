@@ -291,25 +291,11 @@ update_voices:
     bne @glide_shift
     sta TMP1
 
-    ; Guarantee minimum step of +1 or -1 so glide never stalls short of target
+    ; A small positive difference shifts to 0: step by 1 so the glide arrives.
+    ; (A negative one ends at -1 by itself.)
     ora TMP0
     bne @add_step
-    ; diff was non-zero but shifted to 0 -> step by +/-1 based on original sign
-    sec
-    lda V_TARG_LO + v
-    sbc V_FREQ_LO + v
-    lda V_TARG_HI + v
-    sbc V_FREQ_HI + v
-    bmi @step_neg1
-    lda #1
-    sta TMP0
-    lda #0
-    sta TMP1
-    beq @add_step
-@step_neg1:
-    lda #$ff
-    sta TMP0
-    sta TMP1
+    inc TMP0
 @add_step:
     clc
     lda V_FREQ_LO + v
@@ -392,28 +378,24 @@ update_voices:
     sta TMP2
     lda V_PW_HI + v
     adc TMP1
-    sta TMP3
 
     ; Clamp 12-bit PW to $0080..$0F80 so pulse never disappears
-    lda TMP3
     bmi @pw_clamp_lo
     cmp #$0f
-    bcc @write_pw_mod
-    lda #$0f
-    sta TMP3
-    lda #$80
-    sta TMP2
-    bne @write_pw_mod
-@pw_clamp_lo:
-    lda #$00
-    sta TMP3
-    lda #$80
-    sta TMP2
-@write_pw_mod:
+    bcs @pw_clamp_hi
+    sta $d403 + 7 * v
     lda TMP2
     sta $d402 + 7 * v
-    lda TMP3
+    jmp @voice_done
+@pw_clamp_lo:
+    lda #$00
+    beq @pw_clamped
+@pw_clamp_hi:
+    lda #$0f
+@pw_clamped:
     sta $d403 + 7 * v
+    lda #$80
+    sta $d402 + 7 * v
     jmp @voice_done
 
 @write_base_pw:
@@ -642,11 +624,51 @@ update_filter:
     sta F_ENV_STATE
 @f_env_done:
 
-    ; --- 2. Start 16-bit signed accumulator TMP2:TMP3 with F_BASE ---
+    ; --- 2. Glide F_CUR to F_BASE and start the accumulator TMP3:TMP2 with it ---
+    lda F_GLIDE
+    beq @cut_snap
+    sec
     lda F_BASE_LO
+    sbc F_CUR_LO
+    sta TMP0
+    lda F_BASE_HI
+    sbc F_CUR_HI
+    sta TMP1
+    ora TMP0
+    beq @cut_ready
+    ldy F_GLIDE
+    lda TMP1
+@cut_shift:
+    cmp #$80
+    ror a
+    ror TMP0
+    dey
+    bne @cut_shift
+    sta TMP1
+    ora TMP0
+    bne :+
+    inc TMP0                    ; as in the pitch glide
+:   clc
+    lda F_CUR_LO
+    adc TMP0
+    sta F_CUR_LO
+    lda F_CUR_HI
+    adc TMP1
+    sta F_CUR_HI
+@cut_ready:
+    lda F_CUR_LO
+    sta TMP2
+    lda F_CUR_HI
+    sta TMP3
+    jmp @cut_done
+@cut_snap:
+    lda F_BASE_LO
+    sta F_CUR_LO
     sta TMP2
     lda F_BASE_HI
+    sta F_CUR_HI
     sta TMP3
+@cut_done:
 
     ; --- 3. Add scaled Filter ADSR ---
     lda F_ENV_DEPTH
@@ -908,7 +930,7 @@ update_filter:
 ; ============================================================================
 ; Use voice 2 as a triangle below ~500 Hz. $08B7 (C-3 + 2 cents) gives exactly
 ; 47 samples per cycle, so aliases fall on harmonics. Costs ~30% CPU. Bad lines
-; delay samples: blank the screen ($D011) while it runs.
+; delay samples, so the screen is blank while it runs.
 FM_PERIOD       = 160               ; cycles per sample
 
 ; build_fmtab: A = depth: fmtab[i] = i * depth / 256. ~7000 cycles: call it from
@@ -952,6 +974,8 @@ enable_filter_fm:
     sta $dd05
     lda #1
     sta FM_ACTIVE
+    lda #$0b                    ; screen off
+    sta $d011
     lda #$81
     sta $dd0d
     lda #$11
@@ -965,6 +989,8 @@ disable_filter_fm:
     sta $dd0e
     sta FM_ACTIVE
     bit $dd0d
+    lda #$1b                    ; screen on
+    sta $d011
     lda #<nmi_safe
     sta $fffa
     lda #>nmi_safe

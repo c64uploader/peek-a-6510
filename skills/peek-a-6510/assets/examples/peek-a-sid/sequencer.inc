@@ -4,6 +4,7 @@
 ; Song data provides these tables (formats: macros in defs.inc):
 ;   inst_lo/hi, scene_lo/hi, pattern_lo/hi, song_lo/hi
 ;   song: .byte ticks per step, then .addr order list of voice 0, 1, 2
+;   song_fm: depth of the filter FM table for each song (see build_fmtab)
 ;
 ; All voices share one step clock, so tempo changes never pull them apart.
 ; Q_CLK counts down to the next step at tick T:
@@ -19,6 +20,7 @@ Q_ON:       .res 1                  ; 0 = stopped
 Q_CLK:      .res 1                  ; ticks to the next step
 Q_TEMPO:    .res 1                  ; ticks per step, from the next commit
 Q_SCENE:    .res 1                  ; scene to load at the next commit, $FF = none
+Q_FM:       .res 1                  ; filter FM at the next commit: 0/1, $FF = keep
 S_LEFT:     .res 3                  ; steps to the next event, 0 = voice stopped
 S_DUR:      .res 3                  ; current duration in steps
 S_KIND:     .res 3                  ; event waiting for the commit (K_*)
@@ -85,6 +87,7 @@ seq_start:
     stx Q_ON
     lda #$ff
     sta Q_SCENE
+    sta Q_FM
     lda #MIN_TEMPO
     sta Q_CLK
     rts
@@ -142,7 +145,17 @@ seq_commit:
     jsr load_scene
     lda #$ff
     sta Q_SCENE
-:   ldx #2
+:   lda Q_FM
+    bmi @voices
+    beq :+
+    jsr enable_filter_fm
+    jmp @fm_done
+:   jsr disable_filter_fm
+@fm_done:
+    lda #$ff
+    sta Q_FM
+@voices:
+    ldx #2
 @voice:
     lda S_KIND,x
     beq @next
@@ -248,6 +261,12 @@ seq_read:
     beq @scene
     cmp #EV_TEMPO
     beq @tempo
+    cmp #EV_DUR
+    beq @duration
+    pla
+    sta Q_FM
+    jmp @event
+@duration:
     pla
     sta S_DUR,x
     jmp @event
@@ -501,6 +520,7 @@ load_scene:
     scene_field F_SH_SLEW
     scene_field POLYMOD_CFG
     scene_field POLYMOD_DEPTH
+    scene_field F_GLIDE
     lda #1
     sta SCENE_LOADED
     rts

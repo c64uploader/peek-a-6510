@@ -35,6 +35,7 @@
 SONG_COUNT = 2
 song_lo:    .lobytes song_features, song_heavy
 song_hi:    .hibytes song_features, song_heavy
+song_fm:    .byte 96, 96
 title_lo:   .lobytes title_features, title_heavy
 title_hi:   .hibytes title_features, title_heavy
 title_features:
@@ -167,8 +168,8 @@ tb_vibrato:                     ; ~6 Hz
 
 scene_lo:   .lobytes s_brass, s_notch, s_heavy, s_slew
 scene_hi:   .hibytes s_brass, s_notch, s_heavy, s_slew
-;                cutoff  res  mode kt  atk dec sus rel dep lfo rate dep shr slew poly dep
-s_brass:    scene $0100, $a3, $1f, 1,  30, 6,  $30, 8, 1,  0,  0,   0,  0,  0,   0,   0
-s_notch:    scene $0300, $d7, $5f, 0,  0,  0,  0,   0, $ff, 1, 1,   2,  0,  0,   0,   0
-s_heavy:    scene $0300, $f7, $1f, 2,  1,  1,  $10, 1, 1,  1,  3,   3,  0,  0,   $01, 1
-s_slew:     scene $0300, $f7, $5f, 2,  1,  1,  $10, 1, 1,  3,  3,   3,  9,  3,   0,   0
+;                cutoff  res  mode kt  atk dec sus rel dep lfo rate dep shr slew poly dep cgl
+s_brass:    scene $0100, $a3, $1f, 1,  30, 6,  $30, 8, 1,  0,  0,   0,  0,  0,   0,   0,   0
+s_notch:    scene $0300, $d7, $5f, 0,  0,  0,  0,   0, $ff, 1, 1,   2,  0,  0,   0,   0,   0
+s_heavy:    scene $0300, $f7, $1f, 2,  1,  1,  $10, 1, 1,  1,  3,   3,  0,  0,   $01, 1,   0
+s_slew:     scene $0300, $f7, $5f, 2,  1,  1,  $10, 1, 1,  3,  3,   3,  9,  3,   0,   0,   0

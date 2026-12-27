@@ -11,7 +11,8 @@
 ;   defs.inc       zero page, macros for tables, patterns, instruments, scenes
 ;   synth.inc      voices, table engine, filter, Poly-Mod, filter FM
 ;   sequencer.inc  instruments, scenes, event streams
-;   song_test.inc  engine test songs (verify.py checks them)
+;   song_proto.inc sound prototypes: vowel choir, filter FM, brass and timpani
+;   song_test.inc  engine test songs, built with -Wa -D,SONG_TEST=1
 ; ============================================================================
 
 .include "defs.inc"
@@ -165,6 +166,9 @@ start_song:
     sta SPACE_LAST              ; synth_init restarted TICK_LO
     lda SONG
     jsr seq_start
+    ldx SONG
+    lda song_fm,x
+    jsr build_fmtab
 
     ldx SONG
     lda title_lo,x
@@ -196,8 +200,11 @@ hint_end:
 .include "sequencer.inc"
 .include "freqs.inc"
 .include "tables.inc"
+.ifdef SONG_TEST
 .include "song_test.inc"
-program_end:
+.else
+.include "song_proto.inc"
+.endif
 .segment "BSS"
 bss_end:
 .assert bss_end <= fmtab, lderror, "program overlaps fmtab"

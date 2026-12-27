@@ -22,6 +22,9 @@ PAL_HZ = 985248
 JOYPORT = ("-controlport1device", "37")
 SPACE_UP, SPACE_DOWN = 0x1F, 0x0F
 TITLES = ("ENGINE FEATURES", "ENGINE LOAD TEST")
+# song_proto.inc: title, steps, ticks per step, cycle limit of synth_tick (with FM NMIs)
+PROTO = (("A: VOWEL CHOIR", 64, 36, 2000), ("B: FILTER FM", 64, 32, 3500),
+         ("C: BRASS AND TIMPANI", 128, 20, 2000))
 
 
 def zp(name: str) -> int:
@@ -41,12 +44,13 @@ def freq_table() -> list[int]:
     return [a | b << 8 for a, b in zip(lo, hi)]
 
 
-def build(out: Path) -> tuple[Path, Path]:
+def build(out: Path, test: bool = True) -> tuple[Path, Path]:
     out.mkdir(parents=True, exist_ok=True)
-    prg, lbl = out / "peek_a_sid.prg", out / "peek_a_sid.lbl"
+    name = "test" if test else "peek_a_sid"
+    prg, lbl = out / f"{name}.prg", out / f"{name}.lbl"
     done = subprocess.run(
         ["cl65", "-g", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
-         "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
+         *(("-Wa", "-D,SONG_TEST=1") if test else ()), "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
         cwd=SOURCE, capture_output=True, text=True,
     )
     if done.returncode or done.stdout or done.stderr:
@@ -219,21 +223,21 @@ def check_score(rows: dict[int, tuple[list[int], int]]) -> dict[str, object]:
     }
 
 
-def press_space(v: vd.Vice, song: int, tick_lo: int) -> None:
+def press_space(v: vd.Vice, song: int, tick_lo: int, titles: tuple[str, ...] = TITLES) -> None:
     """Bounce, hold for over a second, release: must advance exactly one song."""
     v.until("poll_space", cond=f"@cpu:${zp('TICK_LO'):04x} == ${tick_lo:02x}", timeout=20)
     for level, frames in ((SPACE_DOWN, 1), (SPACE_UP, 1), (SPACE_DOWN, 60), (SPACE_UP, 10)):
         v.joy(1, level)
         v.step_frames(frames)
-    check_title(v, song)
+    check_title(v, song, titles)
 
 
-def check_title(v: vd.Vice, song: int) -> None:
+def check_title(v: vd.Vice, song: int, titles: tuple[str, ...] = TITLES) -> None:
     # Until SPACE_UP is set, the simulated port holds all keys down, SHIFT+C= included,
     # so boot may end up in the lowercase charset.
     lines = str(v.screen_text()).upper().splitlines()
-    if TITLES[song] not in lines[12] or "PRESS SPACE" not in lines[13]:
-        raise AssertionError(f"expected song {TITLES[song]!r}, screen shows {lines[12:14]!r}")
+    if titles[song] not in lines[12] or "PRESS SPACE" not in lines[13]:
+        raise AssertionError(f"expected song {titles[song]!r}, screen shows {lines[12:14]!r}")
 
 
 def call(v: vd.Vice, routine: str, a: int = 0) -> None:
@@ -340,6 +344,8 @@ def check_timing_and_nmi(prg: Path, lbl: Path) -> dict[str, object]:
         press_space(v, 1, 100)
         if v.u8(zp("FM_ACTIVE")) or v.u16(0xFFFA, bank="ram") != safe:
             raise AssertionError("SPACE left filter FM on")
+        if not v.u8(0xD011, bank="io") & 0x10:
+            raise AssertionError("the screen is still off after filter FM")
         try:
             v.until("nmi_safe", timeout=1)
         except Exception:  # expected: no NMI any more
@@ -351,6 +357,59 @@ def check_timing_and_nmi(prg: Path, lbl: Path) -> dict[str, object]:
         v.until("irq_done", hits=20, timeout=5)
     finally:
         v.quit()
+    return result
+
+
+def loudness(wav: Path) -> tuple[float, float]:
+    """Mean and peak level in dB."""
+    log = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(wav), "-af", "volumedetect", "-f", "null", "-"],
+        capture_output=True, text=True, check=True).stderr
+    mean, peak = (re.search(rf"{n}_volume:\s*(-?[\d.]+) dB", log) for n in ("mean", "max"))
+    return float(mean.group(1)), float(peak.group(1))
+
+
+def check_prototypes(prg: Path, lbl: Path, chip: int) -> dict[str, object]:
+    """One full loop of each prototype: cycles of every tick, missed ticks, sound."""
+    name = "8580" if chip else "6581"
+    titles = tuple(p[0] for p in PROTO)
+    wav, marks, result = prg.with_name(f"proto-{name}.wav"), [], {}
+    v = boot(prg, lbl, warp=False, sound=str(wav), extra_args=("-sidmodel", str(chip)))
+
+    def now() -> tuple[int, int]:
+        v.until("irq_done")
+        return v.u16(zp("TICK_LO")), v._cpu_cycle()
+
+    try:
+        for song, (title, steps, ticks, limit) in enumerate(PROTO):
+            check_title(v, song, titles)
+            tick0, cycle0 = now()
+            perf = v.perf("synth_tick", count=steps * ticks, timeout=100)
+            tick1, cycle1 = now()
+            missed = round((cycle1 - cycle0) / 4914) - (tick1 - tick0)
+            marks.append((cycle0 / PAL_HZ, cycle1 / PAL_HZ, tick0))
+            result[title] = {"synth_tick_max": perf.max, "missed_ticks": missed, "first_tick": tick0}
+            if perf.max >= limit or missed:
+                raise AssertionError(f"{title}: {result[title]}")
+            press_space(v, (song + 1) % len(PROTO), 100, titles)
+        end = v._cpu_cycle() / PAL_HZ
+    finally:
+        v.quit()
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)],
+        capture_output=True, text=True, check=True)
+    offset = float(probe.stdout) - end  # boot runs in warp and is not recorded
+    for (title, *_), (start, stop, _) in zip(PROTO, marks):
+        part = prg.with_name(f"proto-{title[0]}-{name}.wav")
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start + offset:.4f}",
+                        "-t", f"{stop - start:.4f}", "-i", str(wav), str(part)], check=True)
+        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(part), "-lavfi",
+                        "showspectrumpic=s=1200x400:legend=0:scale=log:fscale=log:start=40:stop=12000",
+                        str(part.with_suffix(".png"))], check=True)
+        mean, peak = loudness(part)
+        result[title] |= {"mean_db": mean, "max_db": peak, "wav": part.name}
+        if not (mean > -30 and peak < 0):
+            raise AssertionError(f"{title}: level {mean} dB, peak {peak} dB")
     return result
 
 
@@ -369,16 +428,7 @@ def record_and_analyze(
     finally:
         v.quit()
 
-    vol = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-i", str(wav), "-af", "volumedetect", "-f", "null", "-"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stderr
-    mean_m = re.search(r"mean_volume:\s*([-\d.]+)\s*dB", vol)
-    max_m = re.search(r"max_volume:\s*([-\d.]+)\s*dB", vol)
-    mean_db = float(mean_m.group(1)) if mean_m else None
-    max_db = float(max_m.group(1)) if max_m else None
+    mean_db, max_db = loudness(wav)
 
     # Per-frame (20 ms = 960 samples @ 48 kHz) centroid & RMS over 1.2 s after boot
     meta = subprocess.run(
@@ -442,9 +492,10 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid"))
     ap.add_argument("--seconds", type=float, default=7.0, help="length of the recordings")
-    ap.add_argument("--only", nargs="+", metavar="CHECK", help="score attacks timing 8580 6581")
+    ap.add_argument("--only", nargs="+", metavar="CHECK", help="score attacks timing 8580 6581 proto8580 proto6581")
     args = ap.parse_args()
     prg, lbl = build(args.out)
+    proto = build(args.out, test=False)
 
     def record(chip: int) -> dict[str, object]:
         name = "8580" if chip else "6581"
@@ -460,6 +511,8 @@ def main() -> None:
         "timing": lambda: check_timing_and_nmi(prg, lbl),
         "8580": lambda: record(1),
         "6581": lambda: record(0),
+        "proto8580": lambda: check_prototypes(*proto, 1),
+        "proto6581": lambda: check_prototypes(*proto, 0),
     }
 
     if args.only:
@@ -468,10 +521,17 @@ def main() -> None:
     def run(job: tuple[int, str]) -> tuple[str, bool, object]:
         index, name = job
         time.sleep(4 * index)  # VICE instances share one autostart disk image
-        try:
-            return name, True, checks[name]()
-        except Exception as error:  # report all checks, not only the first failure
-            return name, False, f"{type(error).__name__}: {error}"
+        for attempt in (1, 2):
+            try:
+                return name, True, checks[name]()
+            except Exception as error:  # report all checks, not only the first failure
+                # Rarely the VICE monitor loses one of thousands of replies. Only that is
+                # retried: a hanging program fails differently ("not hit within ...").
+                if attempt == 1 and str(error).startswith("VICE request"):
+                    print(f"retry  {name}: {error}")
+                    continue
+                return name, False, f"{type(error).__name__}: {error}"
+        raise AssertionError("unreachable")
 
     with ThreadPoolExecutor(len(checks)) as pool:
         results = list(pool.map(run, enumerate(checks)))

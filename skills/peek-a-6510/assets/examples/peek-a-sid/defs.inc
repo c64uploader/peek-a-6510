@@ -1,5 +1,5 @@
 ; ============================================================================
-; Peek-a-SID: Zero-page layout ($02..$82) and table-row macros
+; Peek-a-SID: Zero-page layout ($02..$85) and table-row macros
 ; ============================================================================
 ; The KERNAL is banked out, so everything from $02 up is free.
 ZP_BASE         = $02
@@ -20,7 +20,7 @@ PTR_LO          = ZP_BASE + 10
 PTR_HI          = ZP_BASE + 11
 
 ; Filter state (11-bit cutoff: $000..$7FF)
-F_BASE_LO       = ZP_BASE + 12      ; 11-bit base cutoff (0..2047)
+F_BASE_LO       = ZP_BASE + 12      ; 11-bit base cutoff (0..2047), glide target
 F_BASE_HI       = ZP_BASE + 13
 F_RES_ROUTE     = ZP_BASE + 14      ; $D417 shadow (res << 4 | voice bits)
 F_MODE_VOL      = ZP_BASE + 15      ; $D418 shadow (OFF3 | HP | BP | LP | vol)
@@ -100,7 +100,12 @@ SCENE_LOADED    = ZP_BASE + 127     ; 1 = load_scene ran in this tick
 
 F_SUS_HI        = ZP_BASE + 128
 
-SYNTH_ZP_LEN    = 129               ; $02..$82
+; Cutoff glide: F_CUR follows F_BASE
+F_CUR_LO        = ZP_BASE + 129
+F_CUR_HI        = ZP_BASE + 130
+F_GLIDE         = ZP_BASE + 131     ; 0=snap, 1..7=exp glide shift
+
+SYNTH_ZP_LEN    = 132               ; $02..$85
 
 ; Main program (not touched by synth_init)
 SONG            = $90               ; current song index
@@ -158,8 +163,9 @@ TB_LOOP_CODE    = $ff
 ;   DUR + 1..31      duration of the following notes and rests, in steps
 ;   ev_long n        the same for 1..255 steps
 ;   ev_inst n        instrument, from the next hard-restarted note
-;   ev_scene n       filter scene  \ both take effect with the
-;   ev_tempo n       ticks per step / note or rest that follows
+;   ev_scene n       filter scene    \ these take effect with the
+;   ev_tempo n       ticks per step  | note or rest that follows
+;   ev_fm 0/1        filter FM off/on; on also blanks the screen
 ;   PAT_END          next order-list entry
 LEG             = $80
 EV_REST         = $60
@@ -168,6 +174,7 @@ EV_INST         = $62
 EV_SCENE        = $63
 EV_TEMPO        = $64
 EV_DUR          = $65
+EV_FM           = $66
 DUR             = $df
 PAT_END         = $ff
 MIN_TEMPO       = 12                ; the lookahead starts 11 ticks before a step
@@ -181,6 +188,9 @@ MIN_TEMPO       = 12                ; the lookahead starts 11 ticks before a ste
 .macro ev_tempo n
     .assert (n) >= MIN_TEMPO, error, "tempo below MIN_TEMPO ticks per step"
     .byte EV_TEMPO, n
+.endmacro
+.macro ev_fm on
+    .byte EV_FM, on
 .endmacro
 .macro ev_long n
     .byte EV_DUR, n
@@ -221,10 +231,18 @@ I_PWM_RUN       = $02               ; do not restart the PWM LFO on each note
     .byte pwm_rate, pwm_depth, pwm_phase, <(table), >(table), flags
 .endmacro
 
-; cutoff, base: 0..2047. mode: $D418 (OFF3 | HP | BP | LP | volume)
+; cutoff: 0..2047 (8580: about 9 Hz per step; 6581: little below 160). mode: $D418 (OFF3 | HP | BP | LP | volume)
 ; atk, dec, rel: 1..255, per tick x4, x2, x2. sus: 0..255. env_depth: 0 full, 1 half, 2 quarter, $FF off. lfo: 0 off, 1 sine, 2 S&H, 3 slewed S&H
-.macro scene cutoff, res_route, mode, keytrack, atk, dec, sus, rel, env_depth, lfo, lfo_rate, lfo_depth, sh_rate, sh_slew, poly_cfg, poly_depth
+; cut_glide: 0 jump to the new cutoff, 1..7 glide there, larger is slower
+.macro scene cutoff, res_route, mode, keytrack, atk, dec, sus, rel, env_depth, lfo, lfo_rate, lfo_depth, sh_rate, sh_slew, poly_cfg, poly_depth, cut_glide
     .byte <(cutoff), >(cutoff), res_route, mode, keytrack
     .byte atk, dec, <((sus) << 3), >((sus) << 3), rel, env_depth
-    .byte lfo, lfo_rate, lfo_depth, sh_rate, sh_slew, poly_cfg, poly_depth
+    .byte lfo, lfo_rate, lfo_depth, sh_rate, sh_slew, poly_cfg, poly_depth, cut_glide
+.endmacro
+
+; Song titles: 40 screen columns, centred by hand
+.macro title text
+    .assert .strlen(text) <= 40, error, "title too long"
+    .byte text
+    .res 40 - .strlen(text), $20
 .endmacro
