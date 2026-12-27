@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import os
 import shutil
@@ -352,6 +353,7 @@ class Vice:
                     time.sleep(0.05)
             vice = cls(f"127.0.0.1:{port}", timeout=timeout)
             vice._proc = proc
+            atexit.register(vice.close)  # do not leave x64sc behind when Python exits
             return vice
         except BaseException:
             if proc.poll() is None:
@@ -368,6 +370,7 @@ class Vice:
         if proc is None:
             return
         self._proc = None
+        atexit.unregister(self.close)
         if proc.poll() is not None:
             return
         try:

@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import struct
+import subprocess
+import sys
 import time
 from pathlib import Path
 
 import pytest
+import vice_driver
 from vice_driver import Stop, Vice
 
 
@@ -208,3 +213,23 @@ def test_launch_headless_and_missing_binary() -> None:
         assert v.vice_version[0] == 3
         assert 0 <= v.regs()["PC"] <= 0xFFFF
     assert proc.poll() is not None
+
+
+@pytest.mark.parametrize("state", ["paused", "resumed"])
+def test_launch_does_not_outlive_python(state: str) -> None:
+    if shutil.which("x64sc") is None:
+        pytest.skip("x64sc not found on PATH")
+    code = "from vice_driver import Vice; v = Vice.launch(); print(v._proc.pid, flush=True)"
+    if state == "resumed":
+        code += "; f = v.resume()"
+    env = {**os.environ, "PYTHONPATH": str(Path(vice_driver.__file__).parents[1])}
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(out.stdout), 0)
