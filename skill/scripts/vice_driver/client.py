@@ -60,7 +60,13 @@ from .protocol import (
     decode_register_info,
     iter_sized_items,
 )
-from .screen import crop_display, decode_screen_ram, encode_indexed_png, format_raster_map
+from .screen import (
+    crop_display,
+    decode_screen_ram,
+    diff_frames,
+    encode_indexed_png,
+    format_raster_map,
+)
 from .symbols import SymbolTable
 
 OP_LOAD = 0x01
@@ -97,6 +103,59 @@ class _Text(str):
 
     def __repr__(self) -> str:
         return str(self)
+
+
+class _Samples(list[Any]):
+    """list subclass whose repr() run-length groups consecutive equal items."""
+
+    def __repr__(self) -> str:
+        if not self:
+            return "[]"
+        runs: list[str] = []
+        prev = self[0]
+        n = 1
+        for item in self[1:]:
+            if item == prev:
+                n += 1
+            else:
+                runs.append(f"{n}x {prev!r}" if n > 1 else repr(prev))
+                prev = item
+                n = 1
+        runs.append(f"{n}x {prev!r}" if n > 1 else repr(prev))
+        return f"[{', '.join(runs)}]"
+
+
+class _Breakpoints(list[dict[str, Any]]):
+    """list subclass rendering one compact line per breakpoint in repr()."""
+
+    def __repr__(self) -> str:
+        if not self:
+            return "[]"
+        lines: list[str] = []
+        for cp in self:
+            flags = ["on" if cp.get("enabled", True) else "off"]
+            if cp.get("has_cond"):
+                flags.append("cond")
+            if cp.get("temporary"):
+                flags.append("temp")
+            flags.append(f"hits={cp.get('hit_count', 0)}")
+            lines.append(f"#{cp['id']} {cp['kind']} {cp['addr']} [{', '.join(flags)}]")
+        return "\n".join(lines)
+
+
+class _Regs(dict[str, int]):
+    """dict subclass rendering compact hex registers in repr()."""
+
+    def __repr__(self) -> str:
+        parts: list[str] = []
+        for k, v in self.items():
+            if k in ("LIN", "CYC"):
+                parts.append(f"{k}={v:03d}")
+            elif k == "PC":
+                parts.append(f"{k}=${v:04x}")
+            else:
+                parts.append(f"{k}=${v:02x}")
+        return " ".join(parts)
 
 
 @dataclass
@@ -804,11 +863,11 @@ class Vice:
         sym = self.symbols.name_for(addr)
         return f"${addr:04x} ({sym})" if sym else f"${addr:04x}"
 
-    def bps(self) -> list[dict[str, Any]]:
+    def bps(self) -> _Breakpoints:
         """List all checkpoints with readable ``addr`` and ``kind`` fields."""
         self._check_not_running()
         _, intermediates = self._conn.request(CMD_CHECKPOINT_LIST, cmd_name="CHECKPOINT_LIST")
-        out: list[dict[str, Any]] = []
+        out = _Breakpoints()
         for p in intermediates:
             if p.resp_type != RESP_CHECKPOINT_INFO:
                 continue
@@ -862,7 +921,7 @@ class Vice:
         cond: str | None = None,
         until: Callable[[Any], Any] | None = None,
         timeout: float | None = 5.0,
-    ) -> list[Any]:
+    ) -> _Samples:
         """Hit temporary breakpoint(s) at ``loc`` up to ``count`` times and collect samples."""
         if isinstance(loc, (int, str)):
             locs: tuple[int | str, ...] = (loc,)
@@ -895,7 +954,7 @@ class Vice:
 
         else:
             raise TypeError(f"fn must be callable, sequence of field names, or None, got {fn!r}")
-        rows: list[Any] = []
+        rows = _Samples()
         deadline = None if timeout is None else time.monotonic() + timeout
         cp_ids: set[int] = set()
         try:
@@ -1135,6 +1194,18 @@ class Vice:
         pixels, dw, dh, xo, yo, iw, ih = self._display_raw()
         return _Text(format_raster_map(pixels, dw, dh, xo, yo, iw, ih, margin=margin))
 
+    def frame_diff(
+        self,
+        prev: tuple[bytes, int, int],
+        crop: Literal["visible", "inner", "full"] = "visible",
+    ) -> _Text:
+        """Diff current display against a previous ``v.frame()`` result."""
+        before, bw, bh = prev
+        after, aw, ah = self.frame(crop=crop)
+        if (bw, bh) != (aw, ah):
+            raise ValueError(f"Frame size mismatch: prev {(bw, bh)} vs current {(aw, ah)}")
+        return _Text(diff_frames(before, after, aw, ah))
+
     def screenshot(
         self,
         path: str | os.PathLike[str],
@@ -1273,7 +1344,7 @@ class Vice:
         )
         self._conn.request(CMD_RESOURCE_SET, body=body, cmd_name="RESOURCE_SET")
 
-    def regs(self, memspace: int = 0) -> dict[str, int]:
+    def regs(self, memspace: int = 0) -> _Regs:
         """Read CPU registers for `memspace` (default 0 = main 6510 CPU)."""
         self._check_not_running()
         pkt, _ = self._conn.request(
@@ -1281,7 +1352,7 @@ class Vice:
             body=struct.pack("<B", memspace),
             cmd_name="REGISTERS_GET",
         )
-        mapped = self._map_regs(decode_register_info(pkt.body))
+        mapped = _Regs(self._map_regs(decode_register_info(pkt.body)))
         if memspace == 0:
             with self._cond:
                 self._cached_regs.update(mapped)
@@ -1289,7 +1360,7 @@ class Vice:
                     self._pc = mapped["PC"]
         return mapped
 
-    def set_reg(self, memspace: int = 0, **values: int | str) -> dict[str, int]:
+    def set_reg(self, memspace: int = 0, **values: int | str) -> _Regs:
         """Set one or more CPU registers by case-insensitive name (``pc`` accepts symbols)."""
         self._check_not_running()
         if not values:
@@ -1312,7 +1383,7 @@ class Vice:
             expected_resp=RESP_REGISTER_INFO,
             cmd_name="REGISTERS_SET",
         )
-        mapped = self._map_regs(decode_register_info(pkt.body))
+        mapped = _Regs(self._map_regs(decode_register_info(pkt.body)))
         if memspace == 0:
             with self._cond:
                 self._cached_regs.update(mapped)
@@ -1372,7 +1443,7 @@ class Vice:
             self._frame_geom = (cpl, dh * cpl)
         return self._frame_geom
 
-    def trace(self, count: int = 10, step_over: bool = False) -> _Text:
+    def trace(self, count: int = 10, step_over: bool = False, collapse: bool = True) -> _Text:
         """Step `count` instructions with exact cycle deltas (+dCYC) and changed registers."""
         if count < 1:
             raise ValueError(f"count must be >= 1, got {count}")
@@ -1380,6 +1451,24 @@ class Vice:
         prev_regs = self.regs()
         prev_cyc = self._cpu_cycle() if step_over else 0
         lines: list[str] = []
+        run: tuple[int, int, int, int, str, int, int] | None = None
+
+        def _flush() -> None:
+            nonlocal run
+            if run is None:
+                return
+            start_pc, end_pc, lin0, cyc0, text, dcyc, n = run
+            if n == 1:
+                sym = self.symbols.name_for(start_pc)
+                pc_str = f"${start_pc:04x} ({sym})" if sym else f"${start_pc:04x}"
+                lines.append(f"{pc_str:<16}  {text:<18}  LIN={lin0:03d} CYC={cyc0:03d} +{dcyc}")
+            else:
+                lines.append(
+                    f"${start_pc:04x}..${end_pc:04x}  {n}x {text}  "
+                    f"LIN={lin0:03d} CYC={cyc0:03d} +{n * dcyc}"
+                )
+            run = None
+
         for _ in range(count):
             pc = prev_regs.get("PC", self._pc)
             lin0 = prev_regs.get("LIN", 0)
@@ -1397,16 +1486,27 @@ class Vice:
                 prev_cyc = cyc
             else:
                 dcyc = sub
-            sym = self.symbols.name_for(pc)
-            pc_str = f"${pc:04x} ({sym})" if sym else f"${pc:04x}"
             changed = " ".join(
                 f"{k}={stop.regs[k]:02x}"
                 for k in ("A", "X", "Y", "SP")
                 if k in stop.regs and stop.regs[k] != prev_regs.get(k)
             )
-            suffix = f"  {changed}" if changed else ""
-            lines.append(f"{pc_str:<16}  {text:<18}  LIN={lin0:03d} CYC={cyc0:03d} +{dcyc}{suffix}")
+            if collapse and not changed:
+                if run is not None and run[4] == text and run[5] == dcyc:
+                    run = (run[0], pc, run[2], run[3], text, dcyc, run[6] + 1)
+                else:
+                    _flush()
+                    run = (pc, pc, lin0, cyc0, text, dcyc, 1)
+            else:
+                _flush()
+                sym = self.symbols.name_for(pc)
+                pc_str = f"${pc:04x} ({sym})" if sym else f"${pc:04x}"
+                suffix = f"  {changed}" if changed else ""
+                lines.append(
+                    f"{pc_str:<16}  {text:<18}  LIN={lin0:03d} CYC={cyc0:03d} +{dcyc}{suffix}"
+                )
             prev_regs = stop.regs
+        _flush()
         return _Text("\n".join(lines))
 
     def history(self, count: int = 20, memspace: int = 0) -> _Text:

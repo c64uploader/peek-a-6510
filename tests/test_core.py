@@ -54,8 +54,12 @@ def test_regs_and_set_reg(vice: Vice) -> None:
     assert updated["PC"] == 0xC000
 
     regs = vice.regs()
+    assert isinstance(regs, dict)
     assert regs["A"] == 0x42
     assert regs["PC"] == 0xC000
+    assert "PC=$c000" in repr(regs)
+    assert "A=$42" in repr(regs)
+    assert "LIN=" in repr(regs)
 
 
 def test_step_next_stepout(vice: Vice) -> None:

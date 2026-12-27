@@ -119,6 +119,33 @@ def format_raster_map(
     return "\n".join(lines)
 
 
+def diff_frames(before: bytes, after: bytes, width: int, height: int) -> str:
+    """Compare two indexed-8 frames and return ``identical`` or changed pixel count + bbox."""
+    expected = width * height
+    if len(before) != expected or len(after) != expected:
+        raise ValueError(f"Expected {expected} pixels, got {len(before)} and {len(after)}")
+    if before == after:
+        return "identical"
+    count = 0
+    x0, y0, x1, y1 = width, height, -1, -1
+    for y in range(height):
+        row = y * width
+        if before[row : row + width] == after[row : row + width]:
+            continue
+        for x in range(width):
+            if before[row + x] != after[row + x]:
+                count += 1
+                if x < x0:
+                    x0 = x
+                if x > x1:
+                    x1 = x
+                if y < y0:
+                    y0 = y
+                if y > y1:
+                    y1 = y
+    return f"changed: {count} px  x={x0}..{x1} y={y0}..{y1}"
+
+
 def _png_chunk(chunk_type: bytes, data: bytes) -> bytes:
     crc = zlib.crc32(chunk_type)
     crc = zlib.crc32(data, crc) & 0xFFFFFFFF

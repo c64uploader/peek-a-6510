@@ -14,6 +14,7 @@ from vice_driver import (
     Vice,
     crop_display,
     decode_screen_ram,
+    diff_frames,
     encode_indexed_png,
     format_cia,
     format_raster_map,
@@ -107,6 +108,15 @@ def test_format_raster_map() -> None:
     with pytest.raises(ValueError):
         format_raster_map(bytes(buf), dw, dh, xo, yo, iw, ih, margin=-1)
 
+    f1 = bytes([0] * 16)
+    f2 = bytearray(f1)
+    f2[5] = 1
+    f2[10] = 2
+    assert diff_frames(f1, f1, 4, 4) == "identical"
+    assert diff_frames(f1, bytes(f2), 4, 4) == "changed: 2 px  x=1..2 y=1..2"
+    with pytest.raises(ValueError):
+        diff_frames(f1, b"\x00", 4, 4)
+
 
 def test_format_vic_sid_cia() -> None:
     vic_regs = bytearray(0x2F)
@@ -134,6 +144,15 @@ def test_format_vic_sid_cia() -> None:
     vic_border = format_vic(bytes(vic_regs), dd00=0x03)
     assert "geom=24row/38col xscroll=2 yscroll=5" in vic_border
 
+    sid_muted = bytearray(0x19)
+    assert format_sid(bytes(sid_muted)) == "SID: muted (vol=0)"
+
+    sid_idle = bytearray(0x19)
+    sid_idle[0x18] = 0x0F
+    idle_text = format_sid(bytes(sid_idle))
+    assert "vol=15" in idle_text
+    assert "voices: all off" in idle_text
+
     sid_regs = bytearray(0x19)
     sid_regs[0x04] = 0x21  # SAW + gate
     sid_regs[0x18] = 0x1F  # LP + vol 15
@@ -141,6 +160,8 @@ def test_format_vic_sid_cia() -> None:
     assert "vol=15" in sid_text
     assert "filter=(LP)" in sid_text
     assert "wave=SAW" in sid_text
+    assert "v1:" in sid_text
+    assert "v2:" not in sid_text
 
     cia1 = bytearray(0x10)
     cia2 = bytearray(0x10)
@@ -182,6 +203,11 @@ def test_screen_text_and_screenshot(vice: Vice, tmp_path: Path) -> None:
     rmap = repr(vice.raster_map())
     assert "border=" in rmap
     assert "L=" in rmap and "S=" in rmap and "R=" in rmap
+
+    prev = vice.frame(crop="visible")
+    assert repr(vice.frame_diff(prev, crop="visible")) == "identical"
+    with pytest.raises(ValueError, match="mismatch"):
+        vice.frame_diff(prev, crop="inner")
 
     saved = vice.mem(0x0400, 4, bank="ram")
     try:

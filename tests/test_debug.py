@@ -191,9 +191,14 @@ def test_checkpoints_symbols_cond_watch_trace(
     vice.autostart(str(prg), run=True)
 
     bp_main = vice.bp("main")
-    listed = {cp["id"]: cp for cp in vice.bps()}
-    assert listed[bp_main["id"]]["kind"] == "exec"
-    assert "main" in listed[bp_main["id"]]["addr"]
+    listed = vice.bps()
+    assert isinstance(listed, list)
+    assert f"#{bp_main['id']} exec" in repr(listed)
+    assert "main" in repr(listed)
+    assert "hits=" in repr(listed)
+    listed_by_id = {cp["id"]: cp for cp in listed}
+    assert listed_by_id[bp_main["id"]]["kind"] == "exec"
+    assert "main" in listed_by_id[bp_main["id"]]["addr"]
     stop = vice.cont(timeout=5.0)
     assert stop.pc == main_addr
     assert stop.cp_id == bp_main["id"]
@@ -236,7 +241,9 @@ def test_checkpoints_symbols_cond_watch_trace(
     stop = vice.cont(timeout=5.0)
     assert stop.cp_id == rwp["id"]
     vice.clear_all()
-    assert vice.bps() == []
+    empty_bps = vice.bps()
+    assert empty_bps == []
+    assert repr(empty_bps) == "[]"
 
     with pytest.raises(ViceError):
         vice.bp("loop", cond="???")
@@ -268,7 +275,18 @@ def test_collect_disasm_and_where(
         until=lambda x: x == 2,
         timeout=5.0,
     )
+    assert isinstance(rows, list)
     assert rows == [0, 1, 2]
+    assert repr(rows) == "[0, 1, 2]"
+    assert vice.bps() == []
+
+    vice.set_reg(pc="main")
+    const_rows = vice.collect("loop", lambda _v, _s: (140, 53), count=3, timeout=5.0)
+    assert repr(const_rows) == "[3x (140, 53)]"
+    assert vice.bps() == []
+    vice.set_reg(pc="main")
+    const_rows = vice.collect("loop", lambda _v, _s: {"a": 1}, count=3, timeout=5.0)
+    assert repr(const_rows) == "[3x {'a': 1}]"
     assert vice.bps() == []
 
     tuple_rows = vice.collect("loop", ("LIN", "CYC", "counter"), count=2, timeout=5.0)
@@ -353,3 +371,16 @@ def test_trace_multiloc_collect_and_reload(
     load_addr = vice.reload(["sh", "-c", "exit 0"], prg, symbols=lbl, run_at="main")
     assert load_addr == 0x0801
     assert vice.regs()["PC"] == vice.symbols.resolve("main")
+
+    # NOP NOP NOP INX NOP
+    vice.poke(0xC020, bytes([0xEA, 0xEA, 0xEA, 0xE8, 0xEA]))
+    vice.set_reg(pc=0xC020, x=0x00)
+    collapsed = repr(vice.trace(count=5, collapse=True)).splitlines()
+    assert len(collapsed) == 3
+    assert "$c020..$c022  3x NOP" in collapsed[0] and "+6" in collapsed[0]
+    assert "INX" in collapsed[1] and "X=01" in collapsed[1]
+    assert "NOP" in collapsed[2] and "+2" in collapsed[2]
+
+    vice.set_reg(pc=0xC020, x=0x00)
+    expanded = repr(vice.trace(count=5, collapse=False)).splitlines()
+    assert len(expanded) == 5

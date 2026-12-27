@@ -12,7 +12,13 @@ from .client import JOY_DOWN, JOY_FIRE, JOY_LEFT, JOY_RIGHT, JOY_UP, Stop, Vice,
 from .disasm import disasm_bytes, disasm_one
 from .hardware import format_cia, format_sid, format_vic
 from .protocol import ViceError
-from .screen import crop_display, decode_screen_ram, encode_indexed_png, format_raster_map
+from .screen import (
+    crop_display,
+    decode_screen_ram,
+    diff_frames,
+    encode_indexed_png,
+    format_raster_map,
+)
 from .symbols import SymbolTable
 
 __all__ = [
@@ -28,6 +34,7 @@ __all__ = [
     "_Text",
     "crop_display",
     "decode_screen_ram",
+    "diff_frames",
     "disasm_bytes",
     "disasm_one",
     "encode_indexed_png",

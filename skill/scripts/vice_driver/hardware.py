@@ -115,12 +115,20 @@ def format_sid(sid_regs: bytes) -> str:
         fmode.append("BP")
     if sid_regs[0x18] & 0x40:
         fmode.append("HP")
+    voices_active = any(sid_regs[:21])
+    if not any(sid_regs[:25]) or (vol == 0 and not fmode and not voices_active):
+        return "SID: muted (vol=0)"
     lines = [
         f"SID: vol={vol} filter=({'/'.join(fmode) or 'off'}) "
         f"cutoff=${cutoff:03x} res={res} route={','.join(route) or 'none'}"
     ]
+    if not voices_active:
+        lines.append("  voices: all off")
+        return "\n".join(lines)
     for v in range(3):
         base = v * 7
+        if not any(sid_regs[base : base + 7]):
+            continue
         freq = sid_regs[base] | (sid_regs[base + 1] << 8)
         pw = sid_regs[base + 2] | ((sid_regs[base + 3] & 0x0F) << 8)
         ctrl = sid_regs[base + 4]

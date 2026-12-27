@@ -30,32 +30,31 @@ pysess exec vice -c 'v.quit()' && pysess kill vice
 ```
 
 ### ~5ms hot-reload (1-turn build + verify)
-Reserve `autostart()` for a fresh BASIC/KERNAL boot. After edits, build, reload, and verify in one call; sweep timing tweaks in a `pysess` loop and reserve `screenshot()` for final sign-off:
+Reserve `autostart()` for a fresh BASIC/KERNAL boot. Build, reload, and verify in one call; assert/sweep in Python (e.g. `cl65 -D...` loops) and save `screenshot()` for final sign-off:
 ```python
 with v.paused():  # halts if resumed, restores running on exit (even on exception)
     v.reload(["cl65", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
               "-Ln", "/tmp/p.lbl", "-o", "/tmp/p.prg", "/tmp/prog.s"],
              "/tmp/p.prg", symbols="/tmp/p.lbl", run_at="start")
-    rows = v.collect(["irq1", "irq2"], ("sym", "LIN", "CYC"), count=8)
+    rows = v.collect(["irq1", "irq2"], ("sym", "LIN", "CYC"), count=8)  # RLE repr
     rmap = v.raster_map()
 ```
 
-### Cycle & raster debugging
+### Inspection, diffing & Python assertions
 ```python
-v.collect(["irq1", "irq2"], ("sym", "LIN", "CYC"), count=8)  # multi-frame jitter check
-v.trace(12, step_over=True)                                  # exact +dCYC & changed regs
-v.raster_map()                                               # RLE color bands by raster line
-v.disasm("irq2", count=10, cycles=True)                      # base 6502/6510 [cycles]
-v.vic()                                                      # mode, geom, scroll, IRQ, sprites
-v.history(20)                                                # recent executed instructions
+v.trace(12, step_over=True, collapse=True)  # exact +dCYC, RLE NOP runs
+v.disasm("irq2", count=10, cycles=True)     # base 6502/6510 [cycles]
+v.vic(); v.sid(); v.cia(); v.history(20)    # muted SID collapses to 1 line
+prev = v.frame(); v.joy(2, "right"); v.run(0.2); v.frame_diff(prev)  # game input delta
+assert "OK" in v.screen_text() and v.u8("result") == 42              # C/asm check
 ```
 
-### Breakpoints, memory, input & snapshots
+### Breakpoints, memory & snapshots
 ```python
-v.bp("loop", cond="X == $03"); v.watch("counter", wtype="rw"); v.bps()
+v.bp("loop", cond="X == $03"); v.watch("counter", wtype="rw"); v.bps()  # dicts: id/addr/kind
 v.find([0x8D, 0x16, 0xD0], start=0x0800, end=0x2000)
 v.poke(0xC000, [0xA9, 0x05, 0x60]); v.set_reg(a=0x01, pc="start")
-v.keys("PRINT 1+1\n"); v.joy(2, "up", "fire"); v.joy(2)  # empty = release
+v.keys("PRINT 1+1\n"); v.joy(2)             # empty = release
 v.save_snapshot("/tmp/s.vsf"); v.load_snapshot("/tmp/s.vsf")
 ```
 
@@ -75,8 +74,8 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 | Run | `launch(headless=True, warp=True, port=0, extra_args=(), binary="x64sc", timeout=10.0)`, `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `running()`, `paused()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
 | Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `reload(cmd, prg, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` |
 | Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0)` |
-| Memory / CPU | `mem(addr, length, bank="cpu", memspace=0, sidefx=False)`, `poke(addr, data, ...)`, `find(pattern, start=0, end=0xFFFF, ...)`, `u8(addr, ...)`, `u16(addr, ...)`, `hexdump(addr, length=64, ...)`, `regs(memspace=0)`, `set_reg(memspace=0, **values)`, `disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)`, `trace(count=10, step_over=False)`, `history(count=20, memspace=0)`, `where(disasm_lines=6, bank="cpu")` |
-| HW / I/O / state | `screen_text()`, `frame(crop="visible")`, `raster_map(margin=32)`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
+| Memory / CPU | `mem(addr, length, bank="cpu", memspace=0, sidefx=False)`, `poke(addr, data, ...)`, `find(pattern, start=0, end=0xFFFF, ...)`, `u8(addr, ...)`, `u16(addr, ...)`, `hexdump(addr, length=64, ...)`, `regs(memspace=0)`, `set_reg(memspace=0, **values)`, `disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)`, `trace(count=10, step_over=False, collapse=True)`, `history(count=20, memspace=0)`, `where(disasm_lines=6, bank="cpu")` |
+| HW / I/O / state | `screen_text()`, `frame(crop="visible")`, `frame_diff(prev, crop="visible")`, `raster_map(margin=32)`, `screenshot(path, crop="visible")`, `vic()`, `sid()`, `cia()`, `keys(text)`, `joy(port, *inputs)`, `save_snapshot(path, roms=False, disks=False)`, `load_snapshot(path)`, `resource(name)`, `set_resource(name, value)` |
 
 ## 4. Toolchains
 
