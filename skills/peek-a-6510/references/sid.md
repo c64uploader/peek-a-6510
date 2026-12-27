@@ -1,6 +1,6 @@
 # SID: Sound Design, Composing, Checking
 
-You cannot hear the result. Build from the recipes below, verify with numbers (section 5), then ask the user how it sounds. Working player: `play` in [open_borders.s](../assets/examples/open-borders/open_borders.s). Sources: [sources.md](./sources.md).
+You cannot hear the result. Build from the recipes below, verify with numbers (section 5), then ask the user how it sounds. Working player: [player.inc](../assets/examples/peek-a-border/player.inc), song data in [tune.inc](../assets/examples/peek-a-border/tune.inc). Sources: [sources.md](./sources.md).
 
 ## 1. Facts
 
