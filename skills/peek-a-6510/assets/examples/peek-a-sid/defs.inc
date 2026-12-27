@@ -108,9 +108,11 @@ F_GLIDE         = ZP_BASE + 131     ; 0=snap, 1..7=exp glide shift
 SYNTH_ZP_LEN    = 132               ; $02..$85
 
 ; Main program (not touched by synth_init)
-SONG            = $90               ; current song index
+SONG            = $90               ; current song index (ev_song changes it)
 SPACE_HELD      = $91
 SPACE_LAST      = $92
+SONG_SHOWN      = $93               ; song whose title is on screen
+TITLE_PTR       = $94               ; 2 bytes, main program only (PTR belongs to the IRQ)
 .assert ZP_BASE + SYNTH_ZP_LEN <= SONG, error, "zero page overlap"
 
 fmtab           = $cf00             ; 256-byte FM depth table, built at run time
@@ -121,6 +123,7 @@ fmtab           = $cf00             ; 256-byte FM depth table, built at run time
 ;   ticks    1..63 (200 Hz): 4 = 50 Hz arp, 8 = 25 Hz arp, 1..2 = hyper-arp
 ; tb_rel: semitones from the note   tb_abs: exact SID frequency, no detune
 ; tb_ofs: signed SID frequency offset from the note (follows glide)
+; tb_slide: add to the offset of the row before; loop it for a steady bend
 ; tb_loop: continue at row n        tb_end: back to plain waveform and note
 ; ----------------------------------------------------------------------------
 KEEP            = 0
@@ -128,6 +131,7 @@ TB_NOTE         = $00               ; no row pitch: V_FREQ + detune
 TB_REL          = $01               ; V_TB_P + detune
 TB_ABS          = $40               ; V_TB_P
 TB_OFS          = $80               ; V_FREQ + detune + V_TB_P
+TB_SLIDE        = $c0               ; row code only: runs as TB_OFS
 TB_END_CODE     = $fe
 TB_LOOP_CODE    = $ff
 
@@ -144,6 +148,9 @@ TB_LOOP_CODE    = $ff
 .endmacro
 .macro tb_ofs ctrl, offset, ticks
     tb_row_ ctrl, TB_OFS, offset, ticks
+.endmacro
+.macro tb_slide ctrl, delta, ticks
+    tb_row_ ctrl, TB_SLIDE, delta, ticks
 .endmacro
 .macro tb_loop row
     .byte TB_LOOP_CODE, (row) * 4
@@ -166,6 +173,7 @@ TB_LOOP_CODE    = $ff
 ;   ev_scene n       filter scene    \ these take effect with the
 ;   ev_tempo n       ticks per step  | note or rest that follows
 ;   ev_fm 0/1        filter FM off/on; on also blanks the screen
+;   ev_song n        song index for the title and SPACE, when one song runs into the next
 ;   PAT_END          next order-list entry
 LEG             = $80
 EV_REST         = $60
@@ -175,6 +183,7 @@ EV_SCENE        = $63
 EV_TEMPO        = $64
 EV_DUR          = $65
 EV_FM           = $66
+EV_SONG         = $67
 DUR             = $df
 PAT_END         = $ff
 MIN_TEMPO       = 12                ; the lookahead starts 11 ticks before a step
@@ -192,6 +201,9 @@ MIN_TEMPO       = 12                ; the lookahead starts 11 ticks before a ste
 .macro ev_fm on
     .byte EV_FM, on
 .endmacro
+.macro ev_song n
+    .byte EV_SONG, n
+.endmacro
 .macro ev_long n
     .byte EV_DUR, n
 .endmacro
@@ -201,6 +213,7 @@ MIN_TEMPO       = 12                ; the lookahead starts 11 ticks before a ste
 ; ----------------------------------------------------------------------------
 ; or_play pattern, transpose, delay: wait `delay` steps (the last note keeps
 ; sounding), then play. The same patterns on another voice, delayed: a canon.
+OR_JUMP         = $fc
 OR_STOP         = $fd
 OR_INST         = $fe
 OR_LOOP         = $ff
@@ -212,6 +225,9 @@ OR_LOOP         = $ff
 .endmacro
 .macro or_loop list, target         ; continue at label `target` in `list`
     .byte OR_LOOP, (target) - (list)
+.endmacro
+.macro or_jump list                ; continue with another order list
+    .byte OR_JUMP, <(list), >(list)
 .endmacro
 .macro or_stop
     .byte OR_STOP

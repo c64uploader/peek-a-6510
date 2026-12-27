@@ -429,6 +429,8 @@ table_next:
     iny
     and #$c0
     beq @relative
+    cmp #TB_SLIDE
+    beq @slide
     sta V_TB_MODE,x
     lda (PTR_LO),y
     sta V_TB_P_LO,x
@@ -437,6 +439,20 @@ table_next:
     sta V_TB_P_HI,x
     iny
     sty V_TB_IDX,x
+    rts
+@slide:
+    clc
+    lda (PTR_LO),y
+    adc V_TB_P_LO,x
+    sta V_TB_P_LO,x
+    iny
+    lda (PTR_LO),y
+    adc V_TB_P_HI,x
+    sta V_TB_P_HI,x
+    iny
+    sty V_TB_IDX,x
+    lda #TB_OFS
+    sta V_TB_MODE,x
     rts
 @relative:
     lda (PTR_LO),y              ; signed semitones

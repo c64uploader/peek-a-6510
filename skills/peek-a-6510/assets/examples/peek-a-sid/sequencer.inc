@@ -228,7 +228,9 @@ seq_read:
     cmp #DUR + 1
     bcc @legato
     cmp #PAT_END
-    beq @order
+    bcc @set_duration
+    jmp @order
+@set_duration:
     sbc #DUR - 1                ; C is clear
     sta S_DUR,x
     jmp @event
@@ -263,6 +265,12 @@ seq_read:
     beq @tempo
     cmp #EV_DUR
     beq @duration
+    cmp #EV_FM
+    beq @fm
+    pla
+    sta SONG
+    jmp @event
+@fm:
     pla
     sta Q_FM
     jmp @event
@@ -310,7 +318,7 @@ seq_read:
 @entry:
     lda (PTR_LO),y
     iny
-    cmp #OR_STOP
+    cmp #OR_JUMP
     bcs @special
     sta TMP0                    ; pattern
     lda (PTR_LO),y
@@ -331,6 +339,8 @@ seq_read:
     bne @save                   ; delay: come back to this pattern later
     jmp @event
 @special:
+    beq @jump
+    cmp #OR_STOP
     beq @stop
     cmp #OR_INST
     bne @loop
@@ -342,6 +352,15 @@ seq_read:
     lda (PTR_LO),y
     tay
     jmp @entry
+@jump:
+    lda (PTR_LO),y
+    sta S_ORD_LO,x
+    iny
+    lda (PTR_LO),y
+    sta S_ORD_HI,x
+    lda #0
+    sta S_POS,x
+    jmp @order
 @stop:
     lda #K_RELEASE              ; S_LEFT is 0: the voice stays stopped
     sta S_KIND,x

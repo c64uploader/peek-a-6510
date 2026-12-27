@@ -1,16 +1,19 @@
-"""Check the peek-a-sid engine in headless VICE: every tick of the test songs
-against a model of their score, timing, NMI safety, filter FM, and recordings."""
+"""Check peek-a-sid in headless VICE: every tick of the engine test songs against a
+model of their score, timing, NMI safety, filter FM, and "Clockwork SID" on both chips:
+cycles of every tick, movement changes, SPACE, and recordings of each movement."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Lock
 
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE.parents[2] / "scripts"))
@@ -25,6 +28,10 @@ TITLES = ("ENGINE FEATURES", "ENGINE LOAD TEST")
 # song_proto.inc: title, steps, ticks per step, cycle limit of synth_tick (with FM NMIs)
 PROTO = (("A: VOWEL CHOIR", 64, 36, 2000), ("B: FILTER FM", 64, 32, 3500),
          ("C: BRASS AND TIMPANI", 128, 20, 2000))
+# song_clockwork.inc: title, ticks until filter FM (0 = none), ticks until the next movement
+SHOWCASE = (("I. FUNERAL BRASS", 0, 5120), ("II. SURREAL CHOIR", 0, 4608),
+            ("III. MODULAR AUTOMATON", 3072, 4096), ("IV. GRAND FINALE", 0, 5680))
+SHOWCASE_TITLES = tuple(m[0] for m in SHOWCASE)
 
 
 def zp(name: str) -> int:
@@ -44,13 +51,14 @@ def freq_table() -> list[int]:
     return [a | b << 8 for a, b in zip(lo, hi)]
 
 
-def build(out: Path, test: bool = True) -> tuple[Path, Path]:
+def build(out: Path, song: str = "") -> tuple[Path, Path]:
+    """Build the showcase, or with song="TEST" or "PROTO" one of the other song files."""
     out.mkdir(parents=True, exist_ok=True)
-    name = "test" if test else "peek_a_sid"
+    name = song.lower() or "peek_a_sid"
     prg, lbl = out / f"{name}.prg", out / f"{name}.lbl"
     done = subprocess.run(
         ["cl65", "-g", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
-         *(("-Wa", "-D,SONG_TEST=1") if test else ()), "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
+         *(("-Wa", f"-D,SONG_{song}=1") if song else ()), "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
         cwd=SOURCE, capture_output=True, text=True,
     )
     if done.returncode or done.stdout or done.stderr:
@@ -236,8 +244,8 @@ def check_title(v: vd.Vice, song: int, titles: tuple[str, ...] = TITLES) -> None
     # Until SPACE_UP is set, the simulated port holds all keys down, SHIFT+C= included,
     # so boot may end up in the lowercase charset.
     lines = str(v.screen_text()).upper().splitlines()
-    if titles[song] not in lines[12] or "PRESS SPACE" not in lines[13]:
-        raise AssertionError(f"expected song {titles[song]!r}, screen shows {lines[12:14]!r}")
+    if titles[song] not in lines[12] or "PRESS SPACE" not in lines[14]:
+        raise AssertionError(f"expected song {titles[song]!r}, screen shows {lines[12:15]!r}")
 
 
 def call(v: vd.Vice, routine: str, a: int = 0) -> None:
@@ -395,22 +403,86 @@ def check_prototypes(prg: Path, lbl: Path, chip: int) -> dict[str, object]:
         end = v._cpu_cycle() / PAL_HZ
     finally:
         v.quit()
+    for (title, *_), (start, stop, _) in zip(PROTO, marks):
+        part = prg.with_name(f"proto-{title[0]}-{name}.wav")
+        result[title] |= cut(wav, part, start - end, stop - start)
+    return result
+
+
+def cut(wav: Path, part: Path, start: float, seconds: float) -> dict[str, object]:
+    """Copy a part of a recording, draw its spectrogram and check its level. The start
+    counts back from the end: boot runs in warp and is not recorded."""
     probe = subprocess.run(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)],
         capture_output=True, text=True, check=True)
-    offset = float(probe.stdout) - end  # boot runs in warp and is not recorded
-    for (title, *_), (start, stop, _) in zip(PROTO, marks):
-        part = prg.with_name(f"proto-{title[0]}-{name}.wav")
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{start + offset:.4f}",
-                        "-t", f"{stop - start:.4f}", "-i", str(wav), str(part)], check=True)
-        subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(part), "-lavfi",
-                        "showspectrumpic=s=1200x400:legend=0:scale=log:fscale=log:start=40:stop=12000",
-                        str(part.with_suffix(".png"))], check=True)
-        mean, peak = loudness(part)
-        result[title] |= {"mean_db": mean, "max_db": peak, "wav": part.name}
-        if not (mean > -30 and peak < 0):
-            raise AssertionError(f"{title}: level {mean} dB, peak {peak} dB")
-    return result
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-ss", f"{float(probe.stdout) + start:.4f}",
+                    "-t", f"{seconds:.4f}", "-i", str(wav), str(part)], check=True)
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(part), "-lavfi",
+                    "showspectrumpic=s=1200x400:legend=0:scale=log:fscale=log:start=40:stop=12000",
+                    str(part.with_suffix(".png"))], check=True)
+    mean, peak = loudness(part)
+    if not (mean > -30 and peak < 0):
+        raise AssertionError(f"{part.name}: level {mean} dB, peak {peak} dB")
+    return {"mean_db": mean, "max_db": peak, "wav": part.name}
+
+
+def check_movement(prg: Path, lbl: Path, chip: int, song: int) -> dict[str, object]:
+    """Every tick of one movement and of the first second of the next one."""
+    title, fm_at, ticks = SHOWCASE[song]
+    chip_name = "8580" if chip else "6581"
+    wav = prg.with_name(f"raw-{song + 1}-{chip_name}.wav")
+    v = boot(prg, lbl, warp=False, sound=str(wav), extra_args=("-sidmodel", str(chip)))
+
+    def now() -> tuple[int, int]:
+        v.until("irq_done")
+        return v.u16(zp("TICK_LO")), v._cpu_cycle()
+
+    try:
+        for skip in range(song):
+            press_space(v, skip + 1, 40, SHOWCASE_TITLES)
+        check_title(v, song, SHOWCASE_TITLES)
+        tick0, cycle0 = now()
+        worst = v.perf("synth_tick", count=(fm_at or ticks) - 40 - tick0, timeout=200).max
+        fm_worst = v.perf("synth_tick", count=ticks - fm_at, timeout=60).max if fm_at else 0
+        check_title(v, song, SHOWCASE_TITLES)
+        change = v.perf("synth_tick", count=240, timeout=60)
+        tick1, cycle1 = now()
+        check_title(v, (song + 1) % len(SHOWCASE), SHOWCASE_TITLES)
+        if v.u8(zp("FM_ACTIVE")) or not v.u8(0xD011, bank="io") & 0x10:
+            raise AssertionError(f"{title}: filter FM is still on in the next movement")
+        end = v._cpu_cycle()
+    finally:
+        v.quit()
+    result = {"synth_tick_max": max(worst, change.max), "fm_synth_tick_max": fm_worst,
+              "first_tick": tick0,
+              "ticks": tick1 - tick0,
+              "missed_ticks": round((cycle1 - cycle0) / 4914) - (tick1 - tick0)}
+    if result["synth_tick_max"] >= 2000 or fm_worst >= 3500 or result["missed_ticks"]:
+        raise AssertionError(f"{title}: {result}")
+    start = cycle0 - tick0 * 4914 - end
+    return result | cut(wav, prg.with_name(f"clockwork-{song + 1}-{chip_name}.wav"),
+                        start / PAL_HZ, ticks * 4914 / PAL_HZ)
+
+
+def check_skips(prg: Path, lbl: Path) -> dict[str, object]:
+    """SPACE through all movements, the third one left while filter FM is on."""
+    v = boot(prg, lbl)
+    try:
+        for song in (1, 2):
+            press_space(v, song, 40, SHOWCASE_TITLES)
+        v.until("irq_done", cond=f"@cpu:${zp('FM_ACTIVE'):04x} != $00", timeout=60)
+        tick = v.u16(zp("TICK_LO"))
+        v.until("irq_done", hits=30, timeout=10)
+        if v.u8(0xD011, bank="io") & 0x10 or v.u16(0xFFFA, bank="ram") == v.symbols["nmi_safe"]:
+            raise AssertionError("filter FM does not run")
+        press_space(v, 3, (v.u8(zp("TICK_LO")) + 20) & 0xFF, SHOWCASE_TITLES)
+        if (v.u8(zp("FM_ACTIVE")) or v.u16(0xFFFA, bank="ram") != v.symbols["nmi_safe"]
+                or not v.u8(0xD011, bank="io") & 0x10):
+            raise AssertionError("SPACE left filter FM on")
+        press_space(v, 0, 40, SHOWCASE_TITLES)
+    finally:
+        v.quit()
+    return {"fm_from_tick": tick}
 
 
 def record_and_analyze(
@@ -492,10 +564,12 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid"))
     ap.add_argument("--seconds", type=float, default=7.0, help="length of the recordings")
-    ap.add_argument("--only", nargs="+", metavar="CHECK", help="score attacks timing 8580 6581 proto8580 proto6581")
+    ap.add_argument("--only", nargs="+", metavar="CHECK",
+                    help="score attacks timing 8580 6581 proto8580 proto6581 skips 1-8580 ... 4-6581")
     args = ap.parse_args()
-    prg, lbl = build(args.out)
-    proto = build(args.out, test=False)
+    prg, lbl = build(args.out, "TEST")
+    proto = build(args.out, "PROTO")
+    showcase = build(args.out)
 
     def record(chip: int) -> dict[str, object]:
         name = "8580" if chip else "6581"
@@ -513,15 +587,21 @@ def main() -> None:
         "6581": lambda: record(0),
         "proto8580": lambda: check_prototypes(*proto, 1),
         "proto6581": lambda: check_prototypes(*proto, 0),
+        "skips": lambda: check_skips(*showcase),
     }
+    for chip, name in ((1, "8580"), (0, "6581")):
+        for song in range(len(SHOWCASE)):
+            checks[f"{song + 1}-{name}"] = lambda c=chip, s=song: check_movement(*showcase, c, s)
 
     if args.only:
         checks = {name: checks[name] for name in args.only}
 
-    def run(job: tuple[int, str]) -> tuple[str, bool, object]:
-        index, name = job
-        time.sleep(4 * index)  # VICE instances share one autostart disk image
+    launch = Lock()
+
+    def run(name: str) -> tuple[str, bool, object]:
         for attempt in (1, 2):
+            with launch:
+                time.sleep(4)  # VICE instances share one autostart disk image
             try:
                 return name, True, checks[name]()
             except Exception as error:  # report all checks, not only the first failure
@@ -533,8 +613,8 @@ def main() -> None:
                 return name, False, f"{type(error).__name__}: {error}"
         raise AssertionError("unreachable")
 
-    with ThreadPoolExecutor(len(checks)) as pool:
-        results = list(pool.map(run, enumerate(checks)))
+    with ThreadPoolExecutor(min(len(checks), os.cpu_count() or 4)) as pool:
+        results = list(pool.map(run, checks))
     for name, ok, detail in results:
         print(f"{'ok    ' if ok else 'FAILED'} {name}: {json.dumps(detail)}")
     raise SystemExit(0 if all(ok for _, ok, _ in results) else 1)

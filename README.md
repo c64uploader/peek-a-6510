@@ -25,6 +25,7 @@ You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.so
 |---|---|
 | [`hello`](skills/peek-a-6510/assets/examples/hello/) | Minimal program |
 | [`peek-a-border`](skills/peek-a-6510/assets/examples/peek-a-border/) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
+| [`peek-a-sid`](skills/peek-a-6510/assets/examples/peek-a-sid/) | "Clockwork SID", music in four movements for the 8580: a 200 Hz synth engine with vowel choir, detuned brass, ring-mod bells and audio-rate filter FM. SPACE skips to the next movement |
 
 ```bash
 cd skills/peek-a-6510/assets/examples/peek-a-border

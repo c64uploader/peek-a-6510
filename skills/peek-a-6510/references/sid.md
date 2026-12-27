@@ -1,6 +1,6 @@
 # SID: Sound Design, Composing, Checking
 
-You cannot hear the result. Build from the recipes below, verify with numbers (section 5), then ask the user how it sounds. Working player: [player.inc](../assets/examples/peek-a-border/player.inc), song data in [tune.inc](../assets/examples/peek-a-border/tune.inc). Sources: [sources.md](./sources.md).
+You cannot hear the result. Build from the recipes below, verify with numbers (section 5), then ask the user how it sounds. Working player: [player.inc](../assets/examples/peek-a-border/player.inc), song data in [tune.inc](../assets/examples/peek-a-border/tune.inc). Analog-style synth at 200 Hz (4 ticks per PAL frame): [synth.inc](../assets/examples/peek-a-sid/synth.inc), sounds and scenes in [song_clockwork.inc](../assets/examples/peek-a-sid/song_clockwork.inc). Sources: [sources.md](./sources.md).
 
 ## 1. Facts
 
@@ -64,6 +64,21 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 - The envelope must fit the note: at 7 frames per row a 2-row note has 12 audible frames.
 - Do not detect the chip to choose a filter table: the known trick reads oscillator 3, and an emulated SID can combine 6581 waveforms with an 8580 filter.
 - On the C64 Ultimate check `c64ctl config get "UltiSID Configuration"`: filter curve and resonance change the sound. Ask before changing them.
+
+**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step (64: 578 Hz, 256: 2268, 512: 4566). The VICE 6581 stays at 340 to 460 Hz below about 130.
+
+**Vowel choir** (three voices, one singer; `synth.inc`, `INST_FORMANT` in the song). A vowel is two resonances:
+
+- Voice 3 is the sung pitch: a quiet triangle, or a pulse + triangle shimmer. It is also the sync source of voice 1.
+- Voice 1, `$13` triangle + sync: its own frequency is the *second* formant, so it stays put while the melody moves.
+- Voice 2, a saw through the band-pass with full resonance: the cutoff is the *first* formant.
+- First / second formant in Hz for the 8580: A 600/1050, E 400/1660, I 250/1760, O 400/740, U 350/590. Glide between vowels. On a 6581 I and U move up to its 340 Hz floor.
+
+**Filter FM** (`enable_filter_fm`): a CIA2 timer NMI every 160 cycles (6.2 kHz) writes `table[$D41B] + base` to `$D416`, with voice 3 as a muted triangle (`$D418` bit 7). The result is bell-like and metallic.
+
+- It takes about a third of the CPU, and the music player runs slower under it. Blank the screen (`$D011 = $0B`), or bad lines make the timing jitter.
+- Use held notes, a still filter and high resonance. A plucked filter envelope hides the effect.
+- To stop: `$7F` to `$DD0D`, stop the timer, read `$DD0D`, and only then restore the screen and the vector. Leave the NMI vector on an `RTI`: RESTORE uses it too.
 
 ## 5. Check without hearing
 

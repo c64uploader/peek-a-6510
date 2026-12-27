@@ -6,12 +6,13 @@
 ;     -Ln peek_a_sid.lbl -o peek_a_sid.prg peek_a_sid.s
 ;
 ; PAL 4x speed: 19656 / 4 = 4914 cycles/tick -> CIA1 Timer A latch = 4913 ($1331).
-; SPACE starts the next song.
+; SPACE starts the next song or movement.
 ;
 ;   defs.inc       zero page, macros for tables, patterns, instruments, scenes
 ;   synth.inc      voices, table engine, filter, Poly-Mod, filter FM
 ;   sequencer.inc  instruments, scenes, event streams
-;   song_proto.inc sound prototypes: vowel choir, filter FM, brass and timpani
+;   song_clockwork.inc  "Clockwork SID", the showcase in four movements
+;   song_proto.inc sound prototypes, built with -Wa -D,SONG_PROTO=1
 ;   song_test.inc  engine test songs, built with -Wa -D,SONG_TEST=1
 ; ============================================================================
 
@@ -87,6 +88,10 @@ start:
     cli
 main_loop:
     jsr poll_space
+    lda SONG
+    cmp SONG_SHOWN              ; the music moved on to the next song
+    beq main_loop
+    jsr draw_title
     jmp main_loop
 
 ; ============================================================================
@@ -169,15 +174,18 @@ start_song:
     ldx SONG
     lda song_fm,x
     jsr build_fmtab
+    ; falls through
 
+draw_title:
     ldx SONG
+    stx SONG_SHOWN
     lda title_lo,x
-    sta PTR_LO
+    sta TITLE_PTR
     lda title_hi,x
-    sta PTR_HI
+    sta TITLE_PTR + 1
     ldy #0
 @title:
-    lda (PTR_LO),y              ; 40 characters
+    lda (TITLE_PTR),y           ; 40 characters
     and #$3f
     sta $0400 + 40*12,y
     iny
@@ -187,13 +195,13 @@ start_song:
 @hint:
     lda hint_text,x
     and #$3f
-    sta $0400 + 40*13 + 8,x
+    sta $0400 + 40*14 + 10,x
     dex
     bpl @hint
     rts
 
 hint_text:
-    .byte "PRESS SPACE FOR NEXT SONG"
+    .byte "PRESS SPACE TO SKIP"
 hint_end:
 
 .include "synth.inc"
@@ -202,8 +210,10 @@ hint_end:
 .include "tables.inc"
 .ifdef SONG_TEST
 .include "song_test.inc"
-.else
+.elseif .defined(SONG_PROTO)
 .include "song_proto.inc"
+.else
+.include "song_clockwork.inc"
 .endif
 .segment "BSS"
 bss_end:
