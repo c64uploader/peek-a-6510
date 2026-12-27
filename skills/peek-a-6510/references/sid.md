@@ -48,6 +48,7 @@ More tricks:
 
 - **Swell:** raising sustain on a held note does not make it louder. Use a slow attack with release `F`: gate off holds the level, gate on without a restart climbs on from there. Measured envelope: 61, held 60, 116, held 113, 169.
 - **Unison:** a fixed detune is wide in the bass and vanishes higher up. Add `k * frequency / 1024` instead: 1.7 cents per `k` at every pitch; `k` = 8..12 is a wide analog unison.
+- **Glides** that add `distance >> n` at `f` Hz are exponential, with a time constant of about `2^n / f` seconds. Shift 7 at 200 Hz: 0.64 s, 95% done after 1.9 s. For a slower sweep give it several targets.
 - **Player cost:** the peak is the frame that starts the notes. Read and prepare events in the frames before; a voice in its gate + test frame is silent, so skip its pitch and pulse width until the waveform starts.
 
 ## 4. Filter: chips differ
@@ -65,7 +66,7 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 - Do not detect the chip to choose a filter table: the known trick reads oscillator 3, and an emulated SID can combine 6581 waveforms with an 8580 filter.
 - On the C64 Ultimate check `c64ctl config get "UltiSID Configuration"`: filter curve and resonance change the sound. Ask before changing them.
 
-**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step (64: 578 Hz, 256: 2268, 512: 4566). The VICE 6581 stays at 340 to 460 Hz below about 130. Other emulators put the same 8580 values 20 to 40% lower ([sid-offline.md](./sid-offline.md) section 4), so exact cutoffs, such as the vowels below, may sound darker on hardware.
+**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step. The VICE 6581 stays at 340 to 460 Hz below about 130. Other emulators measure 20 to 40% lower: see [sid-offline.md](./sid-offline.md) section 4 before relying on exact cutoffs, such as the vowels below.
 
 **Vowel choir** (three voices, one singer; `synth.inc`, `INST_FORMANT` in the song). A vowel is two resonances:
 
@@ -82,7 +83,7 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 
 ## 5. Check without hearing
 
-Many variants, solo voices or statistics: record the register writes once and render them in seconds, [sid-offline.md](./sid-offline.md). It also has more analysis tips.
+Many variants, statistics, a whole song as a note table, or balance per bar: [sid-offline.md](./sid-offline.md).
 
 **Notes, waveforms, envelopes** (warp, headless). One line per frame; compare with the score and tables (note names mean nothing for noise):
 
@@ -97,7 +98,7 @@ def sid_row(v, s):
 print(*v.collect("vblank_done", sid_row, count=60, timeout=20), sep="\n")
 ```
 
-**Envelope:** late notes do not show in the registers, but in `ENV3` (`$D41C`, voice 3). Let the *program* copy it to a zero-page byte each frame: a monitor read returned 0. Launch with `warp=False, sound="/tmp/x.wav"`: with the default `launch()` it stayed constant. Compare many notes, as the fault is random; one good run proves nothing.
+**Envelope:** late notes show only in `ENV3` (`$D41C`, voice 3). Let the *program* copy it to a zero-page byte each frame: a monitor read returned 0. Launch with `warp=False, sound="/tmp/x.wav"`: with the default `launch()` it stayed constant. Compare many notes: the fault is random.
 
 **Sound:** record both chips, and solo a voice to see its filter or drum envelope:
 
@@ -115,7 +116,7 @@ record("/tmp/p.prg", "/tmp/p.lbl", "/tmp/bass.wav", mute=(1, 2))
 ```
 
 ```bash
-# "dB:Hz" (level : spectral centroid) for every frame; -ss skips the boot
+# "dB:Hz" (level : spectral centroid) for every frame; -ss = seconds into the music (the WAV has no boot)
 ffmpeg -v error -ss 4 -t 1.2 -i /tmp/bass.wav -af "asetnsamples=960,aspectralstats=measure=centroid,astats=metadata=1:reset=1:measure_perchannel=RMS_level:measure_overall=none,ametadata=print:file=-" -f null - |
   awk -F= '/centroid/{c=$2} /RMS/{printf "%d:%d ",$2,c}'
 ffmpeg -hide_banner -i /tmp/bass.wav -af volumedetect -f null - 2>&1 | grep _volume:   # max near 0 dB = clipping

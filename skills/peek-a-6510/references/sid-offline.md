@@ -4,9 +4,9 @@ A SID only sees register writes. [sid_offline.py](../scripts/sid_offline.py) wor
 
 1. **Record** it in VICE, for any program. Works in warp: 97 s of music took 16 s.
 2. **Edit** it: solo a voice, scale the filter, or leave it.
-3. **Render** it with a software SID: 97 s of music in 4 to 6 s, without running the program again.
+3. **Render** it with a software SID in seconds, without running the program again.
 
-Use it to compare many variants and to collect statistics. **Confirm the result in VICE**, then ask the user how it sounds.
+**Confirm the result in VICE**, then ask the user how it sounds.
 
 ## 1. Use
 
@@ -44,19 +44,41 @@ A log is a plain list: write your own to test one sound without a program. `$D41
 
 ## 2. Analysis that worked
 
-- **Calibrate first.** Send a known signal (noise through the filter) and measure, before you believe a cutoff in Hz.
-- **Levels per bar**, not of the whole song: `level(x[i*n:(i+1)*n])`. It showed a pad 6 dB too loud, a bar without bass, and a last chord that went silent 4 s early. All registers were correct.
-- **Bands relative to the total** (`bands`): emulators and chips differ in loudness; band shares still compare. Raw spectra differ too much.
-- **Solo by envelope, not waveform.** Another voice may use the oscillator for sync or ring modulation.
-- **FFT length = the question.** One bin is `48000 / n` Hz: 8192 gives 6 Hz, enough for formants, too coarse for detune (5 cents at 440 Hz is 1.3 Hz: use 65536 or more on a held note). Average many windows for noise.
-- **Glides are exponential:** shift `n`, run at `f` Hz, has a time constant of about `2^n / f` seconds. Shift 7 at 200 Hz: 0.64 s, 95% done after 1.9 s. For a slower sweep give it several targets.
+- **Calibrate first.** Send a known signal (noise through the filter, `filter_peak`) before you believe a cutoff in Hz.
+- **FFT length = the question.** One bin is `48000 / n` Hz: 8192 gives 6 Hz, enough for formants, too coarse for detune (use 65536 or more on a held note). Average many windows for noise.
 - **Random faults need many trials:** a fault in 5% of the notes passes a test of 20 notes 36% of the time (`0.95^20`), of 100 notes 0.6%.
 - **Suspect a perfect result.** Prove that the test can fail: a hard restart test showed 0% late notes for every recipe, because release `0` cannot trigger the bug.
-- **pysess:** keep recordings and logs in variables and change only the cheap step; keep helpers in a file and import it again after an edit. Do the final check in a fresh process.
+
+### From a WAV to a fix
+
+```python
+# a = v.cycle() at "start", b = v.cycle() before v.quit(); the time before `start` is mostly missing
+# in a VICE WAV, so count from its end. For a rendered log: x = so.render(log)
+x = so.read_wav("/tmp/p.wav"); x = x[len(x) - round((b - a) / so.PAL * so.RATE):]
+n = round(16 * 20 * 4914 / so.PAL * so.RATE)     # one bar: steps * ticks per step * cycles per tick
+print("bar level  peak", *so.OCTAVES[:-1])       # each column: from this Hz up to the next
+for i in range(len(x) // n):
+    y = x[i * n:(i + 1) * n]
+    print(i + 1, so.level(y), round(float(abs(y).max()), 2), so.bands(y))
+```
+
+Compare bars with each other, with a version you like, or with the other chip: there is no correct absolute value. `bands` is relative to the total, as chips and emulators differ in loudness. Numbers are from `peek-a-sid`:
+
+| You see | Meaning | Try |
+|---|---|---|
+| 60 and 125 Hz bands 7 to 10 dB lower than in similar bars | bass missing (measured by removing it) | gate, pitch and envelope of the bass: `score`, `solo` |
+| One voice alone (`solo`) 10 dB or more below another in the same bands | probably hidden (rule of thumb) | move it an octave, brighter waveform, lower sustain of the louder voice |
+| Level jumps between bars, not in the score | a voice too loud, or a note that died early; the registers can look correct | `solo` each voice, print levels per bar |
+| Bands from 1000 Hz up a few dB low: dark. Bands below 250 Hz low: thin | cutoff or register choice | `scale_cutoff(log, 1.4)`; halving the cutoff took only 2 to 3 dB off, as one voice of three was filtered |
+| 8580 and 6581 differ by 5 dB in some bands | normal for filtered sound | a separate cutoff table per chip, or leave it |
+| High peak only in the first bar (0.59 against 0.15, 6581) | click from a change of `$D417`/`$D418` (filter routing, volume), also with silent voices | set both once, well before the first note, and keep them |
+| Level of a detuned pair constant over a held note | no beating: detune missing or note too short | one beat lasts `1 / (f2 - f1)` s: 5 cents at 440 Hz is 0.8 s, at 65 Hz 5 s. More cents beat faster, not deeper |
+
+Single notes (filter sweep, drum shape, hard restart dip, clipping, spectrogram): the `ffmpeg` commands and table in [sid.md](./sid.md) section 5.
 
 ### Read the notes
 
-`score(log, step)` shows what is played, from any program: to check a player against its song data, or to study voice leading and arpeggios while composing. `step` is the length of one step in cycles, and the log must start on a step.
+`score(log, step)` shows what any program plays, to check a player against its song data or to study a tune. `step` is the length of one step in cycles, and the log must start on a step.
 
 ```python
 tick = 4914                          # cycles between two player calls: 200 Hz here, 19656 for one per frame
@@ -70,13 +92,13 @@ bar   8 step  0 | G4 0-4-7-10-12 | ~D4            | ~G2
 
 `~` is a new pitch without a new attack, `0-4-7` a fast arpeggio in semitones. Hard restarts are hidden, vibrato is rounded away, and a slide shows the note it reaches.
 
-Checked against the song data of `peek-a-sid` (383 notes and gate-offs): all but 64 agree. Those 64 are drum roll strokes, read a semitone high because the next stroke comes before the pitch has fallen all the way. A wrong `step` gives a wrong table without a warning. It shows pitches, not chord names or intentions.
+Checked against the song data of `peek-a-sid` (383 notes and gate-offs): all but 64 agree. Those 64 are drum roll strokes, read a semitone high because the next stroke comes before the pitch has fallen all the way. A wrong `step` gives a wrong table without a warning.
 
 ## 3. Other software SIDs
 
 An engine is any class with `__init__(chip, clock)`, `run(log, end)` and `read(reg)`: see `Engine` and `ReSidFp` in the script. Pass it as `engine=`. There is no automatic fallback, because engines sound different.
 
-**Example: [cRSID](https://github.com/mdodkins/cRSID)** by Hermit (WTFPL, both chips, needs a C compiler). About 7 times faster, less exact.
+**Example: [cRSID](https://github.com/mdodkins/cRSID)** by Hermit (WTFPL, both chips, needs a C compiler), faster but less exact (section 4).
 
 ```bash
 git clone https://github.com/mdodkins/cRSID /tmp/cRSID
@@ -159,6 +181,4 @@ Notes, balance and unfiltered sound agree. The error is in filtered sound: the w
 
 Which one is closest to a real 8580 is not tested here; a C64 Ultimate also measured lower than VICE ([sid.md](./sid.md) section 4). Sounds that need an exact cutoff, such as vowels, may differ on hardware: also listen to `scale_cutoff(log, 0.7)` and prefer settings that survive.
 
-**Hard restart** (300 notes, both chips, release 8): `ReSidFp` agrees with VICE. AD/SR before the gate: 100% late. Gate first: 12% late with `AD = $0F`, 0% with `AD = $00`.
-
-Budgets (cycles per frame) and visuals still need `v.perf()` and VICE.
+**Hard restart:** `ReSidFp` ranks the recipes of [sid.md](./sid.md) section 2 like VICE. Only gate first with `AD = $00` had no late note (300 notes, both chips).

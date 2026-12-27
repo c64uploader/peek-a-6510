@@ -1,6 +1,6 @@
 # C64 External Reference Sources
 
-Canonical bibliography of ground-truth hardware docs, test suites, and emulator references. Topic guides cite short keys (e.g. `Bauer §3.8.1`) rather than duplicating URLs.
+Topic guides cite these short keys, e.g. `Bauer §3.8.1`.
 
 ## VIC-II (Video)
 
