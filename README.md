@@ -4,9 +4,9 @@ Peek-a-6510 is an agent skill and Python driver for building, running, inspectin
 
 Agents use VICE interactively through [pysess](https://github.com/tsaarni/pysess), which keeps a Python session and its emulator connection alive between commands.
 
-<a href="https://www.youtube.com/watch?v=wvd9D-iyfwk"><img src="docs/peek-a-border.png" width="384" alt="Peek-a-Border demo running on a C64 Ultimate"></a>
+<a href="https://youtu.be/TZWn63wqSs8"><img src="docs/peek-a-border.png" width="384" alt="Peek-a-Border demo running on a C64 Ultimate"></a>
 
-*[Peek-a-Border](skills/peek-a-6510/assets/examples/peek-a-border/), a demo built with this skill. [Watch on YouTube](https://www.youtube.com/watch?v=wvd9D-iyfwk).*
+*[Peek-a-Border](skills/peek-a-6510/assets/examples/peek-a-border/), a demo built with this skill. [Watch on YouTube](https://youtu.be/TZWn63wqSs8).*
 
 The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 
