@@ -95,3 +95,7 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 - `mem()`, `u8()`, `u16()`, `vic()`, `sid()`, and `cia()` default to `sidefx=False` so `$D019`/`$DC0D` IRQs are not cleared.
 - VICE 3.10: `WarpMode` is missing—use `resource("Speed")` / `set_resource("Speed", ...)`.
 - macOS: `x64sc` needs `~/.config/vice` and loopback TCP (outside the default sandbox).
+
+## 6. References
+
+Check [references/](./references/) for compact, live-verified topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.
