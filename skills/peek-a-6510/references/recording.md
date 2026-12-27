@@ -16,8 +16,8 @@ With [c64ctl](https://github.com/c64uploader/go-ultimate). `run` resets the mach
 
 ```bash
 c64ctl run p.prg && sleep 5 && c64ctl record out.avi --seconds 30   # raw, about 16 MB/s
-ffmpeg -i out.avi -vf "scale=iw*3:ih*3:flags=neighbor,pad=1920:1080:(ow-iw)/2:(oh-ih)/2:black" \
+ffmpeg -i out.avi -vf "scale=iw*8:ih*8:flags=neighbor,crop=iw:ih-16" \
     -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -c:a aac -b:a 256k -movflags +faststart out.mp4
 ```
 
-Integer scaling with `neighbor` keeps pixels sharp; keep 50 fps for PAL. Look at a few stills before handing it over.
+This gives 3072x2160: integer scaling with `neighbor` keeps pixels sharp in 4K and 1080p. Never pad to 16:9: YouTube adds its own bars, so padding puts a black frame around the picture. Keep 50 fps for PAL. Look at a few stills before handing it over.
