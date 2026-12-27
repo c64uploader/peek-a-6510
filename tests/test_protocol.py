@@ -216,6 +216,7 @@ def _make_bare_vice(conn: Connection | None = None) -> Vice:
     v._cont_fut = None
     v.reg_meta = {}
     v._reg_name_to_id = {}
+    v._proc = None
     v.symbols = SymbolTable()
     if conn is not None:
         v._conn = conn

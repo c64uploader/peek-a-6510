@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import contextlib
 import os
+import shutil
+import socket
 import struct
 import subprocess
 import threading
@@ -148,6 +150,7 @@ class Vice:
         self._reg_name_to_id: dict[str, int] = {}
         self.palette: list[tuple[int, int, int]] = []
         self._frame_geom: tuple[int, int] | None = None
+        self._proc: subprocess.Popen[bytes] | None = None
         self.symbols = SymbolTable()
 
         self._conn = Connection(
@@ -163,6 +166,80 @@ class Vice:
             self._conn.close()
             raise
 
+    @classmethod
+    def launch(
+        cls,
+        headless: bool = True,
+        warp: bool = True,
+        port: int = 0,
+        extra_args: Sequence[str] = (),
+        binary: str = "x64sc",
+        timeout: float = 10.0,
+    ) -> Self:
+        """Spawn a managed ``x64sc`` instance, wait for Binary Monitor, and connect."""
+        exe = shutil.which(binary)
+        if exe is None:
+            raise FileNotFoundError(f"VICE binary not found on PATH: {binary!r}")
+        if port == 0:
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+                probe.bind(("127.0.0.1", 0))
+                port = int(probe.getsockname()[1])
+        cmd = [exe, "-default", "-sounddev", "dummy"]
+        if headless:
+            cmd.append("-console")
+        if warp:
+            cmd.append("-warp")
+        cmd += ["-binarymonitor", "-binarymonitoraddress", f"ip4://127.0.0.1:{port}", *extra_args]
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                if proc.poll() is not None:
+                    raise RuntimeError(f"{binary} exited early with code {proc.returncode}")
+                try:
+                    with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                        break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        raise TimeoutError(
+                            f"{binary} Binary Monitor did not listen on 127.0.0.1:{port}"
+                        ) from None
+                    time.sleep(0.05)
+            vice = cls(f"127.0.0.1:{port}", timeout=timeout)
+            vice._proc = proc
+            return vice
+        except BaseException:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=2.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+            raise
+
+    def _reap_proc(self, timeout: float = 3.0) -> None:
+        proc = self._proc
+        if proc is None:
+            return
+        self._proc = None
+        if proc.poll() is not None:
+            return
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2.0)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait(timeout=2.0)
+
     def __enter__(self) -> Self:
         return self
 
@@ -176,10 +253,14 @@ class Vice:
         return False
 
     def close(self) -> None:
-        """Close the Binary Monitor socket cleanly."""
+        """Close the Binary Monitor socket, quitting and reaping any owned ``x64sc`` process."""
+        if self._proc is not None and self._proc.poll() is None and not self._conn.closed:
+            with contextlib.suppress(ConnectionError, OSError):
+                self._conn.request(CMD_QUIT, cmd_name="QUIT", timeout=2.0)
         self._conn.close()
         with self._cond:
             self._cond.notify_all()
+        self._reap_proc()
 
     def _sync_initial_state(self) -> None:
         # PING pauses VICE and triggers initial REGISTER_INFO / STOPPED events.
@@ -592,7 +673,8 @@ class Vice:
         with self._cond:
             self._exited = True
             self._cond.notify_all()
-        self.close()
+        self._conn.close()
+        self._reap_proc()
 
     def load_symbols(self, path: str | os.PathLike[str], clear: bool = False) -> int:
         """Load labels from a VICE ``.lbl``/``.vs`` file into ``self.symbols``."""

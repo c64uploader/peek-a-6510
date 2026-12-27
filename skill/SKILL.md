@@ -8,11 +8,12 @@ description: "Build, run, inspect, and debug Commodore 64 programs interactively
 ## 1. Start & connect
 
 ```bash
-# Omit -console and -warp when the user wants a visible window at normal speed.
+# Quick managed headless session in Python (pass headless=False, warp=False for a visible window):
+pysess new -n vice -c 'import sys; sys.path.insert(0, "<skill-dir>/scripts"); import vice_driver as vd; v = vd.Vice.launch()'
+
+# Or launch externally via runagent and attach:
 runagent run -n vice -- x64sc -console -default -sounddev dummy -warp \
     -binarymonitor -binarymonitoraddress ip4://127.0.0.1:6502
-
-pysess new -n vice -c 'import sys; sys.path.insert(0, "<skill-dir>/scripts"); import vice_driver as vd'
 pysess exec vice -c 'v = vd.Vice("127.0.0.1:6502")'
 ```
 
@@ -71,7 +72,7 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 | Group | Methods |
 |---|---|
-| Run | `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `running()`, `paused()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
+| Run | `launch(headless=True, warp=True, port=0, extra_args=(), binary="x64sc", timeout=10.0)`, `cont(timeout=None)`, `run(seconds)`, `resume()`, `wait(timeout=None)`, `halt()`, `running()`, `paused()`, `step(count=1)`, `next(count=1)`, `stepout(timeout=None)`, `until(loc, cond=None, timeout=5.0)`, `reset(hard=False)`, `quit()`, `close()` |
 | Load / symbols | `autostart(path, run=True, file_index=0)`, `load_prg(path, symbols=None, run_at=None)`, `reload(cmd, prg, symbols=None, run_at=None)`, `load_symbols(path, clear=False)` |
 | Checkpoints | `bp(loc, cond=None, temp=False, memspace=0)`, `watch(start, end=None, wtype="write", cond=None, temp=False, memspace=0)`, `tracepoint(loc, cond=None, memspace=0)`, `temp_bp(...)`, `temp_watch(...)`, `bps()`, `toggle(cp_id, enabled)`, `clear(cp_id)`, `clear_all()`, `collect(loc, fn=None, count=10, cond=None, until=None, timeout=5.0)` |
 | Memory / CPU | `mem(addr, length, bank="cpu", memspace=0, sidefx=False)`, `poke(addr, data, ...)`, `find(pattern, start=0, end=0xFFFF, ...)`, `u8(addr, ...)`, `u16(addr, ...)`, `hexdump(addr, length=64, ...)`, `regs(memspace=0)`, `set_reg(memspace=0, **values)`, `disasm(addr=None, count=12, bank="cpu", memspace=0, cycles=False)`, `trace(count=10, step_over=False)`, `history(count=20, memspace=0)`, `where(disasm_lines=6, bank="cpu")` |

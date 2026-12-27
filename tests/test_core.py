@@ -191,3 +191,16 @@ def test_autostart_prg(vice: Vice, tmp_path: Path) -> None:
     with vice.running():
         time.sleep(0.5)
     assert vice.u8(0xC050) == 0x77
+
+
+def test_launch_headless_and_missing_binary() -> None:
+    with pytest.raises(FileNotFoundError):
+        Vice.launch(binary="nonexistent-vice-binary-xyz")
+
+    with Vice.launch(headless=True, warp=True) as v:
+        proc = v._proc
+        assert proc is not None
+        assert proc.poll() is None
+        assert v.vice_version[0] == 3
+        assert 0 <= v.regs()["PC"] <= 0xFFFF
+    assert proc.poll() is not None
