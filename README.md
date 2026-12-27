@@ -2,6 +2,10 @@
 
 Peek-a-6510 is an agent skill and Python driver for building, running, inspecting, and debugging Commodore 64 software with VICE.
 
+[![Peek-a-Border demo running on a C64 Ultimate](https://img.youtube.com/vi/wvd9D-iyfwk/maxresdefault.jpg)](https://www.youtube.com/watch?v=wvd9D-iyfwk)
+
+*[Watch Peek-a-Border](https://www.youtube.com/watch?v=wvd9D-iyfwk), a [demo](#examples) built with this skill, running on a C64 Ultimate.*
+
 The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 
 - [`SKILL.md`](skills/peek-a-6510/SKILL.md) contains the activation description and primary workflow.
@@ -17,8 +21,8 @@ You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.so
 
 | Example | Shows |
 |---|---|
-| [`hello`](skills/peek-a-6510/assets/examples/hello/hello.s) | Minimal program |
-| [`peek-a-border`](skills/peek-a-6510/assets/examples/peek-a-border/peek_a_border.s) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
+| [`hello`](skills/peek-a-6510/assets/examples/hello/) | Minimal program |
+| [`peek-a-border`](skills/peek-a-6510/assets/examples/peek-a-border/) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
 
 ```bash
 cd skills/peek-a-6510/assets/examples/peek-a-border
