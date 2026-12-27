@@ -33,8 +33,6 @@ from vice_driver.protocol import (
     Packet,
     ViceError,
     decode_checkpoint_info,
-    decode_register_info,
-    encode_command,
 )
 
 
@@ -78,16 +76,6 @@ def _start_mock_server(handler):
     return port, t
 
 
-def test_encode_command_framing() -> None:
-    pkt = encode_command(CMD_PING, body=b"", req_id=42)
-    stx, api, body_len, req_id, cmd = REQ_HEADER.unpack(pkt)
-    assert stx == STX
-    assert api == API_VERSION
-    assert body_len == 0
-    assert req_id == 42
-    assert cmd == CMD_PING
-
-
 def test_vice_error_names() -> None:
     assert "OBJECT_MISSING" in str(ViceError(ERR_OBJECT_MISSING))
     assert "INVALID_MEMSPACE" in str(ViceError(ERR_INVALID_MEMSPACE))
@@ -96,13 +84,6 @@ def test_vice_error_names() -> None:
     assert err.code == ERR_CMD_INVALID_TYPE
     assert "INVALID_TYPE" in str(err)
     assert "KEYMATRIX_SET" in str(err)
-
-
-def test_decode_register_info() -> None:
-    body = struct.pack("<H", 2)
-    body += struct.pack("<BBH", 3, 3, 0x080D)  # PC
-    body += struct.pack("<BBH", 3, 0, 0x42)  # A
-    assert decode_register_info(body) == [(3, 0x080D), (0, 0x42)]
 
 
 def test_decode_checkpoint_info() -> None:

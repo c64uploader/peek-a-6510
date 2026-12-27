@@ -12,7 +12,6 @@
 ;   synth.inc      voices, table engine, filter, Poly-Mod, filter FM
 ;   sequencer.inc  instruments, scenes, event streams
 ;   song_clockwork.inc  "Clockwork SID", the showcase in four movements
-;   song_proto.inc sound prototypes, built with -Wa -D,SONG_PROTO=1
 ;   song_test.inc  engine test songs, built with -Wa -D,SONG_TEST=1
 ; ============================================================================
 
@@ -210,8 +209,6 @@ hint_end:
 .include "tables.inc"
 .ifdef SONG_TEST
 .include "song_test.inc"
-.elseif .defined(SONG_PROTO)
-.include "song_proto.inc"
 .else
 .include "song_clockwork.inc"
 .endif

@@ -17,6 +17,7 @@ from collections.abc import Callable, Generator, Iterable, Sequence
 from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeoutError
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Self
@@ -627,7 +628,7 @@ class Vice:
             self._pause_and_sync(seq)
             stop = self._make_stop("halted")
             where = f"halted at ${stop.pc:04x}"
-            if stop.pc in _BASIC_IDLE:
+            if self._at_basic_prompt():
                 where += ", BASIC prompt: program crashed, ended, or never started"
             raise TimeoutError(f"cont timed out after {timeout}s ({where})")
         with self._cond:
@@ -635,6 +636,14 @@ class Vice:
         if disconnected:
             raise ConnectionError("VICE closed connection while running")
         return self._make_stop("halted")
+
+    def _at_basic_prompt(self) -> bool:
+        regs = self.regs()
+        if regs["PC"] in _BASIC_IDLE:
+            return True
+        # In the KERNAL interrupt, the address of the waiting loop is near the top of the stack.
+        stack = self.mem(0x0100, 0x100)[regs["SP"] + 1 :][:12]
+        return any(lo | hi << 8 in _BASIC_IDLE for lo, hi in pairwise(stack))
 
     def run(self, seconds: float) -> Stop:
         """Resume for up to `seconds`, returning early on stop or halting cleanly."""

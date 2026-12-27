@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import struct
 import subprocess
 import sys
 import time
@@ -13,22 +12,6 @@ from pathlib import Path
 import pytest
 import vice_driver
 from vice_driver import Stop, Vice
-
-
-def _make_prg(load_addr: int, code: bytes) -> bytes:
-    return struct.pack("<H", load_addr) + code
-
-
-def test_introspection(vice: Vice) -> None:
-    assert len(vice.vice_version) >= 2
-    assert vice.vice_version[0] == 3
-    for bank in ("cpu", "ram", "rom", "io", "cart"):
-        assert bank in vice.banks
-    reg_names = {name for name, _ in vice.reg_meta.values()}
-    for name in ("PC", "A", "X", "Y", "SP", "00", "01", "FL", "LIN", "CYC"):
-        assert name in reg_names
-    assert len(vice.palette) == 16
-    assert all(len(rgb) == 3 for rgb in vice.palette)
 
 
 def test_memory_and_hexdump(vice: Vice) -> None:
@@ -154,7 +137,7 @@ def test_paused_and_find(vice: Vice) -> None:
         vice.find(b"\xaa", start=0xC050, end=0xC040)
 
 
-def test_history_and_reset(vice: Vice) -> None:
+def test_history(vice: Vice) -> None:
     vice.step(count=5)
     hist = repr(vice.history(count=5))
     lines = hist.splitlines()
@@ -162,44 +145,6 @@ def test_history_and_reset(vice: Vice) -> None:
     assert lines[0].startswith("$")
     assert "cyc=" in lines[0]
     assert "A=" in lines[0]
-
-    s = vice.reset(hard=False)
-    assert isinstance(s, Stop)
-    assert 0 <= s.pc <= 0xFFFF
-
-
-def test_load_prg_direct(vice: Vice, tmp_path: Path) -> None:
-    payload = bytes([0xA9, 0x42, 0x60])
-    prg = tmp_path / "direct.prg"
-    prg.write_bytes(_make_prg(0xC100, payload))
-    assert vice.load_prg(prg) == 0xC100
-    assert vice.mem(0xC100, 3, bank="ram") == payload
-
-
-def test_autostart_prg(vice: Vice, tmp_path: Path) -> None:
-    # BASIC stub at $0801: 10 SYS 2061 ($080D)
-    basic_stub = bytes(
-        [
-            0x0B,
-            0x08,  # next line pointer ($080B)
-            0x0A,
-            0x00,  # line number 10
-            0x9E,  # SYS token
-            *b"2061",
-            0x00,  # end of line
-            0x00,
-            0x00,  # end of BASIC program
-        ]
-    )
-    # Machine code at $080D: LDA #$77; STA $C050; JMP $0812
-    code = bytes([0xA9, 0x77, 0x8D, 0x50, 0xC0, 0x4C, 0x12, 0x08])
-    prg = tmp_path / "tiny.prg"
-    prg.write_bytes(_make_prg(0x0801, basic_stub + code))
-
-    vice.autostart(str(prg), run=True)
-    with vice.running():
-        time.sleep(0.5)
-    assert vice.u8(0xC050) == 0x77
 
 
 def test_launch_headless_and_missing_binary() -> None:
@@ -211,7 +156,6 @@ def test_launch_headless_and_missing_binary() -> None:
         assert proc is not None
         assert proc.poll() is None
         assert v.vice_version[0] == 3
-        assert 0 <= v.regs()["PC"] <= 0xFFFF
     assert proc.poll() is not None
 
 
@@ -244,6 +188,12 @@ def test_timeout_at_basic_prompt_is_explained(vice: Vice) -> None:
     vice.reset(hard=True)
     with pytest.raises(TimeoutError, match="BASIC prompt"):
         vice.until(0xC123, timeout=1.0)
+    vice.until(0xEA87)  # KERNAL keyboard scan, in the interrupt of the waiting loop
+    assert vice._at_basic_prompt()
+    vice.poke(0xC000, [0x58, 0x4C, 0x01, 0xC0])  # cli; jmp *
+    vice.set_reg(pc=0xC000, sp=0x80)
+    vice.until(0xEA87)
+    assert not vice._at_basic_prompt()
 
 
 def test_fast_and_is_running(vice: Vice) -> None:

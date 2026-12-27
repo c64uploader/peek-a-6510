@@ -332,7 +332,7 @@ def test_hot_reload_until_and_symbolic_set_reg(
     with pytest.raises(TypeError):
         vice.set_reg(a="main")
 
-    stop = vice.until("done", timeout=None)
+    stop = vice.until("done", timeout=5.0)
     assert stop.pc == vice.symbols.resolve("done")
     assert vice.u8("counter") == 5
     assert vice.bps() == []
@@ -526,12 +526,9 @@ def test_snapshot_step_back_and_bisect(
     assert vice.u8(0xC092) == 0x11
 
     # O(log N) bisect finds exact failing frame k and returns snapshot at k-1
-    # Minimal frame counter incremented on rasterline 100 in a loop at $c050:
-    # wait via normal execution? Even simpler: IRQ-free ROM-friendly check using
-    # a tiny raster-line-driven loop already running on C64!
     vice.reset(hard=True)
     vice.step_frames(1)
-    # Count frame transitions using VICE's built-in software jiffy clock ($00a2)
+    # The KERNAL jiffy clock ($00a2) counts the frames
     vice.poke(0x00A2, 0x00)
     target_jiffy = 4
     result = vice.bisect(lambda v: v.u8(0x00A2) >= target_jiffy, frames=10, timeout=10.0)

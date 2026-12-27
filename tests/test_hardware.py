@@ -10,7 +10,6 @@ from pathlib import Path
 import pytest
 from vice_driver import (
     JOY_FIRE,
-    JOY_LEFT,
     Frame,
     Vice,
     crop_display,
@@ -289,10 +288,6 @@ def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
         time.sleep(0.4)
     assert "\n 2\n" in repr(vice.screen_text())
 
-    vice.joy(1, 0x00)
-    vice.joy(2, "up", "fire")
-    vice.joy(2, JOY_LEFT | JOY_FIRE)
-    vice.joy(2)
     with pytest.raises(ValueError):
         vice.joy(2, "diagonal")
     with pytest.raises(ValueError):
@@ -305,8 +300,7 @@ def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
     vice.save_snapshot(snap)
     vice.poke(0xC090, 0xAA)
     assert vice.u8(0xC090) == 0xAA
-    pc = vice.load_snapshot(snap)
-    assert 0 <= pc <= 0xFFFF
+    vice.load_snapshot(snap)
     assert vice.u8(0xC090) == 0x55
 
     orig_speed = vice.resource("Speed")
@@ -314,10 +308,26 @@ def test_keys_joy_snapshot_and_resource(vice: Vice, tmp_path: Path) -> None:
     try:
         vice.set_resource("Speed", 200)
         assert vice.resource("Speed") == 200
-        vice.set_resource("Speed", orig_speed)
-        assert vice.resource("Speed") == orig_speed
     finally:
         vice.set_resource("Speed", orig_speed)
+
+
+def test_joy_reaches_the_cia(vice: Vice) -> None:
+    device = vice.resource("JoyPort2Device")
+    vice.set_resource("JoyPort2Device", 37)  # joyport I/O simulation: raw, active-low levels
+    try:
+        vice.poke(0xC000, bytes.fromhex("78 ad00dc 8d00c1 4c01c0"))  # sei; copy $DC00 to $C100
+        for inputs, expected in (
+            ((0x1F,), 0x1F),
+            ((0x1F & ~JOY_FIRE,), 0x0F),
+            (("up", "fire"), 0x11),
+        ):
+            vice.joy(2, *inputs)
+            vice.set_reg(pc=0xC000)
+            vice.run(0.05)
+            assert vice.u8(0xC100) & 0x1F == expected
+    finally:
+        vice.set_resource("JoyPort2Device", device)
 
 
 def test_frame_rows_match_raster_lines(vice: Vice) -> None:

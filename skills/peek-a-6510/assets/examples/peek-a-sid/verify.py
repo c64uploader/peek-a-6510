@@ -25,9 +25,6 @@ PAL_HZ = 985248
 JOYPORT = ("-controlport1device", "37")
 SPACE_UP, SPACE_DOWN = 0x1F, 0x0F
 TITLES = ("ENGINE FEATURES", "ENGINE LOAD TEST")
-# song_proto.inc: title, steps, ticks per step, cycle limit of synth_tick (with FM NMIs)
-PROTO = (("A: VOWEL CHOIR", 64, 36, 2000), ("B: FILTER FM", 64, 32, 3500),
-         ("C: BRASS AND TIMPANI", 128, 20, 2000))
 # song_clockwork.inc: title, ticks until filter FM (0 = none), ticks until the next movement
 SHOWCASE = (("I. FUNERAL BRASS", 0, 5120), ("II. SURREAL CHOIR", 0, 4608),
             ("III. MODULAR AUTOMATON", 3072, 4096), ("IV. GRAND FINALE", 0, 5680))
@@ -52,7 +49,7 @@ def freq_table() -> list[int]:
 
 
 def build(out: Path, song: str = "") -> tuple[Path, Path]:
-    """Build the showcase, or with song="TEST" or "PROTO" one of the other song files."""
+    """Build the showcase, or with song="TEST" the engine test songs."""
     out.mkdir(parents=True, exist_ok=True)
     name = song.lower() or "peek_a_sid"
     prg, lbl = out / f"{name}.prg", out / f"{name}.lbl"
@@ -377,38 +374,6 @@ def loudness(wav: Path) -> tuple[float, float]:
     return float(mean.group(1)), float(peak.group(1))
 
 
-def check_prototypes(prg: Path, lbl: Path, chip: int) -> dict[str, object]:
-    """One full loop of each prototype: cycles of every tick, missed ticks, sound."""
-    name = "8580" if chip else "6581"
-    titles = tuple(p[0] for p in PROTO)
-    wav, marks, result = prg.with_name(f"proto-{name}.wav"), [], {}
-    v = boot(prg, lbl, warp=False, sound=str(wav), extra_args=("-sidmodel", str(chip)))
-
-    def now() -> tuple[int, int]:
-        v.until("irq_done")
-        return v.u16(zp("TICK_LO")), v._cpu_cycle()
-
-    try:
-        for song, (title, steps, ticks, limit) in enumerate(PROTO):
-            check_title(v, song, titles)
-            tick0, cycle0 = now()
-            perf = v.perf("synth_tick", count=steps * ticks, timeout=100)
-            tick1, cycle1 = now()
-            missed = round((cycle1 - cycle0) / 4914) - (tick1 - tick0)
-            marks.append((cycle0 / PAL_HZ, cycle1 / PAL_HZ, tick0))
-            result[title] = {"synth_tick_max": perf.max, "missed_ticks": missed, "first_tick": tick0}
-            if perf.max >= limit or missed:
-                raise AssertionError(f"{title}: {result[title]}")
-            press_space(v, (song + 1) % len(PROTO), 100, titles)
-        end = v._cpu_cycle() / PAL_HZ
-    finally:
-        v.quit()
-    for (title, *_), (start, stop, _) in zip(PROTO, marks):
-        part = prg.with_name(f"proto-{title[0]}-{name}.wav")
-        result[title] |= cut(wav, part, start - end, stop - start)
-    return result
-
-
 def cut(wav: Path, part: Path, start: float, seconds: float) -> dict[str, object]:
     """Copy a part of a recording, draw its spectrogram and check its level. The start
     counts back from the end: boot runs in warp and is not recorded."""
@@ -565,10 +530,9 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid"))
     ap.add_argument("--seconds", type=float, default=7.0, help="length of the recordings")
     ap.add_argument("--only", nargs="+", metavar="CHECK",
-                    help="score attacks timing 8580 6581 proto8580 proto6581 skips 1-8580 ... 4-6581")
+                    help="score attacks timing 8580 6581 skips 1-8580 ... 4-6581")
     args = ap.parse_args()
     prg, lbl = build(args.out, "TEST")
-    proto = build(args.out, "PROTO")
     showcase = build(args.out)
 
     def record(chip: int) -> dict[str, object]:
@@ -585,8 +549,6 @@ def main() -> None:
         "timing": lambda: check_timing_and_nmi(prg, lbl),
         "8580": lambda: record(1),
         "6581": lambda: record(0),
-        "proto8580": lambda: check_prototypes(*proto, 1),
-        "proto6581": lambda: check_prototypes(*proto, 0),
         "skips": lambda: check_skips(*showcase),
     }
     for chip, name in ((1, "8580"), (0, "6581")):
