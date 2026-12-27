@@ -12,12 +12,13 @@ sid_voff:
 ; synth_init: zero all synth state and reset SID registers
 ; ============================================================================
 synth_init:
-    ldx #SYNTH_ZP_LEN - 1
+    jsr disable_filter_fm
+    ldx #SYNTH_ZP_LEN
     lda #0
 @clr_zp:
-    sta ZP_BASE,x
+    sta ZP_BASE - 1,x
     dex
-    bpl @clr_zp
+    bne @clr_zp
 
     ldx #$18
 @clr_sid:
@@ -48,47 +49,48 @@ synth_init:
     rts
 
 ; ============================================================================
-; voice_note: trigger note on voice X (0..2)
-;   In: X = voice (0..2), A = note index (0..83), Y = 0 hard restart, 1 legato
+; voice_gate_off: silence voice X ahead of a hard-restarted note (keeps X)
 ; ============================================================================
-voice_note:
-    sty TMP0
-    tay
-    lda freq_lo,y
-    sta V_TARG_LO,x
-    lda freq_hi,y
-    sta V_TARG_HI,x
+; Call at least 7 ticks before voice_start: the ADSR rate counter can take
+; 33 ms to wrap before the envelope starts to fall.
+voice_gate_off:
+    ldy sid_voff,x
+    lda V_OUT,x                 ; keep the sounding waveform: a change clicks
+    and #$fe
+    sta $d404,y
+    lda #$00                    ; fastest release. AD = 0 too: for a moment after the
+    sta $d405,y                 ; gate opens the decay rate counts, and a slow one can
+    sta $d406,y                 ; still delay the attack by 33 ms
+    lda #3
+    sta V_HR_STATE,x
+    rts
 
-    ; If voice has never played (V_FREQ_HI == 0), snap immediately
-    lda V_FREQ_HI,x
+; ============================================================================
+; voice_start: begin the note in V_TARG on voice X (keeps X)
+; ============================================================================
+; This tick writes AD/SR and gate+test, the next one engages the waveform.
+voice_start:
+    lda #2
+    sta V_HR_STATE,x
+    ; falls through
+
+; ============================================================================
+; voice_legato: move voice X to V_TARG without a restart (keeps X)
+; ============================================================================
+; A released voice is gated again and attacks from its current level.
+voice_legato:
+    lda V_CTRL,x
+    ora #$01
+    sta V_CTRL,x
+    lda #$ff
+    sta V_GATE,x
+    lda V_FREQ_HI,x             ; first note ever: do not glide up from 0 Hz
     bne :+
     lda V_TARG_LO,x
     sta V_FREQ_LO,x
     lda V_TARG_HI,x
     sta V_FREQ_HI,x
-:
-    ; Ensure gate bit is set in V_CTRL
-    lda V_CTRL,x
-    ora #$01
-    sta V_CTRL,x
-
-    ; Legato? Skip hard restart
-    lda TMP0
-    bne @done
-
-    ; Start 2-tick hard restart: clear gate (keep old waveform), AD=$0F, SR=$00
-    ldy sid_voff,x
-    lda #$0f
-    sta $d405,y
-    lda #$00
-    sta $d406,y
-    lda V_CTRL,x
-    and #$fe
-    sta $d404,y
-    lda #3
-    sta V_HR_STATE,x
-@done:
-    rts
+:   rts
 
 ; ============================================================================
 ; voice_release: clear gate on voice X (0..2)
@@ -97,10 +99,25 @@ voice_release:
     lda V_CTRL,x
     and #$fe
     sta V_CTRL,x
+    lda #$fe
+    sta V_GATE,x
     ldy sid_voff,x
+    and V_OUT,x                 ; keep the waveform that is sounding (table or not)
     sta $d404,y
     lda #0
     sta V_HR_STATE,x
+    rts
+
+; ============================================================================
+; table_start: run the table at V_TB_PTR on voice X from row 0 (keeps X)
+; ============================================================================
+table_start:
+    lda #0
+    sta V_TB_IDX,x
+    sta V_TB_MODE,x
+    lda #1
+    sta V_TB_TIMER,x            ; first row on the next waveform tick
+    sta V_TB_ACTIVE,x
     rts
 
 ; ============================================================================
@@ -146,116 +163,125 @@ synth_tick:
     lda $d41c
     sta HW_ENV3
 
-    ; Run user/demo sequencer hook
+    ; RESTORE shares the NMI line and can swallow a CIA2 edge: re-arm it here.
+    lda FM_ACTIVE
+    beq :+
+    bit $dd0d
+:
+    ; Read events and start notes
     jsr seq_tick
 
     ; Update all 3 voices
-    ldx #0
-@voice_loop:
-    jsr update_voice
-    inx
-    cpx #3
-    bne @voice_loop
+    jsr update_voices
 
-    ; Update 11-bit analog filter engine
-    jsr update_filter
+    ; Update 11-bit analog filter engine. A scene loaded in this tick starts with
+    ; the next one, together with the waveforms of its notes.
+    lda SCENE_LOADED
+    bne :+
+    jmp update_filter
+:   lda #0
+    sta SCENE_LOADED
     rts
 
 ; ============================================================================
-; update_voice: update hard restart, wavetable, glide, detune, PWM for voice X
+; update_voices: hard restart, table, glide, detune, PWM for voices 0, 1, 2
 ; ============================================================================
-update_voice:
-    ldy sid_voff,x
-
-    ; --- 1. Hard restart state machine (3 -> 2 -> 1 -> 0) ---
-    lda V_HR_STATE,x
-    beq @hr_done
-    cmp #3
-    bne @hr_check2
-    ; State 3 -> 2: keep gate=0 / AD=$0F / SR=$00 untouched for a full 5 ms tick
-    lda #2
-    sta V_HR_STATE,x
-    jmp @skip_ctrl
-@hr_check2:
-    cmp #2
-    bne @hr_step1
-    ; State 2 -> 1: load real AD/SR, snap freq if no glide, write $09 (gate+test)
-    lda V_AD,x
-    sta $d405,y
-    lda V_SR,x
-    sta $d406,y
-    lda V_GLIDE,x
+; Assembled once per voice (v = 0..2): direct addressing saves ~80 cycles each.
+; V_HR_STATE: 3 = gated off, waiting for voice_start
+;             2 = write gate+test and AD/SR   1 = engage waveform   0 = playing
+update_voices:
+.repeat 3, v
+.ident(.sprintf("update_voice_%d", v)):
+    ; --- 1. Hard restart state machine ---
+    lda V_HR_STATE + v
+    beq @playing
+    cmp #2                      ; C clear for state 1
+    beq @hr_test
+    bcs @skip_ctrl              ; state 3
+    bcc @hr_engage
+@hr_test:
+    ; Gate+test first, then the real AD/SR. The other way round, the new release
+    ; rate runs for a few cycles, the rate counter passes the period of a fast
+    ; attack, and the note starts 33 ms late (ADSR delay bug).
+    lda #$09
+    sta $d404 + 7 * v
+    lda V_AD + v
+    sta $d405 + 7 * v
+    lda V_SR + v
+    sta $d406 + 7 * v
+    lda V_GLIDE + v
     bne :+
-    lda V_TARG_LO,x
-    sta V_FREQ_LO,x
-    lda V_TARG_HI,x
-    sta V_FREQ_HI,x
-:   lda #$09
-    sta $d404,y
-    lda #1
-    sta V_HR_STATE,x
-    jmp @skip_ctrl
-@hr_step1:
-    ; State 1 -> 0: engage waveform + gate
+    lda V_TARG_LO + v
+    sta V_FREQ_LO + v
+    lda V_TARG_HI + v
+    sta V_FREQ_HI + v
+:   lda #1
+    sta V_HR_STATE + v
+    jmp @voice_done             ; silent: pitch and PWM start with the waveform
+@hr_engage:
     lda #0
-    sta V_HR_STATE,x
-    lda V_CTRL,x
-    sta $d404,y
-    jmp @skip_ctrl
-@hr_done:
+    sta V_HR_STATE + v
 
-    ; --- 2. Wavetable override (2-byte steps: [wave, freq_hi], 0 = end) ---
-    lda V_WT_ACTIVE,x
-    beq @normal_ctrl
-    lda V_WT_PTR_LO,x
-    sta PTR_LO
-    lda V_WT_PTR_HI,x
-    sta PTR_HI
-    ldy V_WT_IDX,x
-    lda (PTR_LO),y
-    beq @wt_end
-    sta TMP0                    ; wave
-    iny
-    lda (PTR_LO),y
-    sta TMP1                    ; freq_hi
-    iny
-    tya
-    sta V_WT_IDX,x
-    ldy sid_voff,x
-    lda #0
-    sta $d400,y
-    lda TMP1
-    sta $d401,y
-    lda TMP0
-    sta $d404,y
-    rts                         ; wavetable owns this tick
-@wt_end:
-    lda #0
-    sta V_WT_ACTIVE,x
-    ldy sid_voff,x
-@normal_ctrl:
-    lda V_CTRL,x
-    sta $d404,y
+    ; --- 2. Table engine, then the control register ---
+@playing:
+    lda V_TB_ACTIVE + v
+    beq @inst_ctrl
+    dec V_TB_TIMER + v
+    bne @table_ctrl
+    ldx #v
+    jsr table_next
+@table_ctrl:
+    lda V_TB_CTRL + v
+    beq @inst_ctrl
+    and V_GATE + v
+    jmp @write_ctrl
+@inst_ctrl:
+    lda V_CTRL + v
+@write_ctrl:
+    sta $d404 + 7 * v
+    sta V_OUT + v
 @skip_ctrl:
 
+    ; Rows with their own pitch bypass glide.
+    lda V_TB_MODE + v
+    beq @glide
+    bmi @glide                  ; TB_OFS follows the note
+    lsr a                       ; TB_REL -> carry set
+    lda V_TB_P_LO + v
+    sta TMP2
+    lda V_TB_P_HI + v
+    sta TMP3
+    bcs @detune_row
+    jmp @pitch_ready
+@detune_row:
+    clc
+    lda TMP2
+    adc V_DETUNE_LO + v
+    sta TMP2
+    lda TMP3
+    adc V_DETUNE_HI + v
+    sta TMP3
+    jmp @pitch_ready
+
+@glide:
     ; --- 3. 16-bit exponential portamento / glide ---
-    lda V_GLIDE,x
+    lda V_GLIDE + v
     beq @snap_freq
 
     ; diff = V_TARG - V_FREQ (signed 16-bit in TMP0/TMP1)
     sec
-    lda V_TARG_LO,x
-    sbc V_FREQ_LO,x
+    lda V_TARG_LO + v
+    sbc V_FREQ_LO + v
     sta TMP0
-    lda V_TARG_HI,x
-    sbc V_FREQ_HI,x
+    lda V_TARG_HI + v
+    sbc V_FREQ_HI + v
     sta TMP1
     ora TMP0
     beq @freq_ready             ; already at target
 
-    ; Arithmetic shift right TMP1:TMP0 by V_GLIDE,x bits
+    ; Arithmetic shift right TMP1:TMP0 by V_GLIDE + v bits
     ; (high byte stays in A: these loops run on every voice of a gliding chord)
-    ldy V_GLIDE,x
+    ldy V_GLIDE + v
     lda TMP1
 @glide_shift:
     cmp #$80                    ; carry = sign bit
@@ -270,10 +296,10 @@ update_voice:
     bne @add_step
     ; diff was non-zero but shifted to 0 -> step by +/-1 based on original sign
     sec
-    lda V_TARG_LO,x
-    sbc V_FREQ_LO,x
-    lda V_TARG_HI,x
-    sbc V_FREQ_HI,x
+    lda V_TARG_LO + v
+    sbc V_FREQ_LO + v
+    lda V_TARG_HI + v
+    sbc V_FREQ_HI + v
     bmi @step_neg1
     lda #1
     sta TMP0
@@ -286,55 +312,61 @@ update_voice:
     sta TMP1
 @add_step:
     clc
-    lda V_FREQ_LO,x
+    lda V_FREQ_LO + v
     adc TMP0
-    sta V_FREQ_LO,x
-    lda V_FREQ_HI,x
+    sta V_FREQ_LO + v
+    lda V_FREQ_HI + v
     adc TMP1
-    sta V_FREQ_HI,x
+    sta V_FREQ_HI + v
     jmp @freq_ready
 
 @snap_freq:
-    lda V_TARG_LO,x
-    sta V_FREQ_LO,x
-    lda V_TARG_HI,x
-    sta V_FREQ_HI,x
+    lda V_TARG_LO + v
+    sta V_FREQ_LO + v
+    lda V_TARG_HI + v
+    sta V_FREQ_HI + v
 
 @freq_ready:
-    ; Apply signed 8-bit detune (V_DETUNE,x)
-    ldy #0                      ; Y = sign extension
-    lda V_DETUNE,x
-    bpl :+
-    dey
-:   clc
-    adc V_FREQ_LO,x
+    ; Apply signed 16-bit detune, then a table row's frequency offset
+    clc
+    lda V_FREQ_LO + v
+    adc V_DETUNE_LO + v
     sta TMP2
-    tya
-    adc V_FREQ_HI,x
+    lda V_FREQ_HI + v
+    adc V_DETUNE_HI + v
     sta TMP3
+    lda V_TB_MODE + v
+    bpl @pitch_ready
+    clc
+    lda TMP2
+    adc V_TB_P_LO + v
+    sta TMP2
+    lda TMP3
+    adc V_TB_P_HI + v
+    sta TMP3
+@pitch_ready:
 
+.if v = 0
     ; Optional Prophet-5 Poly-Mod -> Voice 0 pitch
-    cpx #0
-    bne @write_freq
     lda POLYMOD_CFG
     and #$0c                    ; bit 2 (OSC3) or bit 3 (ENV3)
-    beq @write_freq
+    beq :+
     jsr apply_polymod_pitch
-@write_freq:
-    ldy sid_voff,x
+:
+.endif
     lda TMP2
-    sta $d400,y
+    sta $d400 + 7 * v
     lda TMP3
-    sta $d401,y
+    sta $d401 + 7 * v
 
     ; --- 4. 12-bit Pulse Width + PWM LFO ---
-    lda V_PWM_DEPTH,x
+    lda V_PWM_DEPTH + v
     beq @write_base_pw
 
     clc
-    lda V_PWM_PHASE,x
-    adc V_PWM_RATE,x
-    sta V_PWM_PHASE,x
+    lda V_PWM_PHASE + v
+    adc V_PWM_RATE + v
+    sta V_PWM_PHASE + v
     tay
     ; Signed LFO: sine_tab[y] - 128 in TMP0 (lo), TMP1 (sign-ext)
     lda sine_tab,y
@@ -345,8 +377,8 @@ update_voice:
     bpl :+
     lda #$ff
 :
-    ; Scale by V_PWM_DEPTH,x (shift left depth bits, high byte in A)
-    ldy V_PWM_DEPTH,x
+    ; Scale by V_PWM_DEPTH + v (shift left depth bits, high byte in A)
+    ldy V_PWM_DEPTH + v
 @pwm_scale:
     asl TMP0
     rol a
@@ -355,10 +387,10 @@ update_voice:
     sta TMP1
 
     clc
-    lda V_PW_LO,x
+    lda V_PW_LO + v
     adc TMP0
     sta TMP2
-    lda V_PW_HI,x
+    lda V_PW_HI + v
     adc TMP1
     sta TMP3
 
@@ -378,20 +410,82 @@ update_voice:
     lda #$80
     sta TMP2
 @write_pw_mod:
-    ldy sid_voff,x
     lda TMP2
-    sta $d402,y
+    sta $d402 + 7 * v
     lda TMP3
-    sta $d403,y
-    rts
+    sta $d403 + 7 * v
+    jmp @voice_done
 
 @write_base_pw:
-    ldy sid_voff,x
-    lda V_PW_LO,x
-    sta $d402,y
-    lda V_PW_HI,x
-    sta $d403,y
+    lda V_PW_LO + v
+    sta $d402 + 7 * v
+    lda V_PW_HI + v
+    sta $d403 + 7 * v
+@voice_done:
+.endrepeat
     rts
+
+; ============================================================================
+; table_next: load the next table row for voice X
+; ============================================================================
+table_next:
+    lda V_TB_PTR_LO,x
+    sta PTR_LO
+    lda V_TB_PTR_HI,x
+    sta PTR_HI
+    ldy V_TB_IDX,x
+@row:
+    lda (PTR_LO),y
+    cmp #TB_END_CODE
+    bcs @special
+    sta V_TB_CTRL,x
+    iny
+    lda (PTR_LO),y
+    and #$3f
+    sta V_TB_TIMER,x
+    lda (PTR_LO),y
+    iny
+    and #$c0
+    beq @relative
+    sta V_TB_MODE,x
+    lda (PTR_LO),y
+    sta V_TB_P_LO,x
+    iny
+    lda (PTR_LO),y
+    sta V_TB_P_HI,x
+    iny
+    sty V_TB_IDX,x
+    rts
+@relative:
+    lda (PTR_LO),y              ; signed semitones
+    iny
+    iny
+    sty V_TB_IDX,x
+    tay
+    beq @set_mode               ; 0 = the note itself, glide included
+    clc
+    adc V_NOTE,x
+    tay
+    lda freq_lo,y
+    sta V_TB_P_LO,x
+    lda freq_hi,y
+    sta V_TB_P_HI,x
+    lda #TB_REL
+@set_mode:
+    sta V_TB_MODE,x
+    rts
+@special:
+    bne @loop                   ; not TB_END_CODE
+    lda #0
+    sta V_TB_ACTIVE,x
+    sta V_TB_CTRL,x
+    sta V_TB_MODE,x
+    rts
+@loop:
+    iny
+    lda (PTR_LO),y
+    tay
+    jmp @row
 
 ; Helper: add Poly-Mod OSC3/ENV3 offset to TMP2/TMP3 (Voice 0 frequency)
 apply_polymod_pitch:
@@ -510,37 +604,18 @@ update_filter:
     sta F_ENV_HI
     bmi @f_dec_clamp
 
-    ; Compare against sustain target (F_ENV_SUS << 3)
-    lda F_ENV_SUS
-    sta TMP0
-    lda #0
-    asl TMP0
-    rol a
-    asl TMP0
-    rol a
-    asl TMP0
-    rol a
-    sta TMP1                    ; sustain target in TMP1:TMP0
-    lda F_ENV_HI
-    cmp TMP1
+    ; Compare against the sustain level
+    cmp F_SUS_HI
     bcc @f_dec_clamp
     bne @f_env_done
     lda F_ENV_LO
-    cmp TMP0
+    cmp F_SUS_LO
     bcs @f_env_done
 @f_dec_clamp:
     ; Latch sustain level and enter Sustain (3)
-    lda F_ENV_SUS
-    sta TMP0
-    lda #0
-    asl TMP0
-    rol a
-    asl TMP0
-    rol a
-    asl TMP0
-    rol a
+    lda F_SUS_HI
     sta F_ENV_HI
-    lda TMP0
+    lda F_SUS_LO
     sta F_ENV_LO
     lda #3
     sta F_ENV_STATE
@@ -580,15 +655,15 @@ update_filter:
     lda F_ENV_LO
     sta TMP0
     lda F_ENV_HI
-    sta TMP1
     cpy #0
     beq @add_f_env
 @f_env_shr:
-    lsr TMP1
+    lsr a
     ror TMP0
     dey
     bne @f_env_shr
 @add_f_env:
+    sta TMP1
     clc
     lda TMP2
     adc TMP0
@@ -605,12 +680,12 @@ update_filter:
     lda V_FREQ_HI
     sta TMP0
     lda #0
-    sta TMP1
 @kt_shl:
     asl TMP0
-    rol TMP1
+    rol a
     dey
     bne @kt_shl
+    sta TMP1
     clc
     lda TMP2
     adc TMP0
@@ -671,17 +746,16 @@ update_filter:
     sta TMP0
     lda F_SH_TARG_HI
     sbc F_SH_CUR_HI
-    sta TMP1
     ldy F_SH_SLEW
     beq @f_sh_slew_add
 @f_sh_slew_sh:
-    lda TMP1
     cmp #$80
-    ror TMP1
+    ror a
     ror TMP0
     dey
     bne @f_sh_slew_sh
 @f_sh_slew_add:
+    sta TMP1
     clc
     lda F_SH_CUR_LO
     adc TMP0
@@ -712,15 +786,15 @@ update_filter:
     bit TMP0
     bpl :+
     lda #$ff
-:   sta TMP1
-    ldy F_LFO_DEPTH
+:   ldy F_LFO_DEPTH
     beq @f_lfo_add
 @f_lfo_sh:
     asl TMP0
-    rol TMP1
+    rol a
     dey
     bne @f_lfo_sh
 @f_lfo_add:
+    sta TMP1
     clc
     lda TMP2
     adc TMP0
@@ -798,8 +872,6 @@ update_filter:
 @write_cut:
     lda TMP2
     sta F_CUT_OUT_LO
-    and #$07
-    sta $d415                   ; low 3 bits of 11-bit cutoff
     lda TMP3
     sta F_CUT_OUT_HI
     ; High 8 bits = (TMP3:TMP2) >> 3
@@ -810,10 +882,107 @@ update_filter:
     ror a
     lsr TMP3
     ror a
+    ldy FM_ACTIVE
+    bne @cut_to_fm
     sta $d416                   ; high 8 bits of 11-bit cutoff
+    lda TMP2
+    and #$07
+    sta $d415                   ; low 3 bits
+    jmp @write_mode
+@cut_to_fm:
+    ; The NMI owns $D415/$D416: move its centre instead, without wrapping.
+    cmp FM_LIMIT
+    bcc :+
+    lda FM_LIMIT
+:   sta FM_BASE
+@write_mode:
 
     lda F_RES_ROUTE
     sta $d417
     lda F_MODE_VOL
     sta $d418
     rts
+
+; ============================================================================
+; Filter FM: a CIA2 NMI copies fmtab[OSC3] + FM_BASE to $D416 at ~6.16 kHz.
+; ============================================================================
+; Use voice 2 as a triangle below ~500 Hz. $08B7 (C-3 + 2 cents) gives exactly
+; 47 samples per cycle, so aliases fall on harmonics. Costs ~30% CPU. Bad lines
+; delay samples: blank the screen ($D011) while it runs.
+FM_PERIOD       = 160               ; cycles per sample
+
+; build_fmtab: A = depth: fmtab[i] = i * depth / 256. ~7000 cycles: call it from
+; the main program, not from an IRQ (safe while synth_tick runs).
+.segment "BSS"
+FM_DEPTH:   .res 1                  ; own bytes: synth_tick interrupts this and uses TMP*
+FM_FRAC:    .res 1
+.segment "CODE"
+build_fmtab:
+    sta FM_DEPTH
+    eor #$ff
+    sta FM_LIMIT                ; 255 - depth, so fmtab + FM_BASE never wraps
+    lda #0
+    sta FM_FRAC
+    tax
+    tay
+@entry:
+    tya
+    sta fmtab,x
+    clc
+    lda FM_FRAC
+    adc FM_DEPTH
+    sta FM_FRAC
+    bcc :+
+    iny
+:   inx
+    bne @entry
+    rts
+
+enable_filter_fm:
+    jsr disable_filter_fm       ; masks CIA2 before the vector changes
+    lda #<nmi_filter_fm
+    sta $fffa
+    lda #>nmi_filter_fm
+    sta $fffb
+    lda #0
+    sta $d415
+    lda #<(FM_PERIOD - 1)
+    sta $dd04
+    lda #>(FM_PERIOD - 1)
+    sta $dd05
+    lda #1
+    sta FM_ACTIVE
+    lda #$81
+    sta $dd0d
+    lda #$11
+    sta $dd0e
+    rts
+
+disable_filter_fm:
+    lda #$7f
+    sta $dd0d
+    lda #0
+    sta $dd0e
+    sta FM_ACTIVE
+    bit $dd0d
+    lda #<nmi_safe
+    sta $fffa
+    lda #>nmi_safe
+    sta $fffb
+    rts
+
+nmi_filter_fm:
+    pha
+    txa
+    pha
+    bit $dd0d
+    ldx $d41b
+    lda fmtab,x
+    clc
+    adc FM_BASE
+    sta $d416
+    pla
+    tax
+    pla
+nmi_safe:
+    rti                         ; RESTORE lands here while FM is off

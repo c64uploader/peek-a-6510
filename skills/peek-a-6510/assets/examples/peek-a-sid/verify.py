@@ -1,18 +1,357 @@
-"""Record and analyze a peek-a-sid PRG in VICE (8580 / 6581) via ffmpeg."""
+"""Check the peek-a-sid engine in headless VICE: every tick of the test songs
+against a model of their score, timing, NMI safety, filter FM, and recordings."""
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import re
 import subprocess
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-SKILL_SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
-sys.path.insert(0, str(SKILL_SCRIPTS))
+SOURCE = Path(__file__).resolve().parent
+sys.path.insert(0, str(SOURCE.parents[2] / "scripts"))
 import vice_driver as vd  # noqa: E402
+
+PAL_HZ = 985248
+# VICE's "Joyport I/O simulation" device drives $DC01 with raw, active-low levels.
+# Port 1 fire shares bit 4 with SPACE, so it exercises the real CIA1 keyboard path.
+JOYPORT = ("-controlport1device", "37")
+SPACE_UP, SPACE_DOWN = 0x1F, 0x0F
+TITLES = ("ENGINE FEATURES", "ENGINE LOAD TEST")
+
+
+def zp(name: str) -> int:
+    """Zero-page address of a defs.inc symbol."""
+    m = re.search(rf"^{name}\s*=\s*ZP_BASE \+ (\d+)", (SOURCE / "defs.inc").read_text(), re.M)
+    if m is None:
+        raise RuntimeError(f"{name} not found in defs.inc")
+    return 0x02 + int(m.group(1))
+
+
+def freq_table() -> list[int]:
+    text = (SOURCE / "freqs.inc").read_text()
+    lo, hi = (
+        [int(b, 16) for b in re.findall(r"\$([0-9a-f]{2})", part)]
+        for part in text.split("freq_lo:")[1].split("freq_hi:")
+    )
+    return [a | b << 8 for a, b in zip(lo, hi)]
+
+
+def build(out: Path) -> tuple[Path, Path]:
+    out.mkdir(parents=True, exist_ok=True)
+    prg, lbl = out / "peek_a_sid.prg", out / "peek_a_sid.lbl"
+    done = subprocess.run(
+        ["cl65", "-g", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
+         "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
+        cwd=SOURCE, capture_output=True, text=True,
+    )
+    if done.returncode or done.stdout or done.stderr:
+        raise RuntimeError(f"build not clean:\n{done.stdout}{done.stderr}")
+    return prg, lbl
+
+
+def boot(prg: Path, lbl: Path, **launch: object) -> vd.Vice:
+    extra = (*JOYPORT, *launch.pop("extra_args", ()))
+    v = vd.Vice.launch(headless=True, extra_args=extra, **launch)
+    try:
+        v.joy(1, SPACE_UP)
+        v.load_symbols(str(lbl), clear=True)
+        v.autostart(str(prg))
+        v.until("main_loop", timeout=20)
+    except BaseException:
+        v.quit()
+        raise
+    return v
+
+
+# ---------------------------------------------------------------------------
+# Song 0, written independently of song_test.inc: (steps, kind, note, instrument)
+# ---------------------------------------------------------------------------
+THEME = [(2, "hard", 36), (2, "legato", 43), (2, "hard", 41), (2, "legato", 39),
+         (4, "hard", 38), (2, "hard", 35), (2, "release", None)]
+CANON_DELAY = 4
+DRUMS = [(2, "hard", 12, "timpani"), (2, "hard", 12, "timpani"), (2, "hard", 7, "timpani"),
+         (2, "hard", 12, "timpani"), (2, "hard", 12, "abs"), (2, "hard", 12, "abs"),
+         (4, "rest", None, None),
+         (6, "hard", 48, "chord"), (4, "hard", 48, "flourish"), (4, "hard", 36, "hyper"),
+         (2, "release", None, None),
+         (2, "hard", 36, "swell"), (2, "release", None, None), (2, "legato", 36, "swell"),
+         (2, "release", None, None), (2, "legato", 36, "swell"), (6, "release", None, None)]
+INSTRUMENTS = {  # waveform, AD, SR, detune factor
+    "lead": (0x20, 0x09, 0xB8, 10), "canon": (0x40, 0x09, 0xB8, -12),
+    "timpani": (0x10, 0x00, 0xC9, 0), "abs": (0x10, 0x00, 0xC9, 15),
+    "chord": (0x40, 0x0A, 0xA9, 0), "flourish": (0x40, 0x09, 0xA9, 8),
+    "hyper": (0x40, 0x09, 0xA9, 0), "swell": (0x20, 0xC0, 0xFF, 10),
+}
+STEPS = 48
+
+
+def step_ticks() -> list[int]:
+    """Tick number of every step: 24 ticks/step, 18 from step 8, 24 again from 30."""
+    ticks = [12]
+    for step in range(STEPS):
+        ticks.append(ticks[-1] + (18 if 8 <= step < 30 else 24))
+    return ticks
+
+
+def score() -> list[list[tuple[int, int, str, int | None, str | None]]]:
+    """Per voice: (start step, end step, kind, note, instrument)."""
+    def lay(events, step, transpose=0, inst=None):
+        out = []
+        for event in events:
+            steps, kind, note = event[:3]
+            out.append((step, step + steps, kind, None if note is None else note + transpose,
+                        inst or event[3]))
+            step += steps
+        return out
+
+    lead = [e for i, t in enumerate((0, 12, 0)) for e in lay(THEME, 16 * i, t, "lead")]
+    canon = lay(THEME, CANON_DELAY, -12, "canon") + lay(THEME, 16 + CANON_DELAY, 0, "canon")
+    return [lead, canon, lay(DRUMS, 0)]
+
+
+def check_score(rows: dict[int, tuple[list[int], int]]) -> dict[str, object]:
+    """Compare SID registers after every tick with the score."""
+    freqs, at = freq_table(), step_ticks()
+    checked = {"hard_restarts": 0, "legatos": 0, "releases": 0, "table_ticks": 0}
+    cents: dict[str, list[float]] = {}
+
+    def reg(tick: int, voice: int) -> tuple[int, int, int, int, int]:
+        r = rows[tick][0][7 * voice:7 * voice + 7]
+        return r[0] | r[1] << 8, r[2] | r[3] << 8, r[4], r[5], r[6]
+
+    def need(ok: bool, voice: int, tick: int, what: str) -> None:
+        if not ok:
+            f, pw, ctrl, ad, sr = reg(tick, voice)
+            raise AssertionError(f"voice {voice} tick {tick}: {what}; "
+                                 f"freq {f} ctrl ${ctrl:02x} AD ${ad:02x} SR ${sr:02x}")
+
+    for voice, events in enumerate(score()):
+        for i, (start, end, kind, note, inst) in enumerate(events):
+            t, stop = at[start], at[end]
+            next_hard = i + 1 < len(events) and events[i + 1][2] == "hard"
+            last = stop - (9 if next_hard or end == STEPS else 1)  # before the next gate-off
+            if kind == "rest":
+                continue
+            if kind == "release":
+                for tick in range(t, last + 1):
+                    need(not reg(tick, voice)[2] & 1, voice, tick, "released note is gated")
+                checked["releases"] += 1
+                continue
+            wave, ad, sr, k = INSTRUMENTS[inst]
+            if kind == "hard":
+                if voice != 1 or i:
+                    need(start == 0 or reg(t - 9, voice)[3:] != (0, 0), voice, t - 9,
+                         "hard restart began too early")
+                for tick in range(t - 8, t):
+                    _, _, ctrl, a, s = reg(tick, voice)
+                    need((ctrl & 1, a, s) == (0, 0, 0), voice, tick, "no hard restart")
+                need(reg(t, voice)[2:] == (0x09, ad, sr), voice, t, "no gate+test")
+                checked["hard_restarts"] += 1
+            else:
+                checked["legatos"] += 1
+            for tick in range(t + (kind == "hard"), last + 1):
+                f, _, ctrl, a, s = reg(tick, voice)
+                need(ctrl & 1 == 1 and (a, s) == (ad, sr), voice, tick, "note not held")
+                n = tick - t - 1  # ticks since the first table row
+                detune = lambda base: k * base / 1024  # noqa: E731
+                want, want_wave = freqs[note] + detune(freqs[note]), wave | 1
+                if inst == "timpani":
+                    if n < 12:  # falling onto the note
+                        need(f > freqs[note], voice, tick, "timpani does not fall")
+                        continue
+                    need(f == freqs[note], voice, tick, "timpani out of tune")
+                elif inst == "abs":
+                    if n < 4:
+                        continue
+                    need(f == freqs[7], voice, tick, "absolute pitch wrong")
+                elif inst == "chord":
+                    want = freqs[note + (0, 3, 7)[n // 4 % 3]]
+                elif inst == "flourish" and n < 6:
+                    want, want_wave = freqs[note + (12, 7)[n // 3]] + detune(freqs[note]), 0x21
+                elif inst == "hyper":
+                    want = freqs[note + (0, 12, 19)[n % 3]]
+                    want_wave = 0x21 if n % 3 == 2 else wave | 1
+                elif inst == "canon" and tick != last:
+                    continue  # gliding
+                if inst in ("chord", "flourish", "hyper"):
+                    checked["table_ticks"] += 1
+                if inst != "abs":
+                    need(abs(f - want) <= 2, voice, tick, f"pitch, wanted {want:.1f}")
+                    need(ctrl == want_wave, voice, tick, f"waveform, wanted ${want_wave:02x}")
+                if tick == last and inst in ("lead", "canon"):
+                    cents.setdefault(inst, []).append(1731.2 * (f / freqs[note] - 1))
+            if inst == "chord":  # tables must not stop the PWM LFO
+                widths = {reg(tick, voice)[1] for tick in range(t + 1, last)}
+                need(len(widths) > 20, voice, t, f"PWM stopped: {len(widths)} widths")
+
+    # Canon: voice 1 starts every note of voice 0 CANON_DELAY steps later.
+    onset = [[start for start, _, kind, _, _ in part if kind == "hard"] for part in score()]
+    heard = [[tick for tick in range(12, at[36]) if reg(tick, v)[2] == 0x09] for v in (0, 1)]
+    for v in (0, 1):
+        if heard[v] != [at[s] for s in onset[v] if s < 36]:
+            raise AssertionError(f"voice {v} onsets {heard[v]}")
+    if [at.index(x) - CANON_DELAY for x in heard[1]] != [at.index(x) for x in heard[0]
+                                                        if at.index(x) + CANON_DELAY < 36]:
+        raise AssertionError("canon is not a delayed copy")
+
+    # Real envelope of voice 2 (ENV3): silent before each restart, same start delay after.
+    env = {tick: row[1] for tick, row in rows.items()}
+    drums = [at[s] for s, _, kind, _, inst in score()[2] if kind == "hard" and inst in ("timpani", "abs")]
+    delays = set()
+    for t in drums:
+        need(env[t - 1] == 0, 2, t - 1, f"envelope {env[t - 1]} before the note")
+        delays.add(next(n for n in range(12) if env[t + n] > 200))
+    if len(delays) != 1 or max(delays) > 1:
+        raise AssertionError(f"late or uneven attacks (ADSR delay bug): {delays} ticks")
+    # Drawn swell: attack, hold while released, climb on from there.
+    a, b, c, d, e = (env[at[s] - 1] for s in (34, 36, 38, 40, 42))
+    if not (30 < a and a - 4 <= b <= a and c > b + 30 and c - 4 <= d <= c and e > d + 30):
+        raise AssertionError(f"swell envelope {(a, b, c, d, e)}")
+    return checked | {
+        "detune_cents": {k: [round(min(v), 1), round(max(v), 1)] for k, v in cents.items()},
+        "swell_env": [a, b, c, d, e],
+        "attack_delay_ticks": delays.pop(),
+    }
+
+
+def press_space(v: vd.Vice, song: int, tick_lo: int) -> None:
+    """Bounce, hold for over a second, release: must advance exactly one song."""
+    v.until("poll_space", cond=f"@cpu:${zp('TICK_LO'):04x} == ${tick_lo:02x}", timeout=20)
+    for level, frames in ((SPACE_DOWN, 1), (SPACE_UP, 1), (SPACE_DOWN, 60), (SPACE_UP, 10)):
+        v.joy(1, level)
+        v.step_frames(frames)
+    check_title(v, song)
+
+
+def check_title(v: vd.Vice, song: int) -> None:
+    # Until SPACE_UP is set, the simulated port holds all keys down, SHIFT+C= included,
+    # so boot may end up in the lowercase charset.
+    lines = str(v.screen_text()).upper().splitlines()
+    if TITLES[song] not in lines[12] or "PRESS SPACE" not in lines[13]:
+        raise AssertionError(f"expected song {TITLES[song]!r}, screen shows {lines[12:14]!r}")
+
+
+def call(v: vd.Vice, routine: str, a: int = 0) -> None:
+    """JSR to a routine from the main loop."""
+    v.until("main_loop")
+    pc, sp = v.symbols["main_loop"], v.regs()["SP"]
+    v.poke(0x0100 + sp - 1, [(pc - 1) & 0xFF, (pc - 1) >> 8])
+    v.set_reg(sp=sp - 2, a=a, pc=routine)
+    v.until("main_loop")
+
+
+def check_score_in_vice(prg: Path, lbl: Path) -> dict[str, object]:
+    # VICE only runs the SID (ENV3, OSC3) while it renders sound.
+    v = boot(prg, lbl, warp=False, sound=str(prg.with_name("score.wav")))
+    try:
+        tick_at, env_at = zp("TICK_LO"), zp("HW_ENV3")
+        read = lambda v, _: (  # noqa: E731
+            v.u16(tick_at), v.mem(0xD400, 25, bank="io"), v.u8(env_at))
+        rows = v.collect("irq_done", read, count=step_ticks()[-1] + 1, timeout=100)
+    finally:
+        v.quit()
+    # synth_tick latches ENV3 first, so each value belongs to the end of the tick before.
+    by_tick = {tick: (list(r), later[2]) for (tick, r, _), later in zip(rows, rows[1:])}
+    if sorted(by_tick) != list(range(min(by_tick), max(by_tick) + 1)) or min(by_tick) > 2:
+        raise AssertionError("ticks missing from the trace")
+    return check_score(by_tick)
+
+
+def check_attacks(prg: Path, lbl: Path) -> dict[str, object]:
+    """Hard restarts under load: ENV3 is silent before every note and starts at once."""
+    v = boot(prg, lbl, warp=False, sound=str(prg.with_name("attacks.wav")))
+    try:
+        press_space(v, 1, 100)
+        hr_at, env_at = zp("V_HR_STATE") + 2, zp("HW_ENV3")
+        rows = v.collect("irq_done", lambda v, _: (v.u8(hr_at), v.u8(env_at)),
+                         count=1600, timeout=100)
+    finally:
+        v.quit()
+    starts = [i for i, (state, _) in enumerate(rows) if state == 1 and 1 <= i < len(rows) - 12]
+    before = [rows[i][1] for i in starts]  # latched just before gate+test
+    delays = [next((n for n in range(12) if rows[i + 1 + n][1] > 180), 12) for i in starts]
+    result = {"notes": len(starts), "late": sum(d > 0 for d in delays), "max_env_before": max(before)}
+    if len(starts) < 60 or result["late"] or result["max_env_before"]:
+        raise AssertionError(f"hard restart: {result}")
+    return result
+
+
+def check_timing_and_nmi(prg: Path, lbl: Path) -> dict[str, object]:
+    result: dict[str, object] = {}
+    v = boot(prg, lbl, warp=False, sound=str(prg.with_name("timing.wav")))
+    try:
+        for song in (0, 1):
+            check_title(v, song)
+            # Song 0 repeats after ~1100 ticks, song 1 after 96.
+            tick = v.perf("synth_tick", count=1150 if song == 0 else 500, timeout=100)
+            period = v.perf("irq_200hz", "irq_200hz", count=200, timeout=60)
+            result[f"song{song}_synth_tick_max"] = tick.max
+            result[f"song{song}_irq_period"] = [period.min, period.max]
+            if tick.max >= 2000:
+                raise AssertionError(f"song {song}: synth_tick takes {tick.max} cycles")
+            if period.max > 4914 * 1.5:
+                raise AssertionError(f"song {song}: missed IRQ, period {period.max}")
+            press_space(v, 1 - song, (5, 250)[song])
+        v.keys(" ")  # the driver's KEYBOARD_FEED path
+        v.step_frames(10)
+        check_title(v, 1)
+        press_space(v, 0, 60)
+
+        # An NMI while FM is off must be harmless. RESTORE uses the same vector.
+        safe = v.symbols["nmi_safe"]
+        if v.u16(0xFFFA, bank="ram") != safe:
+            raise AssertionError("$FFFA does not point to nmi_safe")
+        v.until("main_loop")
+        v.poke(0xDD04, [0x00, 0x10], bank="io")
+        v.poke(0xDD0D, [0x81], bank="io")
+        v.poke(0xDD0E, [0x19], bank="io")  # one shot
+        v.until("nmi_safe", timeout=5)
+        v.until("irq_done", hits=20, timeout=5)
+
+        # Filter FM. Leaves CIA2 with an unacknowledged NMI from above: enable must cope.
+        depth = 96
+        call(v, "build_fmtab", a=depth)
+        table = list(v.mem(0xCF00, 256, bank="ram"))
+        if table != [i * depth >> 8 for i in range(256)]:
+            raise AssertionError("fmtab is wrong")
+        call(v, "enable_filter_fm")
+        cut = v.collect("nmi_safe", lambda v, _: v.mem(0xD415, 2, bank="io"), count=300, timeout=20)
+        if len({c[1] for c in cut}) < 20 or any(c[0] for c in cut):
+            raise AssertionError(f"FM does not own $D415/$D416: {cut[:20]}")
+        nmi = v.perf("nmi_filter_fm", "nmi_filter_fm", count=300, timeout=20)
+        result["fm_period_avg"] = round(nmi.avg, 1)
+        if abs(nmi.avg - 160) > 1:
+            raise AssertionError(f"FM NMI period {nmi.avg}")
+        base = v.collect("irq_done", lambda v, _: v.u8(zp("FM_BASE")), count=200, timeout=20)
+        if len(set(base)) < 10 or max(base) > 255 - depth:
+            raise AssertionError(f"FM_BASE does not follow the filter: {sorted(set(base))}")
+        fm_tick = v.perf("synth_tick", count=200, timeout=30)
+        fm_irq = v.perf("irq_200hz", "irq_200hz", count=100, timeout=30)
+        result["fm_synth_tick_max"], result["fm_irq_period_max"] = fm_tick.max, fm_irq.max
+        if fm_tick.max >= 3500 or fm_irq.max > 4914 * 1.5:
+            raise AssertionError("filter FM overloads the CPU")
+
+        # The next song must stop it.
+        press_space(v, 1, 100)
+        if v.u8(zp("FM_ACTIVE")) or v.u16(0xFFFA, bank="ram") != safe:
+            raise AssertionError("SPACE left filter FM on")
+        try:
+            v.until("nmi_safe", timeout=1)
+        except Exception:  # expected: no NMI any more
+            if v.is_running:
+                v.halt()
+            v.clear_all()
+        else:
+            raise AssertionError("CIA2 still sends NMIs")
+        v.until("irq_done", hits=20, timeout=5)
+    finally:
+        v.quit()
+    return result
 
 
 def record_and_analyze(
@@ -22,20 +361,10 @@ def record_and_analyze(
     png: Path | None = None,
     chip: int = 1,
     seconds: float = 6.0,
-    measure_perf: bool = False,
 ) -> dict[str, object]:
     """Launch headless VICE to record a WAV and analyze volume + spectral centroid."""
-    v = vd.Vice.launch(
-        headless=True,
-        warp=False,
-        sound=str(wav),
-        extra_args=("-sidmodel", str(chip)),
-    )
+    v = boot(prg, lbl, warp=False, sound=str(wav), extra_args=("-sidmodel", str(chip)))
     try:
-        v.load_symbols(str(lbl), clear=True)
-        v.autostart(str(prg))
-        v.until("main_loop", timeout=20)
-        perf = v.perf("synth_tick", count=16, timeout=20) if measure_perf else None
         v.run(seconds)
     finally:
         v.quit()
@@ -106,284 +435,49 @@ def record_and_analyze(
         "centroid_min": min(centroids) if centroids else None,
         "centroid_max": max(centroids) if centroids else None,
         "centroid_sample": centroids[:16],
-        "synth_tick_min": perf.min if perf else None,
-        "synth_tick_max": perf.max if perf else None,
-        "synth_tick_avg": round(perf.avg, 1) if perf else None,
     }
 
 
-def check_percussion_wavetables(source: Path) -> None:
-    """Reject Noise combined with another waveform in Patch 7's wavetable controls."""
-    text = (source / "lab_polymod.inc").read_text()
-    tables = ("kick_wt", "bongo_wt", "snare_wt", "hat_wt", "cow_lo_wt", "cow_hi_wt")
-    for table in tables:
-        match = re.search(rf"^{table}:\n((?:\s+\.byte[^\n]*\n)+)", text, re.MULTILINE)
-        if match is None:
-            raise RuntimeError(f"missing Patch 7 wavetable: {table}")
-        values = [
-            int(value, 16)
-            for value in re.findall(r"\$([0-9a-fA-F]{2})", match.group(1))
-        ]
-        for wave in values[::2]:
-            if wave & 0x80 and wave & 0x70:
-                raise RuntimeError(
-                    f"illegal combined Noise control ${wave:02x} in {table}"
-                )
-
-
-def run_lab(
-    output: Path,
-    seconds: float = 6.0,
-    patches: tuple[int, ...] = (1, 2, 3, 4),
-) -> bool:
-    source = Path(__file__).resolve().parent
-    if 7 in patches:
-        check_percussion_wavetables(source)
-    output.mkdir(parents=True, exist_ok=True)
-    passed = True
-    summary: list[dict[str, object]] = []
-    binaries: dict[str, str] = {}
-
-    for patch in patches:
-        prg = output / f"patch{patch}.prg"
-        lbl = output / f"patch{patch}.lbl"
-        subprocess.run(
-            [
-                "cl65",
-                "-g",
-                "-t",
-                "c64",
-                "-C",
-                "c64-asm.cfg",
-                "-u",
-                "__EXEHDR__",
-                "-Wa",
-                f"-D,PATCH={patch}",
-                "-Ln",
-                str(lbl),
-                "-o",
-                str(prg),
-                "peek_a_sid.s",
-            ],
-            cwd=source,
-            check=True,
-        )
-        binaries[str(prg)] = hashlib.sha256(prg.read_bytes()).hexdigest()
-
-        for chip in (1, 0):
-            chip_name = "8580" if chip else "6581"
-            result = record_and_analyze(
-                prg,
-                lbl,
-                output / f"patch{patch}-{chip_name}.wav",
-                output / f"patch{patch}-{chip_name}.png",
-                chip,
-                seconds,
-                measure_perf=True,
-            )
-            result["patch"] = patch
-            result["centroid_range"] = (
-                result["centroid_max"] - result["centroid_min"]
-                if result["centroid_max"] is not None and result["centroid_min"] is not None
-                else None
-            )
-            result["passed"] = (
-                result["mean_db"] is not None
-                and result["mean_db"] > -30.0
-                and result["max_db"] is not None
-                and result["max_db"] < 0
-                and result["synth_tick_max"] is not None
-                and result["synth_tick_max"] < 2000
-                and result["centroid_range"] is not None
-                and result["centroid_range"] > 0
-            )
-            passed &= bool(result["passed"])
-            summary.append(result)
-            print(json.dumps(result, sort_keys=True))
-
-    if len(set(binaries.values())) != len(patches):
-        raise RuntimeError("PATCH selection failed: selected PRGs do not have distinct hashes")
-
-    (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    return passed
-
-
-PAL_HZ = 985248
-# VICE's "Joyport I/O simulation" device drives $DC01 with raw, active-low levels.
-# Port 1 fire shares bit 4 with SPACE, so it exercises the real CIA1 keyboard path.
-SPACE_UP, SPACE_DOWN = 0x1F, 0x0F
-
-
-def measure_volume(wav: Path, start: float, seconds: float) -> tuple[float, float]:
-    """Return (mean dB, max dB) of one section of a WAV."""
-    log = subprocess.run(
-        ["ffmpeg", "-hide_banner", "-ss", f"{start:.3f}", "-t", f"{seconds:.3f}",
-         "-i", str(wav), "-af", "volumedetect", "-f", "null", "-"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stderr
-    levels = [re.search(rf"{name}_volume:\s*(-?[\d.]+)\s*dB", log) for name in ("mean", "max")]
-    if None in levels:
-        raise RuntimeError(f"no volume measured in {wav} at {start:.3f} s")
-    return float(levels[0].group(1)), float(levels[1].group(1))
-
-
-def verify_switcher(output: Path, chip: int = 1) -> bool:
-    """Build PATCH=0 and verify every SPACE-driven patch change in headless VICE."""
-    source = Path(__file__).resolve().parent
-    output.mkdir(parents=True, exist_ok=True)
-    prg = output / "peek_a_sid.prg"
-    lbl = output / "peek_a_sid.lbl"
-    wav = output / f"switcher-{'8580' if chip else '6581'}.wav"
-    subprocess.run(
-        ["cl65", "-g", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
-         "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
-        cwd=source,
-        check=True,
-    )
-
-    expected = (
-        "1: MOOG OBERHEIM UNISON",
-        "2: ODYSSEY VCS3 S+H",
-        "3: NOTCH PHASER PAD",
-        "4: 303 ACID 6581 DRIVE",
-        "5: PROPHET POLYMOD",
-        "6: RINGMOD GLASS BELLS",
-        "7: ANALOG DRUM LAB",
-    )
-    rows: list[dict[str, object]] = []
-    v = vd.Vice.launch(
-        headless=True,
-        warp=False,
-        sound=str(wav),
-        extra_args=("-sidmodel", str(chip), "-controlport1device", "37"),
-    )
-
-    def check_title(index: int, when: str) -> None:
-        # Until SPACE_UP is set, the simulated port holds all keys down, SHIFT+C= included,
-        # so boot may end up in the lowercase charset.
-        lines = str(v.screen_text()).upper().splitlines()
-        if expected[index % 7] not in lines[12] or "PRESS SPACE FOR NEXT PATCH" not in lines[13]:
-            raise RuntimeError(f"{when}: expected {expected[index % 7]!r}, got {lines[12:14]!r}")
-
-    def press(index: int, phase: int) -> None:
-        """Bounce, hold for over a second, release: must advance exactly one patch."""
-        v.until("poll_space", cond=f"@cpu:$0020 == ${phase:02x}", timeout=20)
-        v.joy(1, SPACE_DOWN)
-        v.step_frames(1)
-        v.joy(1, SPACE_UP)
-        v.step_frames(1)
-        v.joy(1, SPACE_DOWN)
-        v.step_frames(60)
-        check_title(index + 1, "while held")
-        v.joy(1, SPACE_UP)
-        v.step_frames(10)
-        check_title(index + 1, "after release")
-
-    try:
-        v.joy(1, SPACE_UP)
-        v.load_symbols(str(lbl), clear=True)
-        v.autostart(str(prg))
-        v.until("main_loop", timeout=20)
-        for index in range(8):
-            check_title(index, "before measuring")
-            begin = v._cpu_cycle()
-            # 250 ticks cover at least one note step of every patch.
-            tick = v.perf("synth_tick", count=250, timeout=60)
-            period = v.perf("irq_200hz", "irq_200hz", count=50, timeout=60)
-            rows.append({
-                "title": expected[index % 7],
-                "start": begin / PAL_HZ,
-                "seconds": (v._cpu_cycle() - begin) / PAL_HZ,
-                "synth_tick_max": tick.max,
-                "irq_period_min": period.min,
-                "irq_period_max": period.max,
-            })
-            if index < 7:
-                # Include tick phases just after a TICK_LO wrap (0..19).
-                press(index, (100, 5, 200, 10, 18, 0, 30)[index])
-        # The driver's KEYBOARD_FEED path must work too.
-        v.keys(" ")
-        v.step_frames(10)
-        check_title(8, "after keys(' ')")
-        end = v._cpu_cycle() / PAL_HZ
-    finally:
-        v.quit()
-
-    # Autostart boots in warp, which is not recorded: align the WAV by its end instead.
-    probe = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(wav)],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    offset = float(probe.stdout) - end
-    for row in rows:
-        row["start"] += offset
-        row["mean_db"], row["max_db"] = measure_volume(wav, row["start"], row["seconds"])
-        row["passed"] = (
-            row["synth_tick_max"] < 2000
-            and row["irq_period_max"] < 4914 * 1.5  # a missed IRQ doubles the period
-            and row["mean_db"] > -35.0
-            and row["max_db"] < 0
-        )
-        print(json.dumps(row, sort_keys=True))
-    passed = all(row["passed"] for row in rows)
-    (output / f"{wav.stem}.json").write_text(json.dumps(rows, indent=2) + "\n")
-    print(f"switcher {'8580' if chip else '6581'}: {'passed' if passed else 'FAILED'}")
-    return passed
-
-
 def main() -> None:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("prg", type=Path, nargs="?")
-    ap.add_argument("lbl", type=Path, nargs="?")
-    ap.add_argument("--wav", type=Path)
-    ap.add_argument("--png", type=Path, default=None)
-    ap.add_argument("--chip", type=int, default=1, help="0=6581, 1=8580")
-    ap.add_argument("--seconds", type=float, default=6.0)
-    ap.add_argument(
-        "--lab",
-        action="store_true",
-        help="build and record all four patches on both chips into --out",
-    )
-    ap.add_argument(
-        "--lab-polymod",
-        action="store_true",
-        help="build and record Patches 5, 6, and 7 on both chips",
-    )
-    ap.add_argument(
-        "--patches",
-        nargs="+",
-        type=int,
-        choices=range(1, 8),
-        help="build and record selected patches on both chips",
-    )
-    ap.add_argument(
-        "--switcher",
-        action="store_true",
-        help="verify the default PATCH=0 SPACE-bar patch switcher",
-    )
-    ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid_lab"))
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid"))
+    ap.add_argument("--seconds", type=float, default=7.0, help="length of the recordings")
+    ap.add_argument("--only", nargs="+", metavar="CHECK", help="score attacks timing 8580 6581")
     args = ap.parse_args()
+    prg, lbl = build(args.out)
 
-    if args.lab:
-        raise SystemExit(0 if run_lab(args.out, args.seconds) else 1)
-    if args.lab_polymod:
-        raise SystemExit(0 if run_lab(args.out, args.seconds, (5, 6, 7)) else 1)
-    if args.patches:
-        raise SystemExit(0 if run_lab(args.out, args.seconds, tuple(args.patches)) else 1)
-    if args.switcher:
-        raise SystemExit(0 if verify_switcher(args.out, args.chip) else 1)
-    if args.prg is None or args.lbl is None or args.wav is None:
-        ap.error("prg, lbl, and --wav are required unless --lab is used")
+    def record(chip: int) -> dict[str, object]:
+        name = "8580" if chip else "6581"
+        r = record_and_analyze(prg, lbl, args.out / f"{name}.wav", args.out / f"{name}.png",
+                               chip, args.seconds)
+        if not (r["mean_db"] > -30 and r["max_db"] < 0 and r["centroid_max"] > r["centroid_min"]):
+            raise AssertionError(f"recording {r}")
+        return r
 
-    res = record_and_analyze(
-        args.prg, args.lbl, args.wav, args.png, args.chip, args.seconds
-    )
-    for k, val in res.items():
-        print(f"{k}: {val}")
+    checks = {
+        "score": lambda: check_score_in_vice(prg, lbl),
+        "attacks": lambda: check_attacks(prg, lbl),
+        "timing": lambda: check_timing_and_nmi(prg, lbl),
+        "8580": lambda: record(1),
+        "6581": lambda: record(0),
+    }
+
+    if args.only:
+        checks = {name: checks[name] for name in args.only}
+
+    def run(job: tuple[int, str]) -> tuple[str, bool, object]:
+        index, name = job
+        time.sleep(4 * index)  # VICE instances share one autostart disk image
+        try:
+            return name, True, checks[name]()
+        except Exception as error:  # report all checks, not only the first failure
+            return name, False, f"{type(error).__name__}: {error}"
+
+    with ThreadPoolExecutor(len(checks)) as pool:
+        results = list(pool.map(run, enumerate(checks)))
+    for name, ok, detail in results:
+        print(f"{'ok    ' if ok else 'FAILED'} {name}: {json.dumps(detail)}")
+    raise SystemExit(0 if all(ok for _, ok, _ in results) else 1)
 
 
 if __name__ == "__main__":
