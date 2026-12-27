@@ -75,7 +75,6 @@ Inside `51..247`, badlines stall the CPU until `CYC=55` (too late for `STX $D016
   - After line `145` (runs on `146`, `&7=2`): `$D011 = $19` (`YSCROLL=1`, skips `147..151`)
   - After line `151` (runs on `152`, `&7=0`): `$D011 = $1F` (`YSCROLL=7`, skips `152..157`)
   - After line `157` (runs on `158`, `&7=6`): `$D011 = $1B` (`YSCROLL=3`, restores cleanly)
-- Note: [open_borders.s](../assets/examples/open-borders/open_borders.s) enters `open_lines` at `(140, 52)` (writes `$C0` at cyc `55`, `$C8` at cyc `59`) and stays locked at `CYC=52` on every line `140..162`.
 
 ## 5. Right-Border Sprite Quirks (PAL 6569, Verified Live in `x64sc`)
 
@@ -97,10 +96,11 @@ Two distinct effects occur as sprites approach the right border (`Bauer §3.6.3`
 Implemented and verified in [open_borders.s](../assets/examples/open-borders/open_borders.s) (CYC-locked on every line `L020..L283`):
 - **Sideborders with active sprites:** `STX/STA $D016` blocks on Sprites `0–1`. Instead, execute **`DEC $D016` (`$C8→$C7`) at `CYC=050`**: it writes `$C7` at `55` and opens the right border. With the right border open the left one never closes, so the restore to `$C8` (`STX $D016`) may land anywhere before the next `DEC`.
 - **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**, phased so it reads `31` at the sync point on a line without sprites. Then `lda $dc04; eor #$1f; lsr; bcc @even` (`bcc`, **not** `bcs`, gives exact monotonic 1-cycle parity!) yields the cycles to skip in a NOP slide. Set the phase without moving code: start the timer from a different first value, then write `62` to the latch.
-- **Cycle budget:** the loop with one `$D011` and one `$D021` write per line absorbs at most `13` stolen cycles (two separate sprites cost `10`; all 8 cost more and overrun the slide). Keep the loop in one page, since a branch that crosses a page costs an extra cycle.
+- **Cycle budget:** unroll the loop (one code block per line). Border, `$D021` and sync then absorb `13` stolen cycles and leave `9` free per line, plus `6` where `$D011` does not change. Work placed there must take a constant time: no page-crossing indexed reads.
+- **Branches in timed code must not cross a page** (1 extra cycle): `jmp` to the next page when a line block does not fit.
 - **Badline suppression across `48..247`:** toggle `$D011` between `$1F` (`YSCROLL=7`) and `$1A` (`YSCROLL=2`) only when `(L+1) & 7` is `0` or `4` (matches neither old nor new `YSCROLL`).
 - **Vblank ghost-sprite wraparound:** because the VIC-II Y-comparator only checks the lower 8 bits of `RASTER`, sprites at **`Y = 35..55`** also trigger at `LIN = 291..311` and wrap through vblank into `LIN = 0..19`, stealing DMA cycles from `irq1`/`irq2`. Fix: clear `$D015 = $00` in `after_open` and restore `$D015 = $FF` in `irq2` (after starting CIA1 Timer A at its fixed cycle phase).
-- **Loop-exit symmetry:** when adding a tail loop past `255` lines (`L275..L283`), match branch cycles exactly (`dey; beq tail_go; jmp open_loop; tail_go: ldy #9` = `7` cyc on both paths) to avoid a 1-cycle bump at line `275`.
+- **First frame:** acknowledge `$D019` and clear `$D015` before `cli`. A raster interrupt latched earlier starts `irq1` on a random line, and the first frame runs unstabilized.
 
 ## 7. Full-Width Raster Bars Behind Sprites
 
@@ -108,7 +108,14 @@ With all borders open, `$D021` colors the whole line. Implemented in [open_borde
 - **Write position:** `DEC $D016` at `CYC=050`, `STX $D016`, then `STA $D021` (writes at cyc `0` of the next line, later with sprite DMA). Writing at cyc `59` is too early: the last 8 px show the next color plus a grey dot on the 8565.
 - **No erase pass:** draw each bar into a 256-byte line buffer with backdrop-colored padding on both sides, at least as wide as its largest move per frame. The padding erases the old position and outlines overlapping bars.
 - **3D order:** for bars trailing each other on a sine, draw the leader first in one half of the screen and last in the other. Flip when the middle bar is at the center, where neighbours do not overlap.
-- **Vblank budget:** 8 sprites + 5 bars finish at line `10`, before `irq1` at line `14`. Check with `v.collect("vblank_done", ("LIN", "CYC"))`.
+- **Vblank budget:** `v.perf("after_open", "vblank_done", count=400, top=8)`. Move table lookups into free kernel slots when it runs out.
+
+### Sprite text in the bottom border
+
+- Reuse all 8 sprites below the last flying one: rewrite X, pointers and Y on lines without sprite DMA. Sprite Y is 8 bits, so line `259` is `Y = 3`: disable sprites in vblank or they show up at the top.
+- With 8 sprites on a line, DMA holds the CPU from cyc `56` to `10`. That is constant, so no sync is needed, but `$D021` can no longer change in blanking: keep the background solid and color the text through `$D025`.
+- Seamless scroll: X-expanded letters `54` px apart cover the visible `384` px plus one letter. Assign sprites left to right (`spr0` leftmost), which keeps `spr0`/`spr1` away from the right edge. Left of the screen, X continues from `503` downwards.
+- For `X >= 356` the garbage row (section 5) uses `$D026`: set it to the background color until the first row has passed.
 
 ## 8. 1-Turn Verification (`vice_driver`)
 
@@ -116,7 +123,7 @@ With all borders open, `$D021` colors the whole line. Implemented in [open_borde
 with v.paused():
     v.reload(build_cmd, "/tmp/p.prg", symbols="/tmp/p.lbl", run_at="start")
     print(v.collect(["open_lines", "after_open"], ("sym", "LIN", "CYC"), count=8))
-    print(v.raster_map())  # expect L140-L160 L=blue,yellow ... R=blue (zero red lines)
+    print(v.raster_map())  # expect no line where only L or R shows the border color
 ```
 
 Expect identical `('open_lines', 140, 53)` every frame (or `[8x (140, 53)]` with a single-location `collect()`). If off by `Δ` cycles, adjust pre-`open_lines` delay by `53 - actual_cyc` (`bit $ea` = 3 cyc for odd deltas); use `v.trace(8)` to spot badline (`+45`) or DMA (`+7`) stalls.

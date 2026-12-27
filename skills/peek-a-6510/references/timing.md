@@ -21,12 +21,13 @@ Verified live on `x64sc` (PAL). Worked example: [open_borders.s](../assets/examp
 `v.always(loc, cond, frames)` checks every execution at full speed and stops at the first violation.
 
 ```python
-v.always(["open_loop", "tail_loop"], "CY == $32", frames=4000)   # raster code stays locked
+v.always("kernel", "(CY == $32) && (RL == $14)", frames=4000)    # raster code starts on time
 v.always("update", "RL >= $11c", frames=500)                     # never starts before line 284
 ```
 
 - Conditions use VICE registers (`A X Y SP RL CY`) and hex values. Parenthesize: `(A < $08) && (X != $00)`.
 - It fails if `loc` is never reached, so a wrong label cannot pass.
+- Unrolled code has too many labels to list: compare the cycle counts of its instructions in `v.history()` instead.
 - On failure the target is paused at the violation: use `v.history(20)`, or `v.bisect()` for bad memory state.
 
 ## 3. What timing checks miss
