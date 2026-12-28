@@ -141,13 +141,9 @@ Measured on multicolor pictures by pixel artists:
 
 No step knows what it draws: the pattern does not follow a cheek or hair. Fix details by editing `.pixels`, or redraw the main subject: [image-redraw.md](./image-redraw.md).
 
-## 5. Source images
+## 5. New pixel art
 
-Conversion rewards simple pictures. For an image generator, ask for a painting, not for "C64 pixel art", which gives a false pixel grid and wrong colors:
-
-> Dramatic close-up portrait, single hard key light, colored rim light, solid black background, flat hard-edged shades, few hues, no fine texture, 16:10.
-
-Make several, convert all, choose on a sheet. Use your own or public-domain pictures as references. Competitions have rules about AI: tell the user to check them.
+Nano Banana, Google's image model, can draw new C64 pixel art that needs no conversion: [image-nano-banana.md](./image-nano-banana.md).
 
 ## 6. Other modes
 

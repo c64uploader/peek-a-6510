@@ -134,6 +134,6 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 ## 6. References
 
-Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [vice-recording.md](./references/vice-recording.md). Pictures from PNG or JPEG: [image.md](./references/image.md). A photo with a main subject that must be sharp: [image-redraw.md](./references/image-redraw.md). Graphics modes, bad lines, FLI, sprites: [vic.md](./references/vic.md).
+Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [vice-recording.md](./references/vice-recording.md). Pictures from PNG or JPEG: [image.md](./references/image.md). A photo with a main subject that must be sharp: [image-redraw.md](./references/image-redraw.md). New pictures and logos drawn by Nano Banana (Google Gemini): [image-nano-banana.md](./references/image-nano-banana.md). Graphics modes, bad lines, FLI, sprites: [vic.md](./references/vic.md).
 
 Check [references/](./references/) for topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.

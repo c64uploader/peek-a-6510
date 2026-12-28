@@ -16,6 +16,8 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
   - `peek6510.image` turns images into C64 bitmaps.
 - [`references/`](skills/peek-a-6510/references/): guides to the package and the C64 hardware.
 
+The skill can also generate new C64 pixel art with Google's Nano Banana image model: [examples and how it works](https://peek-a-6510-pixel-art.tsaarni.pages.dev).
+
 ## Examples
 
 You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.sourceforge.io/) to run them (macOS: `brew install cc65 vice`).
