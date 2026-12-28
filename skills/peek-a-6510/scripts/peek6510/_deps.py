@@ -8,6 +8,7 @@ from importlib.util import find_spec
 VENV = "peek-a-6510"
 # Extra in pyproject.toml -> {import name: requirement}.
 REQUIREMENTS = {
+    "image": {"numpy": "numpy>=2", "PIL": "pillow>=11"},
     "sound": {"numpy": "numpy>=2"},
     "residfp": {"pyresidfp": "pyresidfp"},
 }

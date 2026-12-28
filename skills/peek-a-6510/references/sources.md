@@ -9,6 +9,9 @@ Topic guides cite these short keys, e.g. `Bauer §3.8.1`.
   - Mirror: <https://www.zimmers.net/cbmpics/cbm/c64/vic-ii.txt>
   - Authoritative for: PAL 6569 / NTSC 6567 raster timing, badlines, graphics modes, FLD, border flip-flops, and sprite DMA/display evaluation (§3.8.1).
 
+- **`NUFLIX`** — Patai Gergely, how NUFLI and NUFLIX pictures work: FLI, sprite underlays, cycle budget. <https://cobbpg.github.io/articles/nuflix.html>
+- **`pagetable`** — *C64 colors*: brightness levels and which colors blend well. <https://www.pagetable.com/c64ref/colors/>
+
 ## SID (Sound)
 
 - **`Triad`** — *A SID player routine*: hard restart and why it needs two frames. <https://df.lth.se/~triad/krad/sidmidi.html>

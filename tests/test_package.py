@@ -32,9 +32,10 @@ def test_vice_needs_only_the_standard_library() -> None:
     assert done.stdout.strip() == vice.Vice.__name__, done.stderr
 
 
-def test_missing_packages_say_what_to_install() -> None:
-    done = python("from peek6510 import sound")
-    assert 'pip install "peek-a-6510[sound]"' in done.stderr
+@pytest.mark.parametrize("module", ["image", "sound"])
+def test_missing_packages_say_what_to_install(module: str) -> None:
+    done = python(f"from peek6510 import {module}")
+    assert f'pip install "peek-a-6510[{module}]"' in done.stderr
 
 
 def test_sound_engine_is_loaded_when_used(monkeypatch: pytest.MonkeyPatch) -> None:

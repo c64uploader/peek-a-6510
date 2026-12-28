@@ -21,6 +21,7 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 - [`scripts/peek6510/`](skills/peek-a-6510/scripts/peek6510/) is the Python package, for the skill and for your own programs:
   - `peek6510.vice` runs and debugs programs through the VICE binary monitor.
   - `peek6510.sound` turns recorded SID register writes into sound, for fast sound analysis.
+  - `peek6510.image` converts images to C64 bitmaps, with pluggable dithering that imitates scene artists.
 - [`references/`](skills/peek-a-6510/references/) contains focused C64 hardware guidance.
 - [`assets/examples/`](skills/peek-a-6510/assets/examples/) contains buildable 6502 assembly examples.
 - [`tests/`](tests/) contains unit and integration tests.
@@ -47,17 +48,16 @@ The `.prg` also runs on real hardware. `hello` and `peek-a-sid` build the same w
 ## Use as a library
 
 ```bash
-pip install "peek-a-6510[sound,residfp] @ git+https://github.com/tsaarni/peek-a-6510"
+pip install "peek-a-6510[image,sound,residfp] @ git+https://github.com/tsaarni/peek-a-6510"
 ```
 
 ```python
-from peek6510 import vice
+from peek6510 import image
 
-v = vice.Vice.launch()
-v.autostart("hello.prg")
+image.convert(image.tone(image.load("face.png"))).save("face.prg")
 ```
 
-`peek6510.vice` has no dependencies. The extra `sound` adds numpy. `residfp` adds the default sound engine (GPL), which is loaded only when used.
+`peek6510.vice` has no dependencies. The extras `image` and `sound` add numpy and Pillow. `residfp` adds the default sound engine (GPL), which is loaded only when used.
 
 ## Development
 

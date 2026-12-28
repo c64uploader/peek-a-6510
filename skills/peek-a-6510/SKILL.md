@@ -1,6 +1,6 @@
 ---
 name: peek-a-6510
-description: "Build, run, inspect, and debug Commodore 64 software in VICE (x64sc). Use for 6510 assembly, raster and VIC-II effects, cycle-accurate debugging, screenshots, or C64 hardware inspection."
+description: "Build, run, inspect, and debug Commodore 64 software in VICE (x64sc). Use for 6510 assembly, raster and VIC-II effects, cycle-accurate debugging, screenshots, converting images to C64 graphics, or C64 hardware inspection."
 license: Apache-2.0
 ---
 
@@ -14,8 +14,9 @@ One Python package, [scripts/peek6510](./scripts/peek6510/), has a module per su
 |---|---|---|
 | `peek6510.vice` | run, inspect and debug programs in VICE | this file |
 | `peek6510.sound` | SID register logs to sound, measurements, scores | [sound.md](./references/sound.md) |
+| `peek6510.image` | PNG or JPEG to C64 bitmaps | [images.md](./references/images.md) |
 
-`sound` installs its packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.
+`sound` and `image` install their packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.
 If `import_file` says `No such file` for the folder, update pysess: `uv tool upgrade pysess`.
 
 ## 1. Start & connect
@@ -133,6 +134,6 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 ## 6. References
 
-Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [recording.md](./references/recording.md).
+Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [recording.md](./references/recording.md). Pictures from PNG or JPEG: [images.md](./references/images.md). Graphics modes, bad lines, FLI, sprites: [graphics.md](./references/graphics.md).
 
 Check [references/](./references/) for topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.
