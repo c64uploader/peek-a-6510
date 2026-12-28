@@ -1,19 +1,27 @@
-"""Turn a PNG or JPEG into a C64 multicolor bitmap that looks drawn, not converted.
+"""Turn an image into a C64 multicolor bitmap with a look: steps joined by `|`.
 
-    picture = convert(tone(load("face.png")), Seams(row=0.7))
-    picture.save("face.prg")
+    look = tone(saturation=2.5) | checker
+    look("face.png").save("face.prg")
 
-The dithering algorithm is any callable with the signature of `Method`.
-Guide, parameters and how to write a method: references/images.md.
+A step is a function that gets an `Art` and returns a new image, mask or pixels:
+
+    @step
+    def darker(art, amount=0.2):
+        return art.image * [1 - amount, 1, 1]
+
+This module has the framework and the basic steps `tone`, `checker` and `ramps`. Guide:
+references/image.md.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Mapping
+import functools
+import inspect
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 from pathlib import Path
-from typing import Protocol
+from typing import Any
 
 from ._deps import require
 
@@ -32,13 +40,9 @@ PALETTE = np.frombuffer(
     np.uint8,
 ).reshape(16, 3)
 
-Box = tuple[int, int, int, int]  # x0, y0, x1, y1 in 160x200 pixels; x1 and y1 are outside
-
 _SETS = np.array(list(combinations(range(16), 4)))  # every choice of 4 colors for a cell
 _PAIRS = np.array(list(combinations(range(16), 2)))
 
-
-# --- Color -----------------------------------------------------------------------------------
 
 _LMS = np.array(
     [
@@ -72,7 +76,7 @@ def to_light(oklab: np.ndarray) -> np.ndarray:
     return (oklab @ np.linalg.inv(_LAB).T) ** 3 @ np.linalg.inv(_LMS).T
 
 
-# --- Source image ----------------------------------------------------------------------------
+COLORS = to_oklab(PALETTE)  # 16x3
 
 
 def load(path: str | Path, focus: tuple[float, float] = (0.5, 0.5)) -> np.ndarray:
@@ -116,121 +120,58 @@ def smooth(image: np.ndarray, edge: float = 0.07) -> np.ndarray:
     return total / weight[..., None]
 
 
-def tone(
-    image: np.ndarray,
-    saturation: float = 2.0,
-    contrast: float = 0.8,
-    texture: float = 0.8,
-    black: float = 0.12,
-    gamma: float = 1.12,
-) -> np.ndarray:
-    """Exaggerate like an artist. Stretches brightness to the full range first.
-
-    `texture`: how much fine detail stays, 0..1. `contrast`: local contrast that models shapes.
-    `black`: everything darker becomes solid black. `gamma`: above 1 darkens the middle.
-    """
-    out = image.copy()
-    lo, hi = np.percentile(out[..., 0], [2, 99.5])
-    out[..., 0] = np.clip((out[..., 0] - lo) / max(hi - lo, 1e-6), 0, 1)
-    base = smooth(out)
-    out = base + texture * (out - base)
-    bright = out[..., 0] + contrast * (out[..., 0] - blur(out[..., 0], 3))
-    out[..., 0] = np.clip((bright - black) / (1 - black), 0, 1) ** gamma
-    out[..., 1:] *= saturation
-    return out
-
-
-# --- What the hardware allows ----------------------------------------------------------------
-
-
 def _cells(a: np.ndarray) -> np.ndarray:
     """200x160xN to 1000 cells x 32 pixels x N."""
     return a.reshape(25, 8, 40, 4, -1).transpose(0, 2, 1, 3, 4).reshape(1000, 32, -1)
 
 
-@dataclass(frozen=True)
-class Limits:
-    """The color rules for a method: 4 colors per 4x8 cell, one of them the same everywhere."""
+def _score_sets(cost: np.ndarray) -> np.ndarray:
+    """Error of every cell with every set of 4 colors (1000x1820), if each pixel takes the best
+    pair of the set. `cost`: 200x160x120, by `_PAIRS`.
 
-    allowed: np.ndarray  # 200x160x16 bool: colors the caller lets each pixel have
-    background: int | None = None  # the shared color, or None to pick the best
-
-    def colors(self, scores: np.ndarray) -> np.ndarray:
-        """Pick the best 4 colors per cell. `scores`: 1000 cells x 1820 sets, lower is better,
-        sets in the order of `itertools.combinations(range(16), 4)`.
-        Returns 200x160x16 bool: the colors each pixel can use."""
-        having = {b: np.flatnonzero(np.equal(_SETS, b).any(1)) for b in range(16)}
-        if self.background is None:
-            b = min(having, key=lambda b: scores[:, having[b]].min(1).sum())
-        else:
-            b = self.background
-        chosen = _SETS[having[b][scores[:, having[b]].argmin(1)]]
-        usable = np.zeros((1000, 16), bool)
-        usable[np.arange(1000)[:, None], chosen] = True
-        return usable.reshape(25, 40, 16).repeat(8, 0).repeat(4, 1) & self.allowed
-
-    def fit(self, cost: np.ndarray) -> np.ndarray:
-        """`colors()` for a cost per pixel and color (200x160x16): tries all 1820 sets."""
-        # A large finite cost, so that a cell without a perfect set still gets its least bad one.
-        cells = _cells(np.where(self.allowed, cost, 1e3))
-        return self.colors(np.stack([cells[:, :, s].min(-1).sum(1) for s in _SETS], 1))
+    Sets that share 3 colors share most of the work. That is 8 times faster than one by one."""
+    by_pair = np.ascontiguousarray(_cells(cost).transpose(2, 0, 1), np.float32)
+    pair = {(int(a), int(b)): c for (a, b), c in zip(_PAIRS, by_pair, strict=True)}
+    out = np.empty((len(_SETS), 1000), np.float32)
+    best3, best4 = np.empty_like(by_pair[0]), np.empty_like(by_pair[0])
+    n = 0
+    for i, j, k in combinations(range(16), 3):  # the order of _SETS
+        np.minimum(pair[i, j], pair[i, k], out=best3)
+        np.minimum(best3, pair[j, k], out=best3)
+        for m in range(k + 1, 16):
+            np.minimum(best3, pair[i, m], out=best4)
+            np.minimum(best4, pair[j, m], out=best4)
+            np.minimum(best4, pair[k, m], out=best4)
+            best4.sum(1, out=out[n])
+            n += 1
+    return out.T
 
 
-def distance(image: np.ndarray, palette: np.ndarray, chroma: float = 2.0) -> np.ndarray:
+def cell_colors(cost: np.ndarray) -> np.ndarray:
+    """The colors that every pixel may use: 200x160x16 bool.
+
+    `cost` says how bad each color is for each pixel (200x160x16), such as from `distance`. A 4x8
+    cell can have 4 colors, one of them the same everywhere. This tries all 1820 sets per cell."""
+    cost = np.minimum(cost, 1e3).astype(np.float32)
+    a, b = _PAIRS.T
+    scores = _score_sets(np.minimum(cost[..., a], cost[..., b]))
+    having = [np.flatnonzero(np.equal(_SETS, c).any(1)) for c in range(16)]
+    shared = min(having, key=lambda sets: scores[:, sets].min(1).sum())
+    chosen = _SETS[shared[scores[:, shared].argmin(1)]]
+    usable = np.zeros((1000, 16), bool)
+    usable[np.arange(1000)[:, None], chosen] = True
+    return usable.reshape(25, 40, 16).repeat(8, 0).repeat(4, 1)
+
+
+def distance(image: np.ndarray, chroma: float = 2.0) -> np.ndarray:
     """Squared difference of every pixel to every color. `chroma` is the weight of hue."""
-    return ((image[..., None, :] - palette) ** 2 * [1, chroma, chroma]).sum(-1)
+    return ((image[..., None, :] - COLORS) ** 2 * [1, chroma, chroma]).sum(-1)
 
 
-def nearest(cost: np.ndarray, usable: np.ndarray) -> np.ndarray:
-    """The cheapest usable color of each pixel."""
+def nearest(cost: np.ndarray, usable: np.ndarray | None = None) -> np.ndarray:
+    """The cheapest color of each pixel, by default of those from `cell_colors(cost)`."""
+    usable = cell_colors(cost) if usable is None else usable
     return np.where(usable, cost, np.inf).argmin(-1)
-
-
-# --- Methods ---------------------------------------------------------------------------------
-
-
-class Method(Protocol):
-    """A dithering algorithm: any callable from an image to 200x160 color numbers.
-
-    `image` is 200x160x3 Oklab, `palette` 16x3 Oklab. `limits.fit()` finds colors that the
-    hardware can show. Parameters are up to the method; the ones here are dataclass fields."""
-
-    def __call__(self, image: np.ndarray, palette: np.ndarray, limits: Limits) -> np.ndarray: ...
-
-
-@dataclass(frozen=True)
-class Seams:
-    """Flat shades with interlocked seams, the way scene artists shade.
-
-    Rows (or a checkerboard) nudge the brightness up and down before each pixel snaps to a color.
-    Only pixels near the border of two shades change, so pattern appears only there.
-    """
-
-    row: float = 0.35  # 0 = checkerboard seams, 1 = horizontal teeth
-    teeth: float = 3.0  # length of the teeth in pixels
-    wobble: float = 0.7  # how irregular the teeth are, 0..1
-    limits: tuple[float, float] = (0.015, 0.11)  # smallest and largest nudge in brightness
-    chroma: float = 2.0  # weight of hue against brightness
-    clean: int = 2  # passes that remove stray pixels
-    seed: int = 64
-
-    def __call__(self, image: np.ndarray, palette: np.ndarray, limits: Limits) -> np.ndarray:
-        y, x = np.indices((HEIGHT, WIDTH))
-        side = self.row * np.where(y % 2, 1, -1) + (1 - self.row) * np.where((x + y) % 2, 1, -1)
-        # A nudge moves a seam by nudge / slope pixels, so scale it by the slope.
-        gy, gx = np.gradient(blur(image[..., 0], 1))
-        slope = blur(np.hypot(gx, gy / 2), 1)
-        rng = np.random.default_rng(self.seed)
-        varied = rng.uniform(1 - self.wobble, 1 + self.wobble, (HEIGHT, 27))
-        hand = varied[y, np.minimum((x + y // 2 * 5) // 6 % 27, 26)]
-        nudged = image.copy()
-        nudge = np.clip(self.teeth * slope, *self.limits) * hand * side
-        nudged[..., 0] += np.where(image[..., 0] > 0.02, nudge, 0)  # black stays solid
-
-        cost = distance(nudged, palette, self.chroma)
-        usable = limits.fit(cost)
-        plain = np.where(usable, distance(image, palette, self.chroma), np.inf)
-        return remove_strays(nearest(cost, usable), plain, self.clean)
 
 
 def remove_strays(pixels: np.ndarray, cost: np.ndarray, passes: int = 2) -> np.ndarray:
@@ -250,50 +191,245 @@ def remove_strays(pixels: np.ndarray, cost: np.ndarray, passes: int = 2) -> np.n
     return pixels
 
 
-@dataclass(frozen=True)
-class Blend:
-    """Ordered dithering that mixes two colors in quarters. Truer tones, but looks converted."""
+class Art:
+    """The work in progress that goes through the steps. Do not change it: return a new array.
 
-    rough: float = 0.1  # penalty for mixing colors that differ much; higher is flatter
-    chroma: float = 3.0
-    pattern: tuple[tuple[int, int], tuple[int, int]] = ((0, 2), (3, 1))  # order of filling 2x2
+    What a step returns tells what it is:
+        image   200x160x3 float: Oklab, brightness 0..1 and two hue axes around 0
+        mask    200x160 bool: the part that later steps paint over, such as the background
+        pixels  200x160 int: color numbers; may break the color rules, they are fitted at the end
+    """
 
-    def __call__(self, image: np.ndarray, palette: np.ndarray, limits: Limits) -> np.ndarray:
-        a, b = _PAIRS.T
-        weight = np.array([1, self.chroma, self.chroma])
-        share = np.arange(5) / 4
-        light = to_light(palette)
-        mixes = light_to_oklab(
-            light[a][:, None] * (1 - share)[:, None] + light[b][:, None] * share[:, None]
+    def __init__(
+        self,
+        image: np.ndarray,
+        mask: np.ndarray | None = None,
+        pixels: np.ndarray | None = None,
+    ) -> None:
+        self.image, self._mask, self._pixels = image, mask, pixels
+
+    @property
+    def mask(self) -> np.ndarray:
+        if self._mask is None:
+            raise LookupError("No mask yet: put a step that returns one before")
+        return self._mask
+
+    @property
+    def has_mask(self) -> bool:
+        return self._mask is not None
+
+    @property
+    def pixels(self) -> np.ndarray:
+        if self._pixels is None:
+            raise LookupError("No pixels yet: put a step such as `checker` or `ramps` before")
+        return self._pixels
+
+    def after(self, result: Any) -> Art:
+        """The art with the result of a step in place."""
+        a = np.asarray(result)
+        if a.shape == (HEIGHT, WIDTH, 3) and np.issubdtype(a.dtype, np.floating):
+            return Art(a, self._mask, self._pixels)
+        if a.shape == (HEIGHT, WIDTH) and a.dtype == bool:
+            return Art(self.image, a, self._pixels)
+        if a.shape == (HEIGHT, WIDTH) and np.issubdtype(a.dtype, np.integer):
+            return Art(self.image, self._mask, a)
+        raise TypeError(
+            "expected an image (200x160x3 float), a mask (200x160 bool) or pixels (200x160 int), "
+            f"got {type(result).__name__} {a.shape} {a.dtype}"
         )
-        contrast = ((palette[a] - palette[b]) ** 2 * weight).sum(-1)
-        penalty = self.rough * contrast[:, None] * share * (1 - share)
-        cost = np.empty((HEIGHT, WIDTH, len(_PAIRS)))
-        parts = np.empty(cost.shape, int)
-        for y, line in enumerate(image):  # by line, to save memory
-            c = ((line[:, None, None] - mixes) ** 2 * weight).sum(-1) + penalty
-            parts[y], cost[y] = c.argmin(-1), c.min(-1)
-        cost[~(limits.allowed[..., a] & limits.allowed[..., b])] = 1e3
-
-        cells = _cells(cost)
-        index = {(int(p), int(q)): i for i, (p, q) in enumerate(_PAIRS)}
-        pairs_of = [[index[int(p), int(q)] for p, q in combinations(s, 2)] for s in _SETS]
-        usable = limits.colors(np.stack([cells[:, :, i].min(-1).sum(1) for i in pairs_of], 1))
-        cost[~(usable[..., a] & usable[..., b])] = np.inf
-        best = cost.argmin(-1)
-        order = np.tile((np.array(self.pattern) + 0.5) / 4, (HEIGHT // 2, WIDTH // 2))
-        part = np.take_along_axis(parts, best[..., None], -1)[..., 0] / 4
-        mixed = np.where(part > order, b[best], a[best])
-        # Where `avoid` leaves no pair, use the best single color.
-        single = nearest(distance(image, palette, self.chroma), usable)
-        return np.where(np.isfinite(cost.min(-1)), mixed, single)
 
 
-CHECKER = Seams()
-COMB = Seams(row=0.7, teeth=2.5)
+class Look:
+    """Steps joined by `|`. Call it with a file name, or with an image from `load`."""
+
+    def __init__(self, *steps: Step) -> None:
+        self.steps = steps
+
+    def __or__(self, other: Look | Callable[..., Any]) -> Look:
+        return Look(*self.steps, *_look(other).steps)
+
+    def __ror__(self, other: Callable[..., Any]) -> Look:
+        return _look(other) | self
+
+    def __call__(self, source: str | Path | np.ndarray) -> Picture:
+        return fit(self.run(source).pixels)
+
+    def run(self, source: str | Path | np.ndarray) -> Art:
+        """The art after the last step, to look at a mask or at an unfinished look."""
+        image = source if isinstance(source, np.ndarray) else load(source)
+        if image.shape != (HEIGHT, WIDTH, 3):
+            raise ValueError(f"Expected a 200x160x3 image, got {image.shape}")
+        art = Art(image)
+        for s in self.steps:
+            try:
+                art = art.after(s.function(art, *s.args, **s.options))
+            except Exception as e:
+                e.add_note(f"in step {s!r} of {self!r}")
+                raise
+        return art
+
+    def __repr__(self) -> str:
+        return " | ".join(map(repr, self.steps))
 
 
-# --- Picture ---------------------------------------------------------------------------------
+class Step:
+    """A function `(art, ...) -> image, mask or pixels`. Call it to set its options."""
+
+    def __init__(self, function: Callable[..., Any], *args: Any, **options: Any) -> None:
+        inspect.signature(function).bind(None, *args, **options)  # a wrong option fails here
+        self.function, self.args, self.options = function, args, options
+        functools.update_wrapper(self, function)
+
+    def __call__(self, *args: Any, **options: Any) -> Step:
+        return Step(self.function, *(args or self.args), **{**self.options, **options})
+
+    def __or__(self, other: Look | Callable[..., Any]) -> Look:
+        return Look(self) | other
+
+    def run(self, source: str | Path | np.ndarray) -> Art:
+        """The art after only this step, such as `tone.run("face.png").image`."""
+        return Look(self).run(source)
+
+    def __ror__(self, other: Callable[..., Any]) -> Look:
+        return _look(other) | self
+
+    def __repr__(self) -> str:
+        options = [*map(repr, self.args), *(f"{k}={v!r}" for k, v in self.options.items())]
+        name = getattr(self.function, "__name__", repr(self.function))
+        return f"{name}({', '.join(options)})" if options else name
+
+
+def step(function: Callable[..., Any]) -> Step:
+    """Decorator that makes a step. All options need defaults, so that `| name |` works."""
+    return Step(function)
+
+
+def _look(x: Look | Callable[..., Any]) -> Look:
+    if isinstance(x, Look):
+        return x
+    return Look(x if isinstance(x, Step) else Step(x))
+
+
+@step
+def tone(
+    art: Art,
+    saturation: float = 2.0,
+    contrast: float = 0.8,
+    texture: float = 0.8,
+    black: float = 0.12,
+    gamma: float = 1.12,
+) -> np.ndarray:
+    """Exaggerate like an artist. Stretches brightness to the full range first.
+
+    `texture`: how much fine detail stays, 0..1. `contrast`: local contrast that models shapes.
+    `black`: everything darker becomes solid black. `gamma`: above 1 darkens the middle."""
+    out = art.image.copy()
+    out[..., 0] = stretch(out[..., 0], 99.5)
+    base = smooth(out)
+    out = base + texture * (out - base)
+    bright = out[..., 0] + contrast * (out[..., 0] - blur(out[..., 0], 3))
+    out[..., 0] = np.clip((bright - black) / (1 - black), 0, 1) ** gamma
+    out[..., 1:] *= saturation
+    return out
+
+
+@step
+def checker(
+    art: Art,
+    row: float = 0.35,
+    teeth: float = 3.0,
+    wobble: float = 0.7,
+    chroma: float = 2.0,
+    clean: int = 2,
+    seed: int = 64,
+) -> np.ndarray:
+    """Flat shades of the nearest colors, with a pattern only where two shades meet.
+
+    `row`: 0 = checkerboard, 1 = horizontal teeth. `teeth`: their length in pixels. `wobble`: how
+    irregular they are, 0..1. `chroma`: weight of hue. `clean`: passes that remove stray pixels.
+    `seed`: selects the random variation of `wobble`."""
+    image = art.image
+    y, x = np.indices((HEIGHT, WIDTH))
+    side = row * np.where(y % 2, 1, -1) + (1 - row) * np.where((x + y) % 2, 1, -1)
+    # A nudge moves a seam by nudge / slope pixels, so scale it by the slope.
+    gy, gx = np.gradient(blur(image[..., 0], 1))
+    slope = blur(np.hypot(gx, gy / 2), 1)
+    nudge = np.clip(teeth * slope, 0.015, 0.11) * hand(wobble, seed) * side
+    nudged = image.copy()
+    nudged[..., 0] += np.where(image[..., 0] > 0.02, nudge, 0)  # black stays solid
+    cost = distance(nudged, chroma)
+    usable = cell_colors(cost)
+    plain = np.where(usable, distance(image, chroma), np.inf)
+    return remove_strays(nearest(cost, usable), plain, clean)
+
+
+@step
+def ramps(
+    art: Art,
+    warm: str | Sequence[int] = "098A71",
+    cool: str | Sequence[int] | None = None,
+    green: str | Sequence[int] | None = None,
+    spread: float = 0.13,
+    even: float = 0.6,
+    wobble: float = 0.4,
+    clean: int = 1,
+    seed: int = 7,
+) -> np.ndarray:
+    """New colors: brightness picks the color from a ramp, dark to light, such as "064A71".
+
+    The hue of the image only decides which ramp. Without `cool` or `green`, `warm` is used.
+    `spread`: width of the checkerboard where two colors meet, 0..0.5. `even`: 0 = true
+    brightness, 1 = every color gets the same range. `wobble`, `clean`: as in `checker`."""
+    bright, a, b = np.moveaxis(art.image, -1, 0)
+    y, x = np.indices((HEIGHT, WIDTH))
+    nudge = spread * np.where((x + y) % 2, 1, -1) * hand(wobble, seed)
+
+    def climb(ramp: str | Sequence[int]) -> np.ndarray:
+        colors = parse_colors(ramp)
+        level = np.maximum.accumulate(COLORS[colors, 0])
+        true = (level - level[0]) / max(level[-1] - level[0], 1e-6)
+        stops = (1 - even) * true + even * np.linspace(0, 1, len(colors))
+        return pick(colors, np.interp(bright, stops, np.arange(len(colors))) + nudge)
+
+    hue = np.arctan2(b, a)
+    is_cool = (hue < -0.6) | (hue > 2.9)
+    is_green = ~is_cool & (hue > 1.95) & (np.hypot(a, b) > 0.03)
+    want = climb(warm)
+    want = np.where(is_cool, climb(warm if cool is None else cool), want)
+    want = np.where(is_green, climb(warm if green is None else green), want)
+    cost = distance(COLORS[want])
+    usable = cell_colors(cost)
+    return remove_strays(nearest(cost, usable), np.where(usable, cost, np.inf), clean)
+
+
+def parse_colors(colors: str | Sequence[int]) -> list[int]:
+    """Color numbers from hex digits, such as "06E" for black, blue, light blue."""
+    try:
+        numbers = [int(c, 16) if isinstance(c, str) else int(c) for c in colors]
+    except ValueError:
+        numbers = []
+    if not numbers or not all(0 <= n <= 15 for n in numbers):
+        raise ValueError(f'{colors!r} is not a list of colors: use hex digits, such as "064A71"')
+    return numbers
+
+
+def pick(colors: str | Sequence[int], place: np.ndarray) -> np.ndarray:
+    """The color nearest to each place: 0 is the first color, 1 the second."""
+    numbers = parse_colors(colors)
+    return np.array(numbers)[np.clip(np.floor(place + 0.5), 0, len(numbers) - 1).astype(int)]
+
+
+def stretch(bright: np.ndarray, top: float = 99.7) -> np.ndarray:
+    """Brightness from the 2nd to the `top` percentile spread over 0..1."""
+    lo, hi = np.percentile(bright, [2, top])
+    return np.clip((bright - lo) / max(hi - lo, 1e-6), 0, 1)
+
+
+def hand(wobble: float, seed: int) -> np.ndarray:
+    """200x160 factors around 1 that change every 6 pixels, like an unsteady hand."""
+    y, x = np.indices((HEIGHT, WIDTH))
+    varied = np.random.default_rng(seed).uniform(1 - wobble, 1 + wobble, (HEIGHT, 27))
+    return varied[y, (x + y // 2 * 5) // 6 % 27]
 
 
 class ColorClash(ValueError):
@@ -306,7 +442,7 @@ class ColorClash(ValueError):
 
 @dataclass(frozen=True)
 class Picture:
-    """A multicolor bitmap as the VIC-II reads it. Make one with `convert` or `encode`."""
+    """A multicolor bitmap as the VIC-II reads it. Make one with a `Look`, `fit` or `encode`."""
 
     bitmap: bytes  # 8000
     screen: bytes  # 1000: colors of bit pairs 01 (high nibble) and 10
@@ -373,15 +509,29 @@ class Picture:
         return int((shown != self.pixels.repeat(2, 1)).sum())
 
 
-def encode(pixels: np.ndarray, background: int | None = None) -> Picture:
-    """Make a `Picture` from 200x160 color numbers, such as hand-edited `Picture.pixels`.
+def fit(pixels: np.ndarray) -> Picture:
+    """Make a `Picture` from any 200x160 color numbers. Where a cell has too many colors, the
+    nearest ones replace them; `encode` raises an error instead."""
+    try:
+        return encode(pixels)
+    except ColorClash:
+        return encode(nearest(distance(COLORS[pixels])))
 
-    Raises `ColorClash` if a cell has more than 3 colors besides the background."""
+
+def _checked(pixels: np.ndarray) -> np.ndarray:
     pixels = np.asarray(pixels)
     if pixels.shape != (HEIGHT, WIDTH) or not np.issubdtype(pixels.dtype, np.integer):
         raise ValueError(f"Expected 200x160 integers, got {pixels.shape} {pixels.dtype}")
     if pixels.min() < 0 or pixels.max() > 15:
         raise ValueError("Colors must be 0..15")
+    return pixels
+
+
+def encode(pixels: np.ndarray, background: int | None = None) -> Picture:
+    """Make a `Picture` from 200x160 color numbers, such as hand-edited `Picture.pixels`.
+
+    Raises `ColorClash` if a cell has more than 3 colors besides the background."""
+    pixels = _checked(pixels)
     cells = _cells(pixels)[..., 0]
     used = (cells[..., None] == np.arange(16)).any(1)  # 1000x16
     extra = used.sum(1)[:, None] - used  # colors besides background b
@@ -404,36 +554,6 @@ def encode(pixels: np.ndarray, background: int | None = None) -> Picture:
         screen.append(own[0] << 4 | own[1])
         colors.append(own[2])
     return Picture(bytes(bitmap), bytes(screen), bytes(colors), background)
-
-
-def convert(
-    image: np.ndarray,
-    method: Method | Callable[[np.ndarray, np.ndarray, Limits], np.ndarray] = CHECKER,
-    *,
-    background: int | None = None,
-    avoid: Iterable[tuple[Box, Iterable[int]]] = (),
-    palette: np.ndarray = PALETTE,
-) -> Picture:
-    """Convert a 200x160x3 Oklab image, from `load` and usually `tone`, with any `Method`.
-
-    `avoid`: colors that must not appear in a part, such as [((60, 40, 90, 90), {11, 12, 15})].
-    """
-    if image.shape != (HEIGHT, WIDTH, 3):
-        raise ValueError(f"Expected a 200x160x3 image, got {image.shape}")
-    if background is not None and background not in range(16):
-        raise ValueError(f"Background {background} is not 0..15")
-    allowed = np.ones((HEIGHT, WIDTH, 16), bool)
-    for (x0, y0, x1, y1), colors in avoid:
-        allowed[y0:y1, x0:x1, list(colors)] = False
-    if not allowed.any(-1).all():
-        raise ValueError("`avoid` leaves pixels without any color")
-    pixels = np.asarray(method(image, to_oklab(palette), Limits(allowed, background)))
-    picture = encode(pixels, background)
-    bad = ~np.take_along_axis(allowed, pixels[..., None], -1)[..., 0]
-    if bad.any():
-        y, x = np.argwhere(bad)[0]
-        raise ValueError(f"{bad.sum()} pixels have a color from `avoid`, first at ({x}, {y})")
-    return picture
 
 
 def sheet(pictures: Mapping[str, Picture], path: str | Path, columns: int = 3) -> None:

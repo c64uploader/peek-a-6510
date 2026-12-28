@@ -41,7 +41,7 @@ def test_e2e_pysess_workflow(tmp_path: Path) -> None:
     repo_root = Path(__file__).resolve().parent.parent
     skill_root = repo_root / "skills" / "peek-a-6510"
     package = skill_root / "scripts" / "peek6510"
-    hello_s = skill_root / "assets" / "examples" / "hello" / "hello.s"
+    hello_s = skill_root / "contrib" / "demos" / "hello" / "hello.s"
     prg = tmp_path / "hello.prg"
     lbl = tmp_path / "hello.lbl"
     shot = tmp_path / "hello.png"

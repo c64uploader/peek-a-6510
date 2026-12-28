@@ -2,7 +2,7 @@
 
 import shutil
 import subprocess
-from dataclasses import replace
+from itertools import combinations
 from pathlib import Path
 
 import pytest
@@ -40,25 +40,26 @@ def sparse_dots(pixels: np.ndarray) -> float:
     return float(hit.mean())
 
 
-@pytest.mark.parametrize("method", [vi.CHECKER, vi.COMB, vi.Blend()])
-def test_methods_obey_the_hardware(ball: np.ndarray, method: vi.Method) -> None:
-    p = vi.convert(ball, method)
-    assert (len(p.bitmap), len(p.screen), len(p.colors)) == (8000, 1000, 1000)
-    assert colors_per_cell(p.pixels) <= 4
-    assert len(np.unique(p.pixels)) > 4
-    assert p == vi.convert(ball, method)  # repeatable
+def classic(source: np.ndarray, **options: float) -> vi.Picture:
+    return (vi.tone(saturation=1.0) | vi.checker(**options))(source)
 
 
-def test_seams_leave_shades_flat(ball: np.ndarray) -> None:
-    assert sparse_dots(vi.convert(ball, vi.Blend()).pixels) > 0.01  # the measure can fail
-    for method in (vi.CHECKER, vi.COMB):
-        assert sparse_dots(vi.convert(ball, method).pixels) < 0.001
+def test_a_look_obeys_the_hardware(ball: np.ndarray) -> None:
+    for dither in (vi.checker, vi.checker(row=0.7), vi.ramps("064A71")):
+        p = (vi.tone | dither)(ball)
+        assert (len(p.bitmap), len(p.screen), len(p.colors)) == (8000, 1000, 1000)
+        assert colors_per_cell(p.pixels) <= 4
+        assert len(np.unique(p.pixels)) > 4
+        assert sparse_dots(p.pixels) < 0.001
+        assert p == (vi.tone | dither)(ball)  # repeatable
+    dots = np.where(np.indices((200, 160)).max(0) % 2 | np.indices((200, 160)).min(0) % 2, 0, 1)
+    assert sparse_dots(dots) > 0.5  # the measure can fail
 
 
-def test_parameters_change_the_seams(ball: np.ndarray) -> None:
+def test_options_change_the_seams(ball: np.ndarray) -> None:
     def single(row: float) -> float:
         """Share of the seam pixels that differ from both side neighbors: no teeth."""
-        p = vi.convert(ball, replace(vi.COMB, row=row)).pixels
+        p = classic(ball, row=row).pixels
         own, up, down = p[1:-1, 1:-1], p[:-2, 1:-1], p[2:, 1:-1]
         seam = (up == down) & (up != own)
         alone = (own != p[1:-1, :-2]) & (own != p[1:-1, 2:])
@@ -67,34 +68,83 @@ def test_parameters_change_the_seams(ball: np.ndarray) -> None:
     assert single(0.0) > 2 * single(1.0)
 
 
-def test_custom_method(ball: np.ndarray) -> None:
-    def flat(image: np.ndarray, palette: np.ndarray, limits: vi.Limits) -> np.ndarray:
-        cost = vi.distance(image, palette)
-        return vi.nearest(cost, limits.fit(cost))
-
-    assert colors_per_cell(vi.convert(ball, flat).pixels) <= 4
-
-    def illegal(image: np.ndarray, palette: np.ndarray, limits: vi.Limits) -> np.ndarray:
-        return np.indices((200, 160)).sum(0) % 16  # diagonal stripes
-
-    with pytest.raises(vi.ColorClash, match="1000 cells"):
-        vi.convert(ball, illegal)
+def test_search_finds_the_best_colors() -> None:
+    """The fast search against trying the sets one by one."""
+    cost = np.random.default_rng(1).random((200, 160, 16)).astype(np.float32)
+    cells = cost.reshape(25, 8, 40, 4, 16).swapaxes(1, 2).reshape(1000, 32, 16)
+    sets = list(combinations(range(16), 4))
+    slow = np.stack([cells[:, :, s].min(-1).sum(1) for s in sets], 1)
+    best = min(slow[:, [b in s for s in sets]].min(1).sum() for b in range(16))
+    usable = vi.cell_colors(cost)
+    assert np.where(usable, cost, np.inf).min(-1).sum() == pytest.approx(best, rel=1e-5)
+    assert (usable.sum(-1) == 4).all()
 
 
-@pytest.mark.parametrize("method", [vi.CHECKER, vi.Blend()])
-def test_background_and_avoid(ball: np.ndarray, method: vi.Method) -> None:
-    box, grays = (50, 40, 110, 160), {11, 12, 15}
-    p = vi.convert(ball, method, background=6, avoid=[(box, grays)])
-    assert p.background == 6
-    assert not np.isin(p.pixels[40:160, 50:110], list(grays)).any()
-    with pytest.raises(ValueError, match="without any color"):
-        vi.convert(ball, method, avoid=[(box, range(16))])
-    with pytest.raises(ValueError, match="from `avoid`"):
-        vi.convert(ball, lambda *_: np.zeros((200, 160), int), avoid=[(box, {0})])
+def test_steps_return_an_image_a_mask_or_pixels(ball: np.ndarray) -> None:
+    @vi.step
+    def left(art: vi.Art, columns: int = 40) -> np.ndarray:
+        return np.indices((200, 160))[1] < columns
+
+    @vi.step
+    def fill(art: vi.Art, color: int = 5) -> np.ndarray:
+        return np.where(art.mask, color, art.pixels)
+
+    def dark(art: vi.Art) -> np.ndarray:  # a plain function works too
+        return art.image * 0.0
+
+    look = dark | left(columns=8) | vi.checker | fill(3)
+    assert repr(look) == "dark | left(columns=8) | checker | fill(3)"
+    p = look(ball).pixels
+    assert (p[:, :8] == 3).all() and (p[:, 8:] == 0).all()
+    more = look | left | fill  # a look can be extended, and stays the same
+    assert (more(ball).pixels[:, :40] == 5).all()
+    assert len(look.steps) == 4
+    assert left.run(ball).mask.sum() == 40 * 200
+    assert np.array_equal(ball, ball.copy())
+
+
+def test_mistakes_are_explained(ball: np.ndarray) -> None:
+    @vi.step
+    def paint(art: vi.Art) -> np.ndarray:
+        return np.where(art.mask, 1, art.pixels)
+
+    with pytest.raises(LookupError, match="No mask yet") as e:
+        (vi.checker | paint)(ball)
+    assert "in step paint of checker | paint" in e.value.__notes__[0]
+    with pytest.raises(LookupError, match="No pixels yet"):
+        (vi.tone | vi.tone)(ball)
+    with pytest.raises(TypeError, match="got NoneType"):
+        ((lambda art: None) | vi.checker)(ball)
+    with pytest.raises(TypeError, match="saturatoin"):
+        vi.tone(saturatoin=2)
+    with pytest.raises(ValueError, match="hex digits"):
+        (vi.tone | vi.ramps("06G"))(ball)
+    with pytest.raises(ValueError, match="200x160x3"):
+        (vi.tone | vi.checker)(ball[:100])
+
+
+def test_ramps_climb_from_dark_to_light() -> None:
+    y = np.tile(np.linspace(0, 1, 200)[:, None], (1, 160))
+    warm = np.dstack([y, 0 * y + 0.05, 0 * y])
+    pixels = vi.Look(vi.ramps("064A71", "0", spread=0))(warm).pixels
+    seen = [int(np.bincount(row).argmax()) for row in pixels]
+    assert list(dict.fromkeys(seen)) == [0, 6, 4, 10, 7, 1]
+    blue = warm * [1, 0, 0] - [0, 0, 0.1]
+    assert not vi.Look(vi.ramps("064A71", "0"))(blue).pixels.any()
+
+
+def test_fit_replaces_what_does_not_fit() -> None:
+    y, x = np.indices((200, 160))
+    crowded = np.where(y < 8, (x + y) % 16, 6)
+    p = vi.fit(crowded).pixels
+    assert colors_per_cell(p) <= 4
+    assert (p[8:] == 6).all()
+    with pytest.raises(vi.ColorClash):
+        vi.encode(crowded)
 
 
 def test_encode_edited_pixels(ball: np.ndarray) -> None:
-    p = vi.convert(ball)
+    p = classic(ball)
     pixels = p.pixels
     assert np.array_equal(vi.encode(pixels).pixels, pixels)
     pixels[16:24, 40:44] = np.arange(32).reshape(8, 4) % 5
@@ -113,7 +163,7 @@ def test_load_tone_and_save(tmp_path: Path) -> None:
     assert top[0, 0, 0] < 0.01 < top[100, 80, 1]  # black, then red
     assert abs(vi.load(tmp_path / "in.png", focus=(0.5, 1))[100, 80, 0] - 1) < 0.01  # white
 
-    p = vi.convert(vi.tone(top))
+    p = (vi.tone | vi.checker)(top)
     for suffix, size in ((".koa", 10003), (".prg", 0x2000 - 0x0801 + 10003)):
         p.save(tmp_path / f"p{suffix}")
         assert (tmp_path / f"p{suffix}").stat().st_size == size
@@ -126,7 +176,7 @@ def test_load_tone_and_save(tmp_path: Path) -> None:
 
 
 def test_tone_survives_a_flat_image() -> None:
-    assert np.isfinite(vi.tone(np.zeros((200, 160, 3)))).all()
+    assert np.isfinite(vi.tone.run(np.zeros((200, 160, 3))).image).all()
 
 
 VIEWER = """
@@ -157,11 +207,11 @@ pic:    .incbin "p.koa", 2
 
 @pytest.mark.skipif(not shutil.which("x64sc"), reason="x64sc not found on PATH")
 def test_same_pixels_in_vice(tmp_path: Path, ball: np.ndarray) -> None:
-    p = vi.convert(ball, vi.COMB)
+    p = classic(ball, row=0.7)
     p.save(tmp_path / "p.prg")
     p.save(tmp_path / "p.koa")
     programs = [tmp_path / "p.prg"]
-    if shutil.which("cl65"):  # the viewer in references/images.md
+    if shutil.which("cl65"):  # the viewer in references/image.md
         (tmp_path / "v.s").write_text(VIEWER)
         cmd = ["cl65", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__", "-o", "v.prg"]
         subprocess.run([*cmd, "v.s"], cwd=tmp_path, check=True)

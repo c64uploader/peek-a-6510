@@ -14,6 +14,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Lock
+from typing import Any
 
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE.parents[2] / "scripts"))
@@ -45,7 +46,7 @@ def freq_table() -> list[int]:
         [int(b, 16) for b in re.findall(r"\$([0-9a-f]{2})", part)]
         for part in text.split("freq_lo:")[1].split("freq_hi:")
     )
-    return [a | b << 8 for a, b in zip(lo, hi)]
+    return [a | b << 8 for a, b in zip(lo, hi, strict=True)]
 
 
 def build(out: Path, song: str = "") -> tuple[Path, Path]:
@@ -55,7 +56,8 @@ def build(out: Path, song: str = "") -> tuple[Path, Path]:
     prg, lbl = out / f"{name}.prg", out / f"{name}.lbl"
     done = subprocess.run(
         ["cl65", "-g", "-t", "c64", "-C", "c64-asm.cfg", "-u", "__EXEHDR__",
-         *(("-Wa", f"-D,SONG_{song}=1") if song else ()), "-Ln", str(lbl), "-o", str(prg), "peek_a_sid.s"],
+         *(("-Wa", f"-D,SONG_{song}=1") if song else ()), "-Ln", str(lbl),
+         "-o", str(prg), "peek_a_sid.s"],
         cwd=SOURCE, capture_output=True, text=True,
     )
     if done.returncode or done.stdout or done.stderr:
@@ -63,7 +65,8 @@ def build(out: Path, song: str = "") -> tuple[Path, Path]:
     return prg, lbl
 
 
-def boot(prg: Path, lbl: Path, **launch: object) -> vd.Vice:
+def boot(prg: Path, lbl: Path, **launch: Any) -> vd.Vice:
+    """Start VICE and run the program up to its main loop, with SPACE released."""
     extra = (*JOYPORT, *launch.pop("extra_args", ()))
     v = vd.Vice.launch(headless=True, extra_args=extra, **launch)
     try:
@@ -77,9 +80,7 @@ def boot(prg: Path, lbl: Path, **launch: object) -> vd.Vice:
     return v
 
 
-# ---------------------------------------------------------------------------
 # Song 0, written independently of song_test.inc: (steps, kind, note, instrument)
-# ---------------------------------------------------------------------------
 THEME = [(2, "hard", 36), (2, "legato", 43), (2, "hard", 41), (2, "legato", 39),
          (4, "hard", 38), (2, "hard", 35), (2, "release", None)]
 CANON_DELAY = 4
@@ -107,8 +108,9 @@ def step_ticks() -> list[int]:
     return ticks
 
 
-def score() -> list[list[tuple[int, int, str, int | None, str | None]]]:
-    """Per voice: (start step, end step, kind, note, instrument)."""
+def score() -> list[list[tuple[int, int, str, Any, Any]]]:
+    """Per voice: (start step, end step, kind, note, instrument). A rest has no note or
+    instrument, and a release may have none."""
     def lay(events, step, transpose=0, inst=None):
         out = []
         for event in events:
@@ -167,7 +169,7 @@ def check_score(rows: dict[int, tuple[list[int], int]]) -> dict[str, object]:
                 f, _, ctrl, a, s = reg(tick, voice)
                 need(ctrl & 1 == 1 and (a, s) == (ad, sr), voice, tick, "note not held")
                 n = tick - t - 1  # ticks since the first table row
-                detune = lambda base: k * base / 1024  # noqa: E731
+                detune = lambda base, k=k: k * base / 1024  # noqa: E731
                 want, want_wave = freqs[note] + detune(freqs[note]), wave | 1
                 if inst == "timpani":
                     if n < 12:  # falling onto the note
@@ -210,8 +212,9 @@ def check_score(rows: dict[int, tuple[list[int], int]]) -> dict[str, object]:
 
     # Real envelope of voice 2 (ENV3): silent before each restart, same start delay after.
     env = {tick: row[1] for tick, row in rows.items()}
-    drums = [at[s] for s, _, kind, _, inst in score()[2] if kind == "hard" and inst in ("timpani", "abs")]
-    delays = set()
+    drums = [at[s] for s, _, kind, _, inst in score()[2]
+             if kind == "hard" and inst in ("timpani", "abs")]
+    delays: set[int] = set()
     for t in drums:
         need(env[t - 1] == 0, 2, t - 1, f"envelope {env[t - 1]} before the note")
         delays.add(next(n for n in range(12) if env[t + n] > 200))
@@ -219,7 +222,7 @@ def check_score(rows: dict[int, tuple[list[int], int]]) -> dict[str, object]:
         raise AssertionError(f"late or uneven attacks (ADSR delay bug): {delays} ticks")
     # Drawn swell: attack, hold while released, climb on from there.
     a, b, c, d, e = (env[at[s] - 1] for s in (34, 36, 38, 40, 42))
-    if not (30 < a and a - 4 <= b <= a and c > b + 30 and c - 4 <= d <= c and e > d + 30):
+    if not (a > 30 and a - 4 <= b <= a and c > b + 30 and c - 4 <= d <= c and e > d + 30):
         raise AssertionError(f"swell envelope {(a, b, c, d, e)}")
     return checked | {
         "detune_cents": {k: [round(min(v), 1), round(max(v), 1)] for k, v in cents.items()},
@@ -255,6 +258,7 @@ def call(v: vd.Vice, routine: str, a: int = 0) -> None:
 
 
 def check_score_in_vice(prg: Path, lbl: Path) -> dict[str, object]:
+    """Play song 0 and compare the SID registers and ENV3 of every tick with the score."""
     # VICE only runs the SID (ENV3, OSC3) while it renders sound.
     v = boot(prg, lbl, warp=False, sound=str(prg.with_name("score.wav")))
     try:
@@ -265,7 +269,8 @@ def check_score_in_vice(prg: Path, lbl: Path) -> dict[str, object]:
     finally:
         v.quit()
     # synth_tick latches ENV3 first, so each value belongs to the end of the tick before.
-    by_tick = {tick: (list(r), later[2]) for (tick, r, _), later in zip(rows, rows[1:])}
+    by_tick = {tick: (list(r), later[2])
+               for (tick, r, _), later in zip(rows, rows[1:], strict=False)}
     if sorted(by_tick) != list(range(min(by_tick), max(by_tick) + 1)) or min(by_tick) > 2:
         raise AssertionError("ticks missing from the trace")
     return check_score(by_tick)
@@ -284,13 +289,15 @@ def check_attacks(prg: Path, lbl: Path) -> dict[str, object]:
     starts = [i for i, (state, _) in enumerate(rows) if state == 1 and 1 <= i < len(rows) - 12]
     before = [rows[i][1] for i in starts]  # latched just before gate+test
     delays = [next((n for n in range(12) if rows[i + 1 + n][1] > 180), 12) for i in starts]
-    result = {"notes": len(starts), "late": sum(d > 0 for d in delays), "max_env_before": max(before)}
+    result = {"notes": len(starts), "late": sum(d > 0 for d in delays),
+              "max_env_before": max(before)}
     if len(starts) < 60 or result["late"] or result["max_env_before"]:
         raise AssertionError(f"hard restart: {result}")
     return result
 
 
 def check_timing_and_nmi(prg: Path, lbl: Path) -> dict[str, object]:
+    """Cycle limits of both test songs, a stray NMI, and filter FM from start to stop."""
     result: dict[str, object] = {}
     v = boot(prg, lbl, warp=False, sound=str(prg.with_name("timing.wav")))
     try:
@@ -371,6 +378,8 @@ def loudness(wav: Path) -> tuple[float, float]:
         ["ffmpeg", "-hide_banner", "-i", str(wav), "-af", "volumedetect", "-f", "null", "-"],
         capture_output=True, text=True, check=True).stderr
     mean, peak = (re.search(rf"{n}_volume:\s*(-?[\d.]+) dB", log) for n in ("mean", "max"))
+    if mean is None or peak is None:
+        raise RuntimeError(f"ffmpeg gave no volume for {wav}")
     return float(mean.group(1)), float(peak.group(1))
 
 
@@ -457,7 +466,7 @@ def record_and_analyze(
     png: Path | None = None,
     chip: int = 1,
     seconds: float = 6.0,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Launch headless VICE to record a WAV and analyze volume + spectral centroid."""
     v = boot(prg, lbl, warp=False, sound=str(wav), extra_args=("-sidmodel", str(chip)))
     try:
@@ -526,6 +535,7 @@ def record_and_analyze(
 
 
 def main() -> None:
+    """Run the selected checks at the same time. The exit code is 1 if one fails."""
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--out", type=Path, default=Path("/tmp/peek_a_sid"))
     ap.add_argument("--seconds", type=float, default=7.0, help="length of the recordings")

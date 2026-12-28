@@ -4,28 +4,17 @@ Peek-a-6510 is an agent skill and Python driver for building, running, inspectin
 
 Agents use VICE interactively through [pysess](https://github.com/tsaarni/pysess), which keeps a Python session and its emulator connection alive between commands.
 
-<table>
-<tr>
-<td><a href="https://youtu.be/TZWn63wqSs8"><img src="docs/peek-a-border.png" width="384" alt="Peek-a-Border demo running on a C64 Ultimate"></a></td>
-<td><a href="https://youtu.be/N2xEalO7dos"><img src="docs/peek-a-sid.png" width="384" alt="Clockwork SID music showcase"></a></td>
-</tr>
-<tr>
-<td><em><a href="skills/peek-a-6510/assets/examples/peek-a-border/">Peek-a-Border</a>, a demo built with this skill. <a href="https://youtu.be/TZWn63wqSs8">Watch on YouTube</a>.</em></td>
-<td><em><a href="skills/peek-a-6510/assets/examples/peek-a-sid/">Clockwork SID</a>, a 4-movement SID synth showcase. <a href="https://youtu.be/N2xEalO7dos">Listen on YouTube</a>.</em></td>
-</tr>
-</table>
+<a href="https://youtu.be/TZWn63wqSs8"><img src="docs/peek-a-border.png" width="384" alt="Watch the Peek-a-Border demo on YouTube"></a>
+<a href="https://youtu.be/N2xEalO7dos"><img src="docs/peek-a-sid.png" width="384" alt="Listen to Clockwork SID on YouTube"></a>
 
 The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 
-- [`SKILL.md`](skills/peek-a-6510/SKILL.md) contains the activation description and primary workflow.
-- [`scripts/peek6510/`](skills/peek-a-6510/scripts/peek6510/) is the Python package, for the skill and for your own programs:
-  - `peek6510.vice` runs and debugs programs through the VICE binary monitor.
-  - `peek6510.sound` turns recorded SID register writes into sound, for fast sound analysis.
-  - `peek6510.image` converts images to C64 bitmaps, with pluggable dithering that imitates scene artists.
-- [`references/`](skills/peek-a-6510/references/) contains focused C64 hardware guidance.
-- [`assets/examples/`](skills/peek-a-6510/assets/examples/) contains buildable 6502 assembly examples.
-- [`tests/`](tests/) contains unit and integration tests.
-- [`pyproject.toml`](pyproject.toml) configures Python development tooling.
+- [`SKILL.md`](skills/peek-a-6510/SKILL.md): the skill and its main workflow.
+- [`peek6510`](skills/peek-a-6510/scripts/peek6510/): the Python package, for the skill and for your own programs.
+  - `peek6510.vice` runs and debugs programs in VICE.
+  - `peek6510.sound` turns SID register writes into sound.
+  - `peek6510.image` turns images into C64 bitmaps.
+- [`references/`](skills/peek-a-6510/references/): guides to the package and the C64 hardware.
 
 ## Examples
 
@@ -33,31 +22,17 @@ You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.so
 
 | Example | Shows |
 |---|---|
-| [`hello`](skills/peek-a-6510/assets/examples/hello/) | Minimal program |
-| [`peek-a-border`](skills/peek-a-6510/assets/examples/peek-a-border/) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
-| [`peek-a-sid`](skills/peek-a-6510/assets/examples/peek-a-sid/) | "Clockwork SID", music in four movements: a 200 Hz synth engine with vowel choir, detuned brass, ring-mod bells and audio-rate filter FM. SPACE skips to the next movement. [Listen on YouTube](https://youtu.be/N2xEalO7dos) |
+| [`hello`](skills/peek-a-6510/contrib/demos/hello/) | Minimal program |
+| [`peek-a-border`](skills/peek-a-6510/contrib/demos/peek-a-border/) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
+| [`peek-a-sid`](skills/peek-a-6510/contrib/demos/peek-a-sid/) | "Clockwork SID", music in four movements: a 200 Hz synth engine with vowel choir, detuned brass, ring-mod bells and audio-rate filter FM. SPACE skips to the next movement. |
 
 ```bash
-cd skills/peek-a-6510/assets/examples/peek-a-border
+cd skills/peek-a-6510/contrib/demos/peek-a-border
 cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln peek_a_border.lbl -o peek_a_border.prg peek_a_border.s
 x64sc peek_a_border.prg
 ```
 
 The `.prg` also runs on real hardware. `hello` and `peek-a-sid` build the same way with their own file names.
-
-## Use as a library
-
-```bash
-pip install "peek-a-6510[image,sound,residfp] @ git+https://github.com/tsaarni/peek-a-6510"
-```
-
-```python
-from peek6510 import image
-
-image.convert(image.tone(image.load("face.png"))).save("face.prg")
-```
-
-`peek6510.vice` has no dependencies. The extras `image` and `sound` add numpy and Pillow. `residfp` adds the default sound engine (GPL), which is loaded only when used.
 
 ## Development
 
@@ -66,7 +41,3 @@ uv sync --all-extras
 uv run --all-extras pytest
 uv run ruff check .
 ```
-
-## License
-
-Apache License 2.0. See [LICENSE](LICENSE).

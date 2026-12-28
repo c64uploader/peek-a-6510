@@ -8,7 +8,7 @@ Load it in a pysess session, which needs no installation:
 
     pysess.import_file("<skill-dir>/scripts/peek6510")
 
-`sound` and `image` need packages. In pysess they are installed on first use, into the shared venv
-"peek-a-6510"; elsewhere use `pip install "peek-a-6510[sound,image]"`. The default sound engine
-is optional too, extra `residfp`: other engines work without it.
+`sound` and `image` need packages. In pysess they are installed on first use, into the
+shared venv "peek-a-6510"; elsewhere use `pip install "peek-a-6510[sound,image]"`.
+The default sound engine is optional too, extra `residfp`: other engines work without it.
 """

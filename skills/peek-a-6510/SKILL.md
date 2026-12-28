@@ -14,7 +14,7 @@ One Python package, [scripts/peek6510](./scripts/peek6510/), has a module per su
 |---|---|---|
 | `peek6510.vice` | run, inspect and debug programs in VICE | this file |
 | `peek6510.sound` | SID register logs to sound, measurements, scores | [sound.md](./references/sound.md) |
-| `peek6510.image` | PNG or JPEG to C64 bitmaps | [images.md](./references/images.md) |
+| `peek6510.image` | PNG or JPEG to C64 bitmaps | [image.md](./references/image.md) |
 
 `sound` and `image` install their packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.
 If `import_file` says `No such file` for the folder, update pysess: `uv tool upgrade pysess`.
@@ -38,7 +38,7 @@ When the user wants to watch, use one visible window (`launch(headless=False, wa
 
 ### Boot & inspect
 ```bash
-cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg <skill-dir>/assets/examples/hello/hello.s
+cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg <skill-dir>/contrib/demos/hello/hello.s
 pysess exec vice -t 15 -c 'v.load_symbols("/tmp/hello.lbl", clear=True); v.autostart("/tmp/hello.prg"); v.until("loop")'
 pysess exec vice -c 'v.where()'
 pysess exec vice -c 'v.screen_text()'
@@ -134,6 +134,6 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 ## 6. References
 
-Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [recording.md](./references/recording.md). Pictures from PNG or JPEG: [images.md](./references/images.md). Graphics modes, bad lines, FLI, sprites: [graphics.md](./references/graphics.md).
+Music and sound effects: [sid.md](./references/sid.md). Capturing sound or video: [vice-recording.md](./references/vice-recording.md). Pictures from PNG or JPEG: [image.md](./references/image.md). A photo with a main subject that must be sharp: [image-redraw.md](./references/image-redraw.md). Graphics modes, bad lines, FLI, sprites: [vic.md](./references/vic.md).
 
 Check [references/](./references/) for topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.

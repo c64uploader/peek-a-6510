@@ -202,6 +202,16 @@ def _unlink_quiet(path: Path) -> None:
         path.unlink()
 
 
+def _stop(proc: subprocess.Popen[bytes]) -> None:
+    """End a process: ask first, then kill it."""
+    proc.terminate()
+    try:
+        proc.wait(timeout=2.0)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=2.0)
+
+
 class Snapshot:
     """Reusable temp-file VICE snapshot handle and rollback context manager."""
 
@@ -380,12 +390,7 @@ class Vice:
             return vice
         except BaseException:
             if proc.poll() is None:
-                proc.terminate()
-                try:
-                    proc.wait(timeout=2.0)
-                except subprocess.TimeoutExpired:
-                    proc.kill()
-                    proc.wait(timeout=2.0)
+                _stop(proc)
             raise
 
     def _reap_proc(self, timeout: float = 3.0) -> None:
@@ -399,12 +404,7 @@ class Vice:
         try:
             proc.wait(timeout=timeout)
         except subprocess.TimeoutExpired:
-            proc.terminate()
-            try:
-                proc.wait(timeout=2.0)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait(timeout=2.0)
+            _stop(proc)
 
     def __enter__(self) -> Self:
         return self
@@ -1799,7 +1799,7 @@ class Vice:
         raise ValueError(f"Unknown resource type {res_type}")
 
     def set_resource(self, name: str, value: str | int) -> None:
-        """Set a VICE resource value (string or int)."""
+        """Change a VICE setting, such as ``WarpMode``. The CPU must be halted."""
         self._check_not_running()
         name_bytes = name.encode("utf-8")
         if not 1 <= len(name_bytes) <= 255:

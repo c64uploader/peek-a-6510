@@ -57,6 +57,7 @@ class ReSidFp:
         self._cycle = 0
 
     def run(self, log: Sequence[tuple[int, int, int]], end: int) -> np.ndarray:
+        """As in `Engine`. Later calls go on from cycle `end`."""
         out: list[int] = []
         write, clock, now = self._sid.write, self._sid.clock, self._cycle
         for cycle, reg, value in log:
@@ -306,6 +307,10 @@ def notes(log: Log, step: int, clock: int = PAL) -> list[Note]:
 def _voice_notes(
     voice: int, attacks: set[int], tone: np.ndarray, sounding: np.ndarray, noisy: np.ndarray
 ) -> list[Note]:
+    """Notes of one voice. The arrays have a row for each step, with several samples in it.
+
+    A pitch that still slides counts when it arrives, but at the step where the slide began.
+    Pitches that keep jumping are one note with an arpeggio."""
     found: list[Note] = []
     sliding: tuple[int, bool] | None = None  # step and attack of a pitch still on its way
     chord: set[int] = set()  # all pitches of the running arpeggio

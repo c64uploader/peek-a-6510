@@ -1,6 +1,6 @@
 # VIC-II Graphics Modes and How to Beat Their Limits
 
-PAL 6569. Sources: `Bauer` for the chip, `NUFLIX` for NUFLI ([sources.md](./sources.md)). Open borders: [borders.md](./borders.md). Making the pictures: [images.md](./images.md).
+PAL 6569. Sources: `Bauer` for the chip, `NUFLIX` for NUFLI ([sources.md](./sources.md)). Open borders: [vic-borders.md](./vic-borders.md). Making the pictures: [image.md](./image.md).
 
 ## 1. Modes
 

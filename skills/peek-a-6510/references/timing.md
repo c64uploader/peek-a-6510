@@ -1,6 +1,6 @@
 # Verifying Timing and Performance
 
-For `x64sc`, PAL. Worked example: [peek_a_border.s](../assets/examples/peek-a-border/peek_a_border.s).
+For `x64sc`, PAL. Worked example: [peek_a_border.s](../contrib/demos/peek-a-border/peek_a_border.s).
 
 ## 1. Frame budget
 
