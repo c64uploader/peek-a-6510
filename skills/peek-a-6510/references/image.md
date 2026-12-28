@@ -8,30 +8,30 @@ look = tone | checker
 look("face.png").save("face.prg")
 ```
 
-[peek6510.image](../scripts/peek6510/image.py) has the framework and the basic steps. [contrib/images/image_looks.py](../contrib/images/image_looks.py) is not part of the library: it is an example with more steps and six looks, to copy and change.
+[peek6510.image](../scripts/peek6510/image/__init__.py) has the framework and the basic steps. [peek6510.image.looks](../scripts/peek6510/image/looks.py) has more steps and six ready-made looks.
 
 ## 1. Use
 
 ```bash
 pysess new -n pic -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
-pysess.import_file("<skill-dir>/contrib/images/image_looks.py")
 from peek6510 import image
+from peek6510.image import looks
 src = image.load("/tmp/face.png", focus=(0.5, 0.25))      # what to keep when cropping to 16:10
-image.sheet({n: getattr(image_looks, n)(src) for n in ("classic", "comb", "natural", "neon", "fire", "ice")},
+image.sheet({n: getattr(looks, n)(src) for n in ("classic", "comb", "natural", "neon", "fire", "ice")},
             "/tmp/sheet.png")
 EOF
 ```
 
 Look at the sheet, then ask the user which one is best.
 
-| Look in `contrib/images/image_looks.py` | Result |
+| Look in `peek6510.image.looks` | Result |
 |---|---|
 | `classic`, `comb` | faithful conversion; shades meet in a checkerboard or in horizontal teeth |
 | `natural`, `neon`, `fire`, `ice` | repaint: flat shapes, strong light, new colors. A plain background becomes a sunset |
 
 ```python
-pic = image_looks.neon(src)
+pic = looks.neon(src)
 pic.save("/tmp/face.prg")                  # .prg runs, .koa is for .incbin, .png to look at
 v.autostart("/tmp/face.prg")               # takes seconds to load, also in warp
 assert pic.diff(v.frame("inner")) == 0
@@ -45,7 +45,7 @@ Join steps with `|`. Set options by calling a step. Colors are hex digits, from 
 
 ```python
 from peek6510.image import checker, ramps, tone
-from image_looks import backdrop, ink, outline, poster, relight, simplify, sunset
+from peek6510.image.looks import backdrop, ink, outline, poster, relight, simplify, sunset
 
 calm  = tone(saturation=1.5) | checker
 night = backdrop | simplify | relight | ink | ramps("064E31") | sunset("0B6", sun="F1") | outline
@@ -72,7 +72,7 @@ Options of `checker`:
 | `clean` | 2 | passes that remove stray pixels |
 | `seed` | 64 | selects the random variation of `wobble` |
 
-More steps, in `contrib/images/image_looks.py`:
+More steps, in `peek6510.image.looks`:
 
 | Step | Does |
 |---|---|

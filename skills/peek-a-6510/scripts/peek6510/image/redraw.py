@@ -1,4 +1,4 @@
-"""Contributed tools to redraw the main subject of a photo. Not part of the peek6510 library.
+"""Redraw the main subject of a photo.
 
 A subject that is only 20 pixels wide cannot be sharp when it is scaled down. Trace it instead:
 `grid` shows where its corners are, `draw` fills the shapes, `stamp` places small details pixel by
@@ -13,8 +13,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from pathlib import Path
 
-# First, because it installs numpy in a pysess session.
-from peek6510.image import (
+import numpy as np
+from PIL import Image, ImageDraw
+
+from . import (
     COLORS,
     HEIGHT,
     PALETTE,
@@ -28,10 +30,6 @@ from peek6510.image import (
     to_light,
     to_oklab,
 )
-
-# isort: split
-import numpy as np
-from PIL import Image, ImageDraw
 
 Point = tuple[float, float]
 Shape = tuple[str, Sequence[Point]]  # hex color, corners

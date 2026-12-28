@@ -2,7 +2,7 @@
 
 A building or a face that is 20 pixels wide turns to mush when it is scaled down, with any dithering. Scene artists redraw it: flat shapes, hard edges, a few well-placed details. The photo gives the shapes, the light and the rest of the scene.
 
-Tools: [contrib/images/image_redraw.py](../contrib/images/image_redraw.py). It uses the steps of [image.md](./image.md) and is not part of the library. The examples draw a tower; all coordinates in them are made up.
+Module: [peek6510.image.redraw](../scripts/peek6510/image/redraw.py). It uses the steps of [image.md](./image.md). The examples draw a tower; all coordinates in them are made up.
 
 | Your decision, by looking | Always the same, by code |
 |---|---|
@@ -20,11 +20,9 @@ Open the photo and answer: what is the picture about? That goes in the center, l
 
 ```python
 pysess.import_file("<skill-dir>/scripts/peek6510")
-pysess.import_file("<skill-dir>/contrib/images/image_redraw.py")
-pysess.import_file("<skill-dir>/contrib/images/image_looks.py")
 from peek6510.image import ramps, sheet
-from image_redraw import COOL, WARM, View, draw, glow, grid, preview, stamp, suggest
-from image_looks import ink, relight, simplify
+from peek6510.image.looks import ink, relight, simplify
+from peek6510.image.redraw import COOL, WARM, View, draw, glow, grid, preview, stamp, suggest
 
 view = View("/tmp/photo.jpg", x=400, y=200, width=1200)      # top left corner and width of the crop
 ```

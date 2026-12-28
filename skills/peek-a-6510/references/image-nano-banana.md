@@ -2,7 +2,7 @@
 
 Nano Banana, the image model of Google Gemini, can draw C64 pixel art that needs no conversion, when it gets two things: finished pixel art as style references, and a checkerboard canvas with one cell per C64 pixel. The pixels are then read from the drawing one by one.
 
-Tool: [contrib/images/image_nano_banana.py](../contrib/images/image_nano_banana.py). It is not part of the library. The version is Nano Banana 3 (`gemini-nano-banana-3`).
+Module: [peek6510.image.nano_banana](../scripts/peek6510/image/nano_banana.py). The version is Nano Banana 3 (`gemini-nano-banana-3`).
 
 **It costs money and sends the references to Google.** Ask the user before the first call, and agree on a budget.
 
@@ -18,8 +18,7 @@ Tool: [contrib/images/image_nano_banana.py](../contrib/images/image_nano_banana.
 ```python
 import os, subprocess
 pysess.import_file("<skill-dir>/scripts/peek6510")
-pysess.import_file("<skill-dir>/contrib/images/image_nano_banana.py")
-from image_nano_banana import NanoBanana, logo, scene
+from peek6510.image.nano_banana import NanoBanana, logo, scene
 
 references = ["/path/to/references/picture1.png", ...]  # 5 files, in any folder
 painter = NanoBanana("/tmp/drawings", budget=1.00)      # output folder, and dollars for all of it

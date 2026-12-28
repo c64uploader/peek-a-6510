@@ -9,8 +9,9 @@ A step is a function that gets an `Art` and returns a new image, mask or pixels:
     def darker(art, amount=0.2):
         return art.image * [1 - amount, 1, 1]
 
-This module has the framework and the basic steps `tone`, `checker` and `ramps`. Guide:
-references/image.md.
+This module has the framework and the basic steps `tone`, `checker` and `ramps`. Import the rest
+when you need it: `looks` (ready-made looks and more steps), `redraw` (trace the main subject of a
+photo) and `nano_banana` (new pictures from Google's image model). Guide: references/image.md.
 """
 
 from __future__ import annotations
@@ -23,7 +24,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
-from ._deps import require
+from .._deps import require
 
 require("image")
 import numpy as np  # noqa: E402

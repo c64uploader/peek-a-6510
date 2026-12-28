@@ -1,4 +1,4 @@
-"""Contributed tool to draw C64 pixel art with Nano Banana. Not part of the peek6510 library.
+"""Draw C64 pixel art with Nano Banana, the image model of Google Gemini.
 
 The model gets finished C64 pixel art as style references and a checkerboard with one cell per C64
 pixel to paint on. `read` then takes the pixels from the drawing one by one: nothing is scaled or
@@ -23,12 +23,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-# First, because it installs numpy in a pysess session.
-from peek6510.image import HEIGHT, WIDTH, Picture, fit, to_oklab
-
-# isort: split
 import numpy as np
 from PIL import Image
+
+from . import HEIGHT, WIDTH, Picture, fit, to_oklab
 
 MODEL = "gemini-nano-banana-3"
 URL = "https://generativelanguage.googleapis.com/v1beta/"

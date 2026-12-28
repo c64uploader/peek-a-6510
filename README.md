@@ -16,25 +16,25 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
   - `peek6510.image` turns images into C64 bitmaps.
 - [`references/`](skills/peek-a-6510/references/): guides to the package and the C64 hardware.
 
-The skill can also generate new C64 pixel art with Google's Nano Banana image model: [examples and how it works](https://peek-a-6510-pixel-art.tsaarni.pages.dev).
-
 ## Examples
 
 You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.sourceforge.io/) to run them (macOS: `brew install cc65 vice`).
 
 | Example | Shows |
 |---|---|
-| [`hello`](skills/peek-a-6510/contrib/demos/hello/) | Minimal program |
-| [`peek-a-border`](skills/peek-a-6510/contrib/demos/peek-a-border/) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
-| [`peek-a-sid`](skills/peek-a-6510/contrib/demos/peek-a-sid/) | "Clockwork SID", music in four movements: a 200 Hz synth engine with vowel choir, detuned brass, ring-mod bells and audio-rate filter FM. SPACE skips to the next movement. |
+| [`hello`](skills/peek-a-6510/examples/hello/) | Minimal program |
+| [`peek-a-border`](skills/peek-a-6510/examples/peek-a-border/) | PAL demo: all borders open, sprites, raster bars, scroller and SID music |
+| [`peek-a-sid`](skills/peek-a-6510/examples/peek-a-sid/) | "Clockwork SID", music in four movements: a 200 Hz synth engine with vowel choir, detuned brass, ring-mod bells and audio-rate filter FM. SPACE skips to the next movement. |
 
 ```bash
-cd skills/peek-a-6510/contrib/demos/peek-a-border
+cd skills/peek-a-6510/examples/peek-a-border
 cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln peek_a_border.lbl -o peek_a_border.prg peek_a_border.s
 x64sc peek_a_border.prg
 ```
 
 The `.prg` also runs on real hardware. `hello` and `peek-a-sid` build the same way with their own file names.
+
+The skill can also be used to generate pixel art with Google's Nano Banana image model: [examples and how it works](https://peek-a-6510-pixel-art.tsaarni.pages.dev).
 
 ## Development
 

@@ -1,8 +1,7 @@
-"""The contributed Nano Banana tool, without network. Needs numpy and Pillow."""
+"""The Nano Banana tool, without network. Needs numpy and Pillow."""
 
 import base64
 import io
-import sys
 import warnings
 from pathlib import Path
 from typing import Any
@@ -12,12 +11,12 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("PIL")
 
-SKILL = Path(__file__).parent.parent / "skills/peek-a-6510"
-sys.path.insert(0, str(SKILL / "contrib/images"))
-
-import image_nano_banana  # noqa: E402
-from image_nano_banana import NanoBanana, logo, read, reference, scene  # noqa: E402
-from peek6510.image import PALETTE, fit  # noqa: E402
+from peek6510.image import (  # noqa: E402
+    PALETTE,
+    fit,
+    nano_banana,  # noqa: E402
+)
+from peek6510.image.nano_banana import NanoBanana, logo, read, reference, scene  # noqa: E402
 from PIL import Image  # noqa: E402
 
 PROMPT = scene("a red house.")
@@ -30,7 +29,7 @@ def pixels() -> Any:
 
 
 def drawing(size: tuple[int, int] = (2560, 1600), rows: int = 200) -> Any:
-    rgb = Image.fromarray(image_nano_banana.RGB[pixels()[:rows]])
+    rgb = Image.fromarray(nano_banana.RGB[pixels()[:rows]])
     return rgb.resize(size, Image.Resampling.NEAREST)
 
 
@@ -87,7 +86,7 @@ def test_wrong_pixel_shape_warns(tmp_path: Path) -> None:
 
 def test_narrow_pixels_warn_and_are_not_mixed(tmp_path: Path) -> None:
     hires = np.random.default_rng(1).integers(0, 2, (200, 320)) * 6  # black and blue
-    rgb = Image.fromarray(image_nano_banana.RGB[hires])
+    rgb = Image.fromarray(nano_banana.RGB[hires])
     rgb.resize((2560, 1600), Image.Resampling.NEAREST).save(tmp_path / "d.png")
     with pytest.warns(UserWarning, match=r"pixels are 8\.0x8\.0"):
         got = read(tmp_path / "d.png").pixels
@@ -99,7 +98,7 @@ def test_reference_gets_the_colors_of_the_prompt(tmp_path: Path) -> None:
     Image.fromarray(PALETTE[stripes].astype(np.uint8)).save(tmp_path / "r.png")
     got = np.asarray(reference(tmp_path / "r.png"))
     assert got.shape == (1600, 2560, 3)
-    assert (got[0, 80::160] == image_nano_banana.RGB).all()
+    assert (got[0, 80::160] == nano_banana.RGB).all()
 
 
 def test_reference_must_be_a_c64_picture(tmp_path: Path) -> None:

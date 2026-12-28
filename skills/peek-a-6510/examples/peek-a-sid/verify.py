@@ -17,7 +17,7 @@ from threading import Lock
 from typing import Any
 
 SOURCE = Path(__file__).resolve().parent
-sys.path.insert(0, str(SOURCE.parents[2] / "scripts"))
+sys.path.insert(0, str(SOURCE.parents[1] / "scripts"))
 from peek6510 import vice as vd  # noqa: E402
 
 PAL_HZ = 985248

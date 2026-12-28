@@ -1,19 +1,19 @@
-"""Contributed looks for images. Not part of the peek6510 library: an example that uses it.
+"""Ready-made looks, and the steps they are made of.
 
-Copy this file and change it. Only `peek6510.image` is imported, and nothing imports this file.
+    from peek6510.image import looks
+    looks.neon("face.png").save("face.prg")
 
-    import image_looks
-    image_looks.neon("face.png").save("face.prg")
-
-How steps work: references/image.md.
+The looks are at the end of this file. To make your own, join the steps in another way.
+Guide: references/image.md.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 
-# First, because it installs numpy in a pysess session.
-from peek6510.image import (
+import numpy as np
+
+from . import (
     HEIGHT,
     WIDTH,
     Art,
@@ -27,9 +27,6 @@ from peek6510.image import (
     stretch,
     tone,
 )
-
-# isort: split
-import numpy as np
 
 
 @step
