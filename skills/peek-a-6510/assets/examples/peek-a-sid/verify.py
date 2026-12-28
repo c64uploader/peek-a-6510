@@ -17,7 +17,7 @@ from threading import Lock
 
 SOURCE = Path(__file__).resolve().parent
 sys.path.insert(0, str(SOURCE.parents[2] / "scripts"))
-import vice_driver as vd  # noqa: E402
+from peek6510 import vice as vd  # noqa: E402
 
 PAL_HZ = 985248
 # VICE's "Joyport I/O simulation" device drives $DC01 with raw, active-low levels.

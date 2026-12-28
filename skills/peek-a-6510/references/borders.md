@@ -120,7 +120,7 @@ Implemented in [scroller.inc](../assets/examples/peek-a-border/scroller.inc).
 - Seamless scroll: X-expanded letters `54` px apart cover the visible `384` px plus one letter. Assign sprites left to right (`spr0` leftmost), which keeps `spr0`/`spr1` away from the right edge. Left of the screen, X continues from `503` downwards.
 - For `X >= 356` the garbage row (section 5) uses `$D026`: set it to the background color until line `Y + 1`.
 
-## 8. 1-Turn Verification (`vice_driver`)
+## 8. 1-Turn Verification (`peek6510.vice`)
 
 ```python
 with v.paused():

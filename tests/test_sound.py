@@ -1,4 +1,4 @@
-"""Needs numpy and pyresidfp: uv run --with numpy --with pyresidfp python -m pytest"""
+"""Needs numpy and pyresidfp: uv run --all-extras pytest"""
 
 import shutil
 import subprocess
@@ -10,8 +10,8 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("pyresidfp")
 
-import sid_offline as so  # noqa: E402
-from vice_driver import Vice  # noqa: E402
+from peek6510 import sound as so  # noqa: E402
+from peek6510.vice import Vice  # noqa: E402
 
 A4 = round(440 * 2**24 / so.PAL)
 NOTE = [(0, 0, A4 & 255), (0, 1, A4 >> 8), (0, 6, 0xF0), (0, 0x18, 0x0F), (0, 4, 0x21)]

@@ -1,6 +1,6 @@
 # SID Offline: Record Once, Render Many Variants
 
-A SID only sees register writes. [sid_offline.py](../scripts/sid_offline.py) works on that list of `(cycle, register, value)`:
+A SID only sees register writes. [peek6510.sound](../scripts/peek6510/sound.py) works on that list of `(cycle, register, value)`:
 
 1. **Record** it in VICE, for any program. Works in warp, about 6x real time.
 2. **Edit** it: solo a voice, scale the filter, or leave it.
@@ -12,18 +12,18 @@ A SID only sees register writes. [sid_offline.py](../scripts/sid_offline.py) wor
 
 ```bash
 pysess new -n snd -t 90 <<'EOF'
-import sys; sys.path.insert(0, "<skill-dir>/scripts")
-pysess.venv.use("sid"); pysess.venv.install("numpy", "pyresidfp")
-import numpy as np, sid_offline as so, vice_driver as vd
-v = vd.Vice.launch(sound="/tmp/p.sidlog")      # .sidlog = the list, .wav = real-time sound
+pysess.import_file("<skill-dir>/scripts/peek6510")
+from peek6510 import sound, vice
+import numpy as np                             # after sound, which installs it
+v = vice.Vice.launch(sound="/tmp/p.sidlog")      # .sidlog = the list, .wav = real-time sound
 v.load_symbols("/tmp/p.lbl"); v.autostart("/tmp/p.prg")
 v.until("start", timeout=30); a = v.cycle()
 v.run(2); b = v.cycle()                        # 2 s in warp = 10 s or more of music
 v.quit()                                       # completes the file
-log = so.read_log("/tmp/p.sidlog", a, b)
-x = so.render(log, chip=8580)                  # samples -1..1 at 48 kHz
-so.write_wav("/tmp/p.wav", x)
-so.level(x), so.bands(x), so.level(so.render(so.solo(log, {2})))
+log = sound.read_log("/tmp/p.sidlog", a, b)
+x = sound.render(log, chip=8580)                  # samples -1..1 at 48 kHz
+sound.write_wav("/tmp/p.wav", x)
+sound.level(x), sound.bands(x), sound.level(sound.render(sound.solo(log, {2})))
 EOF
 ```
 
@@ -32,7 +32,7 @@ EOF
 | `read_log(path, start, end)` | a part between two `v.cycle()` values |
 | `solo(log, {0, 2})` | only these voices, with sync, ring modulation and filter intact |
 | `scale_cutoff(log, 0.75)` | the same music with another filter tuning |
-| `render(log, chip, engine, clock)` | sound; `clock=so.NTSC` for NTSC |
+| `render(log, chip, engine, clock)` | sound; `clock=sound.NTSC` for NTSC |
 | `filter_peak(cutoff, chip)` | what a cutoff value means in Hz |
 | `attack_delays(restart, sr, restart_ad)` | attack delay of 500 notes with random lengths |
 | `score(log, step)` | the notes as a text table; `notes()` gives them as data |
@@ -40,7 +40,7 @@ EOF
 
 A log is a plain list: write your own to test one sound without a program. `$D41B`/`$D41C` reads and NMIs happened in VICE, so filter FM is in the log. `solo` cannot undo what the program computed from them.
 
-`pyresidfp` (GPL) has ready packages up to Python 3.14. Newer versions need a C++ compiler.
+`pyresidfp` (GPL) is optional: it is installed when the default engine is first used, and any other `engine` works without it. It has ready packages up to Python 3.14. Newer versions need a C++ compiler.
 
 ## 2. Analysis
 
@@ -53,13 +53,13 @@ A log is a plain list: write your own to test one sound without a program. `$D41
 
 ```python
 # a = v.cycle() at "start", b = v.cycle() before v.quit(); the time before `start` is mostly missing
-# in a VICE WAV, so count from its end. For a rendered log: x = so.render(log)
-x = so.read_wav("/tmp/p.wav"); x = x[len(x) - round((b - a) / so.PAL * so.RATE):]
-n = round(16 * 20 * 4914 / so.PAL * so.RATE)     # one bar: steps * ticks per step * cycles per tick
-print("bar level  peak", *so.OCTAVES[:-1])       # each column: from this Hz up to the next
+# in a VICE WAV, so count from its end. For a rendered log: x = sound.render(log)
+x = sound.read_wav("/tmp/p.wav"); x = x[len(x) - round((b - a) / sound.PAL * sound.RATE):]
+n = round(16 * 20 * 4914 / sound.PAL * sound.RATE)     # one bar: steps * ticks per step * cycles per tick
+print("bar level  peak", *sound.OCTAVES[:-1])       # each column: from this Hz up to the next
 for i in range(len(x) // n):
     y = x[i * n:(i + 1) * n]
-    print(i + 1, so.level(y), round(float(abs(y).max()), 2), so.bands(y))
+    print(i + 1, sound.level(y), round(float(abs(y).max()), 2), sound.bands(y))
 ```
 
 Compare bars with each other, with a version you like, or with the other chip: there is no correct absolute value. `bands` is relative to the total, as chips and emulators differ in loudness. Numbers are from `peek-a-sid`:
@@ -82,7 +82,7 @@ Single notes (filter sweep, drum shape, hard restart dip, clipping, spectrogram)
 
 ```python
 tick = 4914                          # cycles between two player calls: 200 Hz here, 19656 for one per frame
-print(so.score(log, 36 * tick))      # this song: 36 ticks per step
+print(sound.score(log, 36 * tick))      # this song: 36 ticks per step
 ```
 
 ```
@@ -148,8 +148,8 @@ import ctypes
 class CRsid:
     lib = ctypes.CDLL("/tmp/crsid_engine.so")  # global state: only one CRsid at a time
     def __init__(self, chip, clock):
-        if clock != so.PAL: raise ValueError("this example is PAL only")
-        self.lib.sid_new(chip, so.RATE); self.now = 0
+        if clock != sound.PAL: raise ValueError("this example is PAL only")
+        self.lib.sid_new(chip, sound.RATE); self.now = 0
     def run(self, log, end):
         rows = np.array(log, dtype=np.int32).reshape(-1, 3)
         out = np.zeros((end - self.now) // 20 + 64, np.int16)  # a sample is 20.5 cycles
@@ -157,7 +157,7 @@ class CRsid:
         self.now = end
         return out[:n] / 32768
     def read(self, reg): return self.lib.sid_read(reg)
-x = so.render(log, engine=CRsid)
+x = sound.render(log, engine=CRsid)
 ```
 
 cRSID rounds the clock and returns 48060 samples per second: 0.1% slow and 2 cents flat when played at 48000 Hz. Make the buffer fit the engine's real rate: too small, and C code writes past its end.

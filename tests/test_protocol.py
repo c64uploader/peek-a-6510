@@ -9,8 +9,8 @@ import time
 from unittest.mock import patch
 
 import pytest
-from vice_driver import SymbolTable, Vice
-from vice_driver.protocol import (
+from peek6510.vice import SymbolTable, Vice
+from peek6510.vice.protocol import (
     API_VERSION,
     CMD_CHECKPOINT_LIST,
     CMD_EXIT,

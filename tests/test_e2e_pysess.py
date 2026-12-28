@@ -40,7 +40,7 @@ def test_e2e_pysess_workflow(tmp_path: Path) -> None:
 
     repo_root = Path(__file__).resolve().parent.parent
     skill_root = repo_root / "skills" / "peek-a-6510"
-    skill_scripts = skill_root / "scripts"
+    package = skill_root / "scripts" / "peek6510"
     hello_s = skill_root / "assets" / "examples" / "hello" / "hello.s"
     prg = tmp_path / "hello.prg"
     lbl = tmp_path / "hello.lbl"
@@ -105,13 +105,13 @@ def test_e2e_pysess_workflow(tmp_path: Path) -> None:
                 "-n",
                 session,
                 "-c",
-                f"import sys; sys.path.insert(0, {str(skill_scripts)!r}); import vice_driver as vd",
+                f"pysess.import_file({str(package)!r}); from peek6510 import vice",
             ],
             check=True,
             capture_output=True,
             text=True,
         )
-        _py(f"v = vd.Vice({addr!r})")
+        _py(f"v = vice.Vice({addr!r})")
         _py(f"v.load_symbols({str(lbl)!r}, clear=True)")
         _py("v.bp('loop')")
         _py(f"v.autostart({str(prg)!r}, run=True)")

@@ -18,8 +18,9 @@ Agents use VICE interactively through [pysess](https://github.com/tsaarni/pysess
 The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 
 - [`SKILL.md`](skills/peek-a-6510/SKILL.md) contains the activation description and primary workflow.
-- [`scripts/vice_driver/`](skills/peek-a-6510/scripts/vice_driver/) provides the VICE binary-monitor client.
-- [`scripts/sid_offline.py`](skills/peek-a-6510/scripts/sid_offline.py) turns recorded SID register writes into sound, for fast sound analysis.
+- [`scripts/peek6510/`](skills/peek-a-6510/scripts/peek6510/) is the Python package, for the skill and for your own programs:
+  - `peek6510.vice` runs and debugs programs through the VICE binary monitor.
+  - `peek6510.sound` turns recorded SID register writes into sound, for fast sound analysis.
 - [`references/`](skills/peek-a-6510/references/) contains focused C64 hardware guidance.
 - [`assets/examples/`](skills/peek-a-6510/assets/examples/) contains buildable 6502 assembly examples.
 - [`tests/`](tests/) contains unit and integration tests.
@@ -43,11 +44,26 @@ x64sc peek_a_border.prg
 
 The `.prg` also runs on real hardware. `hello` and `peek-a-sid` build the same way with their own file names.
 
+## Use as a library
+
+```bash
+pip install "peek-a-6510[sound,residfp] @ git+https://github.com/tsaarni/peek-a-6510"
+```
+
+```python
+from peek6510 import vice
+
+v = vice.Vice.launch()
+v.autostart("hello.prg")
+```
+
+`peek6510.vice` has no dependencies. The extra `sound` adds numpy. `residfp` adds the default sound engine (GPL), which is loaded only when used.
+
 ## Development
 
 ```bash
-uv sync
-uv run pytest
+uv sync --all-extras
+uv run --all-extras pytest
 uv run ruff check .
 ```
 

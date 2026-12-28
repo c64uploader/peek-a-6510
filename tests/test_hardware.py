@@ -8,7 +8,7 @@ import zlib
 from pathlib import Path
 
 import pytest
-from vice_driver import (
+from peek6510.vice import (
     JOY_FIRE,
     Frame,
     Vice,

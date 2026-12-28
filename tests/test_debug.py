@@ -8,8 +8,8 @@ from collections.abc import Generator
 from pathlib import Path
 
 import pytest
-from vice_driver import SymbolTable, Vice, ViceError, disasm_bytes, disasm_one
-from vice_driver.disasm import OPCODE_CYCLES, OPCODES
+from peek6510.vice import SymbolTable, Vice, ViceError, disasm_bytes, disasm_one
+from peek6510.vice.disasm import OPCODE_CYCLES, OPCODES
 
 
 @pytest.fixture(autouse=False)

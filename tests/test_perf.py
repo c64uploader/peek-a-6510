@@ -7,8 +7,8 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from vice_driver import SymbolTable, Vice
-from vice_driver.perf import breakdown
+from peek6510.vice import SymbolTable, Vice
+from peek6510.vice.perf import breakdown
 
 SOURCE = """
 .segment "CODE"

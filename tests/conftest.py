@@ -9,7 +9,7 @@ import time
 from collections.abc import Generator
 
 import pytest
-from vice_driver import Vice
+from peek6510.vice import Vice
 
 
 def _free_port() -> int:

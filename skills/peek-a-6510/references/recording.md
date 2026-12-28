@@ -3,12 +3,12 @@
 ## Sound (VICE)
 
 ```python
-v = vd.Vice.launch(warp=False, sound="/tmp/tune.wav")  # headless works; real time only
+v = vice.Vice.launch(warp=False, sound="/tmp/tune.wav")  # headless works; real time only
 v.load_symbols("/tmp/p.lbl"); v.autostart("/tmp/p.prg")  # after the boot, unlike load_prg()
 v.run(20); v.quit()                                    # quit() completes the file
 ```
 
-Faster than real time, for many variants: [sid-offline.md](./sid-offline.md). Solo voices, compare SID chips and check the result: [sid.md](./sid.md).
+Faster than real time, for many variants: [sound.md](./sound.md). Solo voices, compare SID chips and check the result: [sid.md](./sid.md).
 
 ## Video (C64 Ultimate)
 

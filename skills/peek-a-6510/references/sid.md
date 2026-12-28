@@ -66,7 +66,7 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 - Do not detect the chip to choose a filter table: the known trick reads oscillator 3, and an emulated SID can combine 6581 waveforms with an 8580 filter.
 - On the C64 Ultimate check `c64ctl config get "UltiSID Configuration"`: filter curve and resonance change the sound. Ask before changing them.
 
-**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step. The VICE 6581 stays at 340 to 460 Hz below about 130. Other emulators measure 20 to 40% lower: see [sid-offline.md](./sid-offline.md) section 4 before relying on exact cutoffs, such as the vowels below.
+**All 11 bits.** Cutoff = `$D416 << 3 | $D415 & 7`. A slow sweep through `$D416` alone moves in audible steps: keep a 16-bit value and write both. Measured band-pass peak at full resonance (VICE 8580): about 9 Hz per 11-bit step. The VICE 6581 stays at 340 to 460 Hz below about 130. Other emulators measure 20 to 40% lower: see [sound.md](./sound.md) section 4 before relying on exact cutoffs, such as the vowels below.
 
 **Vowel choir** (three voices, one singer; `synth.inc`, `INST_FORMANT` in the song). A vowel is two resonances:
 
@@ -83,7 +83,7 @@ Half-power frequency (Hz) of noise through the low-pass, by `$D416`:
 
 ## 5. Check without hearing
 
-Many variants, statistics, a whole song as a note table, or balance per bar: [sid-offline.md](./sid-offline.md).
+Many variants, statistics, a whole song as a note table, or balance per bar: [sound.md](./sound.md).
 
 **Notes, waveforms, envelopes** (warp, headless). One line per frame; compare with the score and tables (note names mean nothing for noise):
 
@@ -104,7 +104,7 @@ print(*v.collect("vblank_done", sid_row, count=60, timeout=20), sep="\n")
 
 ```python
 def record(prg, lbl, wav, chip=0, mute=(), seconds=8):  # chip 0 = 6581, 1 = 8580; mute voices 0..2
-    v = vd.Vice.launch(warp=False, sound=wav, extra_args=("-sidmodel", str(chip)))
+    v = vice.Vice.launch(warp=False, sound=wav, extra_args=("-sidmodel", str(chip)))
     try:
         v.load_symbols(lbl); v.autostart(prg); v.until("start", timeout=30)
         for n in mute:  # sta $D404+7n -> $E404+7n (RAM under ROM): same cycles and flags

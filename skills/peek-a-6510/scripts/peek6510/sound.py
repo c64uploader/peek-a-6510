@@ -1,8 +1,7 @@
 """Turn a list of SID register writes into sound, faster than real time, and measure it.
 
 Record the list in VICE with `Vice.launch(sound="x.sidlog")`, edit it here, render it with a
-software SID. Needs numpy and, for the built-in engine, pyresidfp.
-Guide, limits and other engines: references/sid-offline.md.
+software SID. Guide, limits and other engines: references/sound.md.
 """
 
 from __future__ import annotations
@@ -13,7 +12,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-import numpy as np
+from ._deps import require
+
+require("sound")
+import numpy as np  # noqa: E402
 
 PAL = 985248
 NTSC = 1022727
@@ -39,16 +41,13 @@ EngineFactory = Callable[[int, int], Engine]  # (chip 6581 or 8580, clock in Hz)
 
 
 class ReSidFp:
-    """reSIDfp from the pyresidfp package."""
+    """reSIDfp from the pyresidfp package, which is loaded when you create the first engine."""
 
     def __init__(self, chip: int = 8580, clock: int = PAL) -> None:
-        try:
-            from pyresidfp import ReadableRegister, SoundInterfaceDevice
-            from pyresidfp._pyresidfp import ChipModel, SamplingMethod
-        except ImportError as error:
-            raise RuntimeError(
-                'no pyresidfp: pysess.venv.install("pyresidfp") or pip install pyresidfp'
-            ) from error
+        require("residfp")
+        from pyresidfp import ReadableRegister, SoundInterfaceDevice
+        from pyresidfp._pyresidfp import ChipModel, SamplingMethod
+
         model = {6581: ChipModel.MOS6581, 8580: ChipModel.MOS8580}[chip]
         device = SoundInterfaceDevice(model, SamplingMethod.RESAMPLE, float(clock), float(RATE))
         self._sid: Any = device._sid  # the plain write/clock calls are much faster

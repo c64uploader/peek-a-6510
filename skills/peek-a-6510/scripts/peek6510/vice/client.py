@@ -328,7 +328,7 @@ class Vice:
         """Spawn a managed ``x64sc`` instance, wait for Binary Monitor, and connect.
 
         ``sound=True`` plays audio, ``sound="out.wav"`` records it, and ``sound="out.sidlog"``
-        lists all SID register writes for ``sid_offline.read_log()``. Files are complete after
+        lists all SID register writes for ``peek6510.sound.read_log()``. Files are complete after
         ``quit()``. Playing and WAV need ``warp=False``.
         """
         suffix = "" if isinstance(sound, bool) else os.path.splitext(sound)[1].lower()

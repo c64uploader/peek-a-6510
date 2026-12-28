@@ -10,8 +10,8 @@ import time
 from pathlib import Path
 
 import pytest
-import vice_driver
-from vice_driver import Stop, Vice
+from peek6510 import vice
+from peek6510.vice import Stop, Vice
 
 
 def test_memory_and_hexdump(vice: Vice) -> None:
@@ -163,10 +163,10 @@ def test_launch_headless_and_missing_binary() -> None:
 def test_launch_does_not_outlive_python(state: str) -> None:
     if shutil.which("x64sc") is None:
         pytest.skip("x64sc not found on PATH")
-    code = "from vice_driver import Vice; v = Vice.launch(); print(v._proc.pid, flush=True)"
+    code = "from peek6510.vice import Vice; v = Vice.launch(); print(v._proc.pid, flush=True)"
     if state == "resumed":
         code += "; f = v.resume()"
-    env = {**os.environ, "PYTHONPATH": str(Path(vice_driver.__file__).parents[1])}
+    env = {**os.environ, "PYTHONPATH": str(Path(vice.__file__).parents[2])}
     out = subprocess.run(
         [sys.executable, "-c", code],
         env=env,

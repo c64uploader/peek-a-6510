@@ -8,16 +8,27 @@ license: Apache-2.0
 
 The interactive workflows below use [pysess](https://github.com/tsaarni/pysess) for persistent Python sessions.
 
+One Python package, [scripts/peek6510](./scripts/peek6510/), has a module per subject. Read its guide before you use it:
+
+| Module | For | Guide |
+|---|---|---|
+| `peek6510.vice` | run, inspect and debug programs in VICE | this file |
+| `peek6510.sound` | SID register logs to sound, measurements, scores | [sound.md](./references/sound.md) |
+
+`sound` installs its packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.
+If `import_file` says `No such file` for the folder, update pysess: `uv tool upgrade pysess`.
+
 ## 1. Start & connect
 
 ```bash
 # Quick managed headless session in Python:
-pysess new -n vice -c 'import sys; sys.path.insert(0, "<skill-dir>/scripts"); import vice_driver as vd; v = vd.Vice.launch()'
+pysess new -n vice -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
+from peek6510 import vice; v = vice.Vice.launch()'
 
 # Or launch externally via runagent and attach:
 runagent run -n vice -- x64sc -console -default -sounddev dummy -warp \
     -binarymonitor -binarymonitoraddress ip4://127.0.0.1:6502
-pysess exec vice -c 'v = vd.Vice("127.0.0.1:6502")'
+pysess exec vice -c 'v = vice.Vice("127.0.0.1:6502")'
 ```
 
 When the user wants to watch, use one visible window (`launch(headless=False, warp=False)`, `sound=True` for audio) and hot-reload into it; `with v.fast():` speeds up checks. Otherwise stay headless.
