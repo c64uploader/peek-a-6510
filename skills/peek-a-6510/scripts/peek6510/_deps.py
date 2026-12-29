@@ -10,6 +10,7 @@ VENV = "peek-a-6510"
 REQUIREMENTS = {
     "image": {"numpy": "numpy>=2", "PIL": "pillow>=11"},
     "sound": {"numpy": "numpy>=2"},
+    "psid": {"py65": "py65>=1.2"},
     "residfp": {"pyresidfp": "pyresidfp"},
 }
 

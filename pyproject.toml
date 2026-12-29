@@ -10,6 +10,7 @@ dependencies = []
 [project.optional-dependencies]  # same as peek6510/_deps.py
 image = ["numpy>=2", "pillow>=11"]
 sound = ["numpy>=2"]
+psid = ["py65>=1.2"]
 residfp = ["pyresidfp"]  # GPL; default engine of peek6510.sound, loaded when used
 
 [build-system]

@@ -1,0 +1,534 @@
+"""Any SID music as the text of `peek6510.tune`: tempo, notes and instruments.
+
+It looks only at what reaches the SID, so it works with every player. The result is a reading,
+not a copy: `Reading.match` says how much of the original its own registers reproduce.
+Guide and limits: references/tune.md.
+"""
+
+from __future__ import annotations
+
+import math
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import sound, tune
+from ._text import Text
+from .sound import Log, SidRun, np
+from .tune import Tune
+
+HEAD = 32  # ticks of a note that go into the tables of its instrument
+
+
+@dataclass
+class _Hit:
+    """One attack of a voice, in tempo."""
+
+    voice: int
+    start: int
+    stop: int  # the next attack
+    off: int  # first tick without gate, or `stop`
+    row: int = 0
+    rows: int = 0
+    base: int = 60
+    ties: list[tuple[int, int]] = field(default_factory=list)
+    instrument: str = ""
+
+
+@dataclass(frozen=True, repr=False)
+class Reading:
+    text: str
+    match: dict[str, float]  # percent of the sounding ticks, and of the notes, that are right
+    warnings: list[str]
+
+    @property
+    def tune(self) -> Tune:
+        """The text as a tune, to show, edit, play or save."""
+        return tune.parse(self.text)
+
+    def __repr__(self) -> str:
+        found = ", ".join(f"{name} {value:.0f}%" for name, value in self.match.items())
+        return "\n".join([f"<Reading {self.tune!r}", f"right: {found}", *self.warnings]) + ">"
+
+
+def read(
+    music: str | Path | SidRun | Log,
+    bar: int | None = None,
+    tick: int | None = None,
+    song: int | None = None,
+    seconds: float = 60,
+) -> Reading:
+    """Write music as text: a .sid or .sidlog file, or the result of `run_sid` or `read_log`.
+
+    `song` and `seconds` are for .sid files, as in `sound.run_sid`.
+
+    `bar`: rows in a bar, if the guess is wrong. `tick`: cycles between two calls of the player,
+    needed for a log of a program that does not play once per PAL frame."""
+    if isinstance(music, str | Path):
+        path = Path(music)
+        log_file = path.suffix == ".sidlog"
+        music = sound.read_log(path) if log_file else sound.run_sid(path, song, seconds)
+    title, clock = "", sound.PAL
+    if isinstance(music, SidRun):
+        title, clock, tick = f"{music.title}, {music.author}", music.clock, music.tick
+        log, phase = music.log, 0
+    else:
+        log = music
+        phase = _quiet(log, tick or tune.FRAME)
+    tick = tick or tune.FRAME
+    states, attacks = _ticks(log, tick, phase)
+    if clock != sound.PAL:  # the same sound with the clock of a PAL machine
+        tick = round(tick * sound.PAL / clock)
+        for voice in range(3):
+            q = (states[:, 7 * voice] | states[:, 7 * voice + 1] << 8) * clock // sound.PAL
+            states[:, 7 * voice], states[:, 7 * voice + 1] = q & 255, q >> 8 & 255
+    hits = [hit for voice in range(3) for hit in _hits(states, attacks[voice], voice)]
+    if len(hits) < 4:
+        raise ValueError("fewer than four notes: nothing to read")
+    tempo, first, steady = _grid(sorted({hit.start for hit in hits}))
+    bar = bar or (32 if tempo * tick / sound.PAL < 0.08 else 16)
+    warnings = []
+    if steady < 0.9:
+        warnings.append(
+            f"only {steady:.0%} of the notes are on a steady beat: does the speed vary?"
+        )
+    total = len(hits)
+    lost = _place(hits, tempo, first)
+    if lost:
+        warnings.append(f"{lost} notes shorter than a row are left out")
+    pitches = [_pitch(states, voice) for voice in range(3)]
+    for hit in hits:
+        _melody(hit, pitches[hit.voice], states, tempo, first)
+    instruments = _instruments(hits, states, pitches)
+    if any((states[:, 23] & 7 > 0) & (states[:, 24] & 0x70 > 0)):
+        warnings.append("the filter is in use: the text has no filter yet, so it sounds brighter")
+    if any(states[hit.start, 7 * hit.voice + 4] & 6 for hit in hits):
+        warnings.append("sync or ring modulation: the pitch of the voice before matters too")
+
+    count = max(hit.row + hit.rows for hit in hits)
+    volumes = []
+    for n in range(math.ceil(count / bar)):
+        at = min(len(states) - 1, round(first + (n + 0.5) * bar * tempo))
+        volumes.append(int(states[at, 24] & 15))
+    head = [f"# {title}"] if title.strip(", ") else []
+    head += [f"tempo {tempo:.6g}", f"bar {bar}"]
+    head += [f"tick {tick}"] if tick != tune.FRAME else []
+    body = "\n".join(head + instruments + _music(hits, bar, volumes)) + "\n"
+    match = _match(tune.parse(body), states, round(first), hits, total)
+    notes = [f"# {name}: {value:.0f}% right" for name, value in match.items()]
+    notes += [f"# warning: {text}" for text in warnings]
+    return Reading(Text("\n".join(notes) + "\n" + body), match, warnings)
+
+
+# 1. Registers to notes ------------------------------------------------------------------------
+
+
+def _quiet(log: Log, tick: int) -> int:
+    """The time in a tick that is farthest from any write, to cut the log there."""
+    busy = sorted({cycle % tick for cycle, _, _ in log})
+    gaps = [(b - a, a) for a, b in zip(busy, busy[1:] + [busy[0] + tick], strict=True)]
+    size, start = max(gaps)
+    return (start + size // 2) % tick
+
+
+def _ticks(log: Log, tick: int, phase: int) -> tuple[np.ndarray, list[list[int]]]:
+    """Registers at the end of every tick, and the ticks in which each voice has an attack."""
+    count = (log[-1][0] - phase) // tick + 2
+    table = np.zeros((count, 25), np.int64)
+    attacks: list[list[int]] = [[], [], []]
+    now, f = [0] * 25, 0
+    for cycle, reg, value in log:
+        g = max(0, (cycle - phase) // tick + (phase > 0))
+        while f < g:
+            table[f] = now
+            f += 1
+        voice, part = divmod(reg, 7)
+        rises = part == 4 and value & 1 and not now[reg] & 1
+        if voice < 3 and rises and (not attacks[voice] or attacks[voice][-1] != g):
+            attacks[voice].append(g)
+        now[reg] = value
+    table[f:] = now
+    return table, attacks
+
+
+def _hits(states: np.ndarray, attacks: list[int], voice: int) -> list[_Hit]:
+    out = []
+    for start, stop in zip(attacks, attacks[1:] + [len(states)], strict=False):
+        gate = states[start:stop, 7 * voice + 4] & 1
+        closed = np.nonzero(gate == 0)[0]
+        off = start + int(closed[0]) if len(closed) else stop
+        out.append(_Hit(voice, start, stop, max(off, start + 1)))
+    return out
+
+
+def _pitch(states: np.ndarray, voice: int) -> np.ndarray:
+    q = np.maximum(states[:, 7 * voice] | states[:, 7 * voice + 1] << 8, 1)
+    return 69 + 12 * np.log2(q * sound.PAL / 2**24 / 440)
+
+
+def _grid(starts: list[int]) -> tuple[float, float, float]:
+    """Tempo, tick of the first row, and the share of notes that are on a row."""
+    at = np.array(starts, float)
+    gaps = np.diff(at)
+    best = (0.0, 1.0, at[0])
+    for guess in np.arange(24, 1.45, -0.02):
+        if np.mean(np.abs(gaps - np.round(gaps / guess) * guess) <= 1) < 0.85:
+            continue
+        rows = np.concatenate([[0], np.cumsum(np.round(gaps / guess))])
+        if rows[-1] == 0:
+            continue
+        size, first = np.polyfit(rows, at, 1)
+        for _ in range(4):  # long gaps can be a row off with the first guess
+            rows = np.round((at - first) / size)
+            near = np.abs(at - first - rows * size) <= 1
+            if np.ptp(rows[near]) == 0:
+                break
+            size, first = np.polyfit(rows[near], at[near], 1)
+        # A step of `size` ticks can only be proven by notes that would miss it.
+        near = np.mean(np.abs(at - first - rows * size) <= min(1.0, size / 5))
+        if near > best[0] + 0.02:
+            best = (float(near), float(size), float(first))
+        if near >= 0.97:
+            break
+    near, size, first = best
+    first += round((at[0] - first) / size) * size  # row 0 is the first note
+    if abs(size - round(size)) < 0.004:
+        size = float(round(size))
+        first = float(np.median(at - np.round((at - first) / size) * size))
+    return size, first, near
+
+
+def _place(hits: list[_Hit], tempo: float, first: float) -> int:
+    """Give every note its row. Returns how many notes had to go."""
+    lost = 0
+    for voice in range(3):
+        mine = [hit for hit in hits if hit.voice == voice]
+        for hit in mine:
+            hit.row = max(0, round((hit.start - first) / tempo))
+        for hit, following in zip(mine, mine[1:] + [None], strict=False):
+            end = following.row if following else max(hit.row + 1, _row(hit.stop, tempo, first))
+            hit.rows = end - hit.row
+            if hit.rows < 1:
+                hits.remove(hit)
+                lost += 1
+    return lost
+
+
+def _row(tick: int, tempo: float, first: float) -> int:
+    return round((tick - first) / tempo)
+
+
+def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, tempo: float, first: float) -> None:
+    """The written pitch of a note, and later pitches without an attack."""
+    line = pitch[hit.start : hit.off]
+    tone = states[hit.start : hit.off, 7 * hit.voice + 4] & 0x80 == 0
+    if not tone.any() or np.mean(tone) < 0.4:
+        hit.base = 60  # a drum; its instrument has fixed frequencies
+        return
+    steady: list[tuple[int, int]] = []
+    for n in range(hit.rows):
+        a, b = (round(first + (hit.row + n + k) * tempo) - hit.start for k in (0, 1))
+        part = line[max(a, 0) : b][tone[max(a, 0) : b]]
+        if len(part) >= max(2, (b - a) * 0.7) and np.ptp(part) < 0.8:
+            value = round(float(np.median(part)))
+            if not steady or steady[-1][1] != value:
+                steady.append((n, value))
+    counts = Counter(np.round(line[tone]).astype(int).tolist())
+    common = max(counts.values())
+    hit.base = min(value for value, n in counts.items() if n >= 0.7 * common)
+    moving = len(steady) > 1 and len({value for _, value in steady}) > 1
+    if moving and len(steady) <= max(2, hit.rows // 2) and steady[0][0] == 0:
+        hit.base = steady[0][1]
+        hit.ties = steady[1:]
+
+
+# 2. Instruments -------------------------------------------------------------------------------
+
+
+def _instruments(hits: list[_Hit], states: np.ndarray, pitches: list[np.ndarray]) -> list[str]:
+    """Group the notes by instrument, name the instruments in `hits`, and return their lines."""
+    broad: dict[tuple, dict[tuple, list[_Hit]]] = defaultdict(lambda: defaultdict(list))
+    for hit in hits:
+        r = 7 * hit.voice
+        head = states[hit.start : hit.start + 3, r + 4]
+        after = min(hit.start + 1, hit.stop - 1)  # some players set the envelope a tick late
+        envelope = tuple(states[after if after < hit.off else hit.start, r + 5 : r + 7].tolist())
+        waves = tuple((head[: max(1, hit.off - hit.start)] & 0xF6).tolist())
+        moves = pitches[hit.voice][hit.start : min(hit.start + 4, hit.off)] - hit.base
+        shape = tuple(round(float(x)) for x in moves)
+        broad[envelope][waves, shape].append(hit)
+    groups: list[tuple[tuple, list[_Hit]]] = []
+    for envelope, shapes in broad.items():
+        big = [group for group in shapes.values() if len(group) >= 4]
+        big = big or [max(shapes.values(), key=len)]
+        for group in shapes.values():
+            if not any(group is x for x in big):
+                wave = states[group[0].start, 7 * group[0].voice + 4] & 0xF0
+                same = [
+                    x for x in big if states[x[0].start, 7 * x[0].voice + 4] & 0xF0 == wave
+                ]  # rare shapes join the largest instrument that starts alike
+                max(same or big, key=len).extend(group)
+        groups += [(envelope, group) for group in big]
+    lines, used = [], Counter()
+    for envelope, group in sorted(groups, key=lambda item: -len(item[1])):
+        kind, words = _describe(envelope, group, states, pitches)
+        used[kind] += 1
+        name = f"{kind}{used[kind]}"
+        for hit in group:
+            hit.instrument = name
+        lines.append(f"ins {name} {words}")
+    return lines
+
+
+def _majority(rows: list[list], count: int) -> tuple[list, float]:
+    """Most common value in each column, and how often a cell has it."""
+    out, hit, total = [], 0, 0
+    for j in range(count):
+        cells = Counter(row[j] for row in rows if j < len(row))
+        if not cells:
+            break
+        value, n = cells.most_common(1)[0]
+        out.append(value)
+        hit, total = hit + n, total + sum(cells.values())
+    return out, hit / max(1, total)
+
+
+def _short(values: list[str]) -> str:
+    """Drop repeats at the end, and write repeats inside as `40*3`."""
+    while len(values) > 1 and values[-1] == values[-2]:
+        values.pop()
+    out: list[list] = []
+    for value in values:
+        if out and out[-1][0] == value:
+            out[-1][1] += 1
+        else:
+            out.append([value, 1])
+    return " ".join(value + (f"*{n}" if n > 1 else "") for value, n in out)
+
+
+def _describe(
+    envelope: tuple, group: list[_Hit], states: np.ndarray, pitches: list[np.ndarray]
+) -> tuple[str, str]:
+    held = Counter(hit.off - hit.start for hit in group if hit.off < hit.stop)
+    before = Counter(hit.stop - hit.off for hit in group)
+    n = len(group)
+    restart = next((k for k, c in before.most_common(1) if c >= 0.4 * n and k <= 8), 0)
+    fixed = next((k for k, c in held.most_common(1) if c >= 0.6 * n and not restart), None)
+    if not restart and fixed is None:
+        restart = min(8, min(before)) if min(before) > 1 else 0
+    cells = []
+    for hit in group:
+        stop = hit.stop - restart if fixed is not None else hit.off
+        cells.append(states[hit.start : max(hit.start + 1, stop), 7 * hit.voice + 4].tolist())
+    control, _ = _majority(cells, HEAD)
+    control = [value | 1 if j == 0 else value for j, value in enumerate(control)]
+    noise = sum(value & 0x80 > 0 for value in control[:8])
+    wave = max(control[: max(3, len(control))], key=control.count)
+    kind = {0x80: "noise", 0x40: "pulse", 0x20: "saw"}.get(wave & 0xF0, "tri")
+    if wave & 0xF0 not in (0x80, 0x40, 0x20, 0x10):
+        kind = "pulse" if wave & 0x40 else "tri"
+    drum = noise > 2 or control[0] & 0x80 and wave & 0x80
+    words = [kind]
+    if any(value & 0x40 for value in control):
+        words[0] = kind = "pulse"
+        words.append(_width(group, states))
+    words.append(f"adsr {envelope[0]:02x} {envelope[1]:02x}")
+    waves = _short([f"{value:02x}" for value in control])
+    if waves != f"{tune.WAVES[kind]:x}":
+        words.append(f"wave {waves}")
+    words += _bend(group, pitches, states)
+    if restart != 3:
+        words.append(f"hr {restart}")
+    for hit in group:  # a long silence after the gate is a rest
+        if restart and hit.stop - hit.off > restart + 1 or (not restart and fixed is None):
+            per_row = (hit.stop - hit.start) / hit.rows
+            hit.rows = max(1, min(hit.rows, math.ceil((hit.off - hit.start) / per_row)))
+            hit.ties = [tie for tie in hit.ties if tie[0] < hit.rows]
+    return "drum" if drum else kind, " ".join(words)
+
+
+def _bend(group: list[_Hit], pitches: list[np.ndarray], states: np.ndarray) -> list[str]:
+    """The `pitch` and `vib` options."""
+    relative, fixed, long = [], [], []
+    for hit in group:
+        stop = hit.off
+        if hit.ties:
+            share = hit.ties[0][0] / max(1, hit.rows)
+            stop = min(stop, hit.start + max(1, int(share * (hit.stop - hit.start))))
+        r = 7 * hit.voice
+        line = pitches[hit.voice][hit.start : stop] - hit.base
+        line = np.where(np.abs(line) < 0.1, 0, line)  # a slightly different frequency table
+        relative.append([f"{round(float(x) * 20) / 20 + 0.0:+g}" for x in line])
+        q = states[hit.start : stop, r] | states[hit.start : stop, r + 1] << 8
+        fixed.append([f"={x:04x}" for x in q.tolist()])
+        if len(line) >= 24:
+            long.append(line)
+    length = sorted(map(len, relative))[len(relative) // 2]
+    count = min(HEAD, max(1, length))
+    cells = []
+    for j in range(count):
+        a, b = (Counter(row[j] for row in rows if j < len(row)) for rows in (relative, fixed))
+        (x, n), (y, m) = a.most_common(1)[0], b.most_common(1)[0]
+        cells.append(y if m > n * 1.2 else x)
+    words = []
+    swing = _vibrato(long)
+    if swing:
+        after = swing[2]
+        cells = [x if x[0] == "=" or abs(float(x)) >= 1 else "+0" for x in cells[:after]] + ["+0"]
+        words = [f"vib {swing[0]} {swing[1]:g} after {after} rise {swing[3]}"]
+    table = _short(cells)
+    return ([] if table == "+0" else [f"pitch {table}"]) + words
+
+
+def _vibrato(lines: list[np.ndarray]) -> tuple[int, float, int, int] | None:
+    """Period, depth, start and rise of a small regular swing, from the long notes."""
+    found = []
+    for line in lines:
+        late = line[len(line) // 3 :]
+        late = late - (late.max() + late.min()) / 2
+        depth = float(np.ptp(late)) / 2
+        if not 0.03 < depth < 1 or len(late) < 16:
+            continue
+        lags = range(3, min(40, len(late) // 2))
+        match = [_alike(late[:-k], late[k:]) for k in lags]
+        good = [k for k, c in zip(lags, match, strict=True) if c > 0.8 and c >= max(match) - 0.05]
+        if good:
+            swings = np.nonzero(np.abs(line - round(float(np.median(line)))) > depth / 2)[0]
+            found.append((good[0], depth, int(swings[0]) if len(swings) else 0))
+    if len(found) < max(1, len(lines) // 3):
+        return None
+    period, depth, after = (float(np.median([x[k] for x in found])) for k in range(3))
+    return round(period), round(depth, 2), round(after), 1
+
+
+def _alike(a: np.ndarray, b: np.ndarray) -> float:
+    """Correlation; 0 if one of them stands still."""
+    size = float(np.std(a) * np.std(b))
+    return float(np.mean((a - a.mean()) * (b - b.mean()))) / size if size > 1e-9 else 0.0
+
+
+def _width(group: list[_Hit], states: np.ndarray) -> str:
+    rows = []
+    for hit in group:
+        r = 7 * hit.voice
+        part = states[hit.start : hit.off]
+        rows.append((part[:, r + 2] | (part[:, r + 3] & 15) << 8).tolist())
+    table, agree = _majority(rows, HEAD)
+    if agree > 0.9:
+        return _short([f"{value:03x}" for value in table])
+    steps = Counter(
+        abs(b - a) for row in rows for a, b in zip(row, row[1:], strict=False) if a != b
+    )
+    if steps:
+        step = steps.most_common(1)[0][0]
+        still = sum(a == b for row in rows for a, b in zip(row, row[1:], strict=False))
+        every = max(1, round(1 + still / sum(steps.values())))
+        values = np.array([value for row in rows for value in row])
+        low, high = int(values.min()) >> 8, int(values.max()) >> 8
+        if low < high and 0 < step <= 0x100:
+            pace = f" every {every}" if every > 1 else ""
+            return f"{low:x}-{high:x} step {step:x}{pace} start {rows[0][0]:03x}"
+    return f"{Counter(value for row in rows for value in row).most_common(1)[0][0]:03x}"
+
+
+# 3. Notes to text -----------------------------------------------------------------------------
+
+
+def _music(hits: list[_Hit], bar: int, volumes: list[int], part: int = 4) -> list[str]:
+    """The bars, in sections of `part` bars. A section that comes again is a copy."""
+    count = len(volumes)
+    cells = [[_cell_events(hits, voice, bar, n) for voice in range(3)] for n in range(count)]
+    out: list[str] = []
+    seen: dict[tuple, tuple[str, int]] = {}  # bars -> section and its first volume
+    for n in range(0, count, part):
+        block = cells[n : n + part]
+        loud = volumes[n : n + part]
+        key = (tuple(tuple(map(tuple, row)) for row in block), tuple(v - loud[0] for v in loud))
+        k = n // part
+        name = (chr(64 + k // 26) if k >= 26 else "") + chr(65 + k % 26)
+        if key in seen:
+            source, base = seen[key]
+            change = f" v{loud[0] - base:+d}" if loud[0] != base else ""
+            out.append(f"{name} = {source}{change}")
+            continue
+        seen[key] = name, loud[0]
+        out.append(f"{name}:")
+        current = ["", "", ""]
+        for row, volume in zip(block, loud, strict=True):
+            texts = []
+            for voice, events in enumerate(row):
+                words = []
+                for which, word in events:
+                    if which and which != current[voice]:
+                        words.append(f"@{which}")
+                        current[voice] = which
+                    words.append(word)
+                texts.append(_shorten(words, bar))
+            out.append(f"v{volume} | " + " | ".join(texts))
+    return out
+
+
+def _shorten(words: list[str], bar: int) -> str:
+    """`C4:3 D4:3 E4:3` -> `:3 C4 D4 E4`"""
+    if words in ([f".{bar}"], [f">:{bar}"]):
+        return words[0][0]
+    lengths = Counter(word.split(":")[1] for word in words if ":" in word)
+    for length, n in lengths.most_common(1):
+        if n > 2:
+            return " ".join([f":{length}"] + [word.removesuffix(f":{length}") for word in words])
+    return " ".join(words)
+
+
+def _cell_events(hits: list[_Hit], voice: int, bar: int, n: int) -> list[tuple[str, str]]:
+    """(instrument, word) of one voice in one bar."""
+    a, b = n * bar, (n + 1) * bar
+    out: list[tuple[str, str]] = []
+    row = a
+    for hit in hits:
+        if hit.voice != voice or hit.row >= b or hit.row + hit.rows <= a:
+            continue
+        points = [(0, hit.base)] + hit.ties + [(hit.rows, 0)]
+        for (x, pitch), (y, _) in zip(points, points[1:], strict=False):
+            start, stop = max(a, hit.row + x), min(b, hit.row + y)
+            if start >= stop:
+                continue
+            if start > row:
+                out.append(("", f".{start - row}"))
+            if hit.row + x < a:
+                out.append(("", f">:{stop - start}"))
+            else:
+                tie = "~" if x else ""
+                out.append((hit.instrument, f"{tie}{tune.note_name(pitch)}:{stop - start}"))
+            row = stop
+    if row < b:
+        out.append(("", f".{b - row}"))
+    return out
+
+
+def _match(
+    made: tune.Tune, states: np.ndarray, first: int, hits: list[_Hit], total: int
+) -> dict[str, float]:
+    ours = made.registers()
+    skip = max(0, -first)  # row 0 can lie just before the recording
+    size = min(len(ours), len(states) - first)
+    a, b = ours[skip:size], states[first + skip : first + size]
+    good: dict[str, list[np.ndarray]] = defaultdict(list)
+    for voice in range(3):
+        x, y = a[:, 7 * voice : 7 * voice + 7], b[:, 7 * voice : 7 * voice + 7]
+        on = y[:, 4] & 1 > 0
+        p, q = _pitch(a, voice), _pitch(b, voice)
+        good["pitch"].append((np.abs(p - q) < 0.5)[on])
+        good["waveform"].append((x[:, 4] | 1 == y[:, 4] | 1)[on])
+        good["envelope"].append((x[:, 5:] == y[:, 5:]).all(1)[on])
+        pulse = on & (y[:, 4] & 0x40 > 0)
+        wide = np.abs((x[:, 2] | x[:, 3] << 8) - (y[:, 2] | (y[:, 3] & 15) << 8)) <= 0x80
+        good["pulse width"].append(wide[pulse])
+    ours_on = {(note.voice, made.at(note.row)) for note in made.notes}
+    theirs = [(hit.voice, hit.start - first) for hit in hits if hit.start - first < size]
+    near = [any((v, f + d) in ours_on for d in (-1, 0, 1)) for v, f in theirs]
+    result = {"note starts": 100 * sum(near) / max(1, total - (len(hits) - len(theirs)))}
+    for name, parts in good.items():
+        joined = np.concatenate(parts)
+        if len(joined):
+            result[name] = 100 * float(np.mean(joined))
+    return result

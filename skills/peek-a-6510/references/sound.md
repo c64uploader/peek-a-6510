@@ -2,13 +2,32 @@
 
 A SID only sees register writes. [peek6510.sound](../scripts/peek6510/sound.py) works on that list of `(cycle, register, value)`:
 
-1. **Record** it in VICE, for any program. Works in warp, about 6x real time.
+1. **Get** it: `run_sid` runs a `.sid` file directly, 50x real time or more. For any other program, record it in VICE, about 6x real time in warp.
 2. **Edit** it: solo a voice, scale the filter, or leave it.
 3. **Render** it with a software SID in seconds, without running the program again.
 
-**Confirm the result in VICE**, then ask the user how it sounds.
+**Confirm your own music in VICE**, then ask the user how it sounds.
 
 ## 1. Use
+
+### Analyze a `.sid` file: no VICE
+
+```python
+from peek6510 import sound
+run = sound.run_sid("/path/tune.sid", seconds=30)        # song=2 for another; they count from 1
+run                                               # title, song 1 of 19, tick, PAL, chip
+print(sound.score(run.log, 2 * run.tick, clock=run.clock))   # here: 2 play calls per step
+x = sound.render(run.log, chip=run.chip or 8580, clock=run.clock)
+max(run.play_cycles), run.memory[0x8000:0x8010]   # CPU load; song data after the run
+```
+
+30 s is enough for tempo, instruments and the first theme. `c64ctl run --song` counts from 0.
+
+`UnsupportedSid` says why a tune needs VICE: RSID, own interrupts, two SIDs, undocumented opcodes, ROM calls, or reads of the raster line, timers or `$D41B`. There are no ROMs: a player that reads ROM *data* gets zeros without an error. `play_cycles` leaves out the cycles that the VIC-II steals.
+
+For the whole tune as text that you can change and play again, with its sounds: [tune.md](./tune.md).
+
+### Record any program in VICE
 
 ```bash
 pysess new -n snd -t 90 <<'EOF'
@@ -29,6 +48,7 @@ EOF
 
 | Call | For |
 |---|---|
+| `run_sid(path, song, seconds)` | a `.sid` file: `.log`, `.tick`, `.clock`, `.chip`, `.memory`, `.play_cycles` |
 | `read_log(path, start, end)` | a part between two `v.cycle()` values |
 | `solo(log, {0, 2})` | only these voices, with sync, ring modulation and filter intact |
 | `scale_cutoff(log, 0.75)` | the same music with another filter tuning |

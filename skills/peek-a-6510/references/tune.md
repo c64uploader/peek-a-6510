@@ -1,0 +1,177 @@
+# Tunes as Text: Read, Compose, Check
+
+One short text language for SID music, in both directions. No C64 player and no VICE.
+
+```
+.sid file or VICE log --read--> text --play--> registers per tick --> sound, or a .sidlog
+                                 ^ write or change it here
+```
+
+| Module | For |
+|---|---|
+| [tune.py](../scripts/peek6510/tune.py) | text to registers, register log and sound |
+| [transcribe.py](../scripts/peek6510/transcribe.py) | registers of any player to text |
+| [review.py](../scripts/peek6510/review.py) | loudness, attacks, clicks and lost notes as numbers |
+
+Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune).
+
+## 1. Use
+
+```bash
+pysess new -n tune -t 90 <<'EOF'
+pysess.import_file("<skill-dir>/scripts/peek6510")
+from peek6510 import review, sound, transcribe, tune
+t = tune.load("/tmp/my.tune")                  # a mistake stops here, with a list of all mistakes
+r = review.review(t); r                        # 10 s for 2 minutes of music
+EOF
+```
+
+Write the text to a file once. After that, keep `t` in the session, change only what is wrong, and print only what the change did:
+
+```bash
+pysess exec tune -t 30 <<'EOF'
+t2 = t.edit("adsr 2d 58", "adsr 4d 58", "D5:6 E5:2", "D5:4 E5:4")     # old, new, old, new
+r2 = review.review(t2); r2.diff(r)
+EOF
+pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav")'
+```
+
+| Call | For |
+|---|---|
+| `t` | length, tempo, sections with their first bar, instruments |
+| `t.show("Hymn", "horn")` | the lines of these sections, instruments, chords or arps, instead of the whole file |
+| `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
+| `t.save(path)` | `.tune` text, `.wav` sound or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s |
+| `review.review(t, 5, 12)` | measure only these bars, 1 to 2 s. Compare it with a review of the same bars |
+| `r2.diff(r)` | only the lines that changed |
+| `t.registers()`, `t.log()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
+| `t.notes`, `t.bars` | data for your own checks: `[n for n in t.notes if n.voice == 0 and n.pitch > 84]` |
+| `transcribe.read("/path/x.sid", song=2, seconds=60)` | a `.sid` or `.sidlog` file as text: `.tune`, `.text`, `.match`, `.warnings` |
+
+- **Time limit:** a step waits 10 s by default. Give a review of the whole tune `-t 30`, or run it beside other work: `f = pysess.bg(review.review, t)`, then `f.result()`.
+- **Memory:** a review renders the mix and each voice in its own process, and keeps the last eight results. Voices that did not change are not rendered again.
+- **Text in Python:** `tune.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: review.review(t.edit("adsr 2d", f"adsr {ad}"), 5, 8) for ad in ("2d", "4d", "6d")}`.
+- Use absolute paths, and a quoted heredoc for text that has quotes or `|`.
+
+## 2. Terms
+
+Use these words, in the text, the code and when you talk to the user:
+
+| Term | Meaning |
+|---|---|
+| **Frame** | One pass of the raster beam over the screen, always. PAL: 312 lines x 63 cycles = 19656 cycles, about 50 per second. NTSC: 263 x 65 = 17095 cycles, about 60 per second |
+| **Tick** | One call of the player. The registers are recorded once per tick. Normally one tick = one frame, started by the raster IRQ |
+| **Multispeed** | Several ticks per frame, usually started by a CIA timer: 2x, 4x. `tick 9828`, the cycles between two ticks, is 2x |
+| **Row** | One line of a tracker pattern: the smallest time step on which a note can start. Between two rows the player still runs on every tick and moves vibrato, pulse width, arpeggio and drum waveforms |
+| **Tempo** (or speed) | Ticks per row. `tempo 5` at one tick per frame on PAL: 1/10 s per row. The same music at 2x needs `tempo 10`. With a fraction, rows differ by one tick: `tempo 3.25` has rows of 3 and of 4 ticks |
+| **Instrument** | The sound of a note: waveform, ADSR, pulse width and pitch, tick by tick |
+| **Tied note** | A new pitch without a new attack (legato) |
+| **Section** | Some bars of all three voices. Not a tracker pattern, which belongs to one voice |
+| **Arpeggio pattern** (`arp`) | The notes of a chord by number, played one after another with a rhythm. Each is a note of its own, with an attack |
+| **Table arpeggio** | The classic SID chord effect: one note whose pitch jumps between the notes of a chord every tick or few. Part of an instrument (`pitch +0 +4 +7 +0 +4 +7`). The table does not repeat by itself yet: write the jumps out |
+| **Bar** | One line of the text, `bar` rows long |
+| **Beat** | A musical count, not a setting. BPM = 3007 / (tempo x rows per beat) on PAL at one tick per frame: tempo 5 with 4 rows per beat is 150 BPM |
+| **Voice** | One of the three SID channels, 1 to 3 in the text, 0 to 2 in Python |
+| **Gate** | Bit 0 of the control register. On starts the attack, off starts the release |
+| **Hard restart** | Gate off and `ADSR` 0 for the last ticks before a note, so that its attack starts on time. `hr` sets the number of ticks |
+
+Trackers use the same words (GoatTracker, SID-Wizard). GoatTracker also counts tempo and hard restart in ticks: multiply both in a multispeed tune. SID-Wizard keeps them per frame.
+
+## 3. The text
+
+```
+tempo 5                  # ticks per row, fractions allowed
+bar 32                   # rows in a bar
+unit 4                   # lengths count in units of 4 rows: 2 = 8 rows = 40 ticks = 75 BPM
+ins lead  pulse 5-8 step 4 start 600  adsr 2d 58  vib 11 .1 after 40 rise 30
+ins soft  tri  adsr 80 0b  gateoff 4
+ins low   tri  adsr 1c 78
+chord Dm D3 F3 A3
+chord Gm D3 G3 Bb3
+arp up @soft .2 1:2 2:2 3:2
+
+A:
+v10 | @lead D5:6 E5:2 | up Dm | @low D2:8
+| :2 F5 E5 D5 .2 | up Gm | G2:8
+B = A v+2
+B.2 | G5:4 ~A5:4 | = | =
+End:
+v8 | D5:4 .4 | up Dm | D2:8
+| . | . | >
+```
+
+**One line is one bar:** `[v VOLUME] | voice 1 | voice 2 | voice 3`. Volume 0 to 15 and the instrument of a voice stay until changed. Text after ` # ` is a comment.
+
+| Write | For |
+|---|---|
+| `Eb4:2` | pitch and length. C4 is middle C, A4 is 440 Hz |
+| `~F4:2` | tied note: new pitch without a new attack |
+| `.2`, `>:2` | rest; hold the note before |
+| `:2 C4 D4 E4` | one length for all notes after it in this bar |
+| `.` or `>` alone | a silent bar; hold through the bar |
+| `@NAME` | choose an instrument |
+| `chord Dm D3 F3 A3`, `arp up @soft .2 1:2 2:2 3:2`, `up Dm` | an arpeggio pattern counts the notes of a chord; a bar can hold several of them, and notes |
+| `A:` | start a section |
+| `B = A`, `B = A 3-6 v-2` | copy a section, or some of its bars, louder or softer. Bars that follow are added to it |
+| `B.2 \| ... \| = \| =` | replace a bar of a section; `=` keeps that voice |
+| `tick 9828` | cycles between two ticks, for multispeed tunes. Default: 19656, one tick per PAL frame |
+
+### Instruments
+
+`ins NAME WAVE [width] adsr AD SR [options]`. Values of `adsr`, `wave`, `step`, `start` and the width are hex. In tables, each value is one tick, `41*3` is three ticks, and the last one stays.
+
+| Option | For |
+|---|---|
+| `tri`, `saw`, `noise`, `pulse 800` | the wave; for `pulse` also a width, or a table such as `pulse 700 600 500` |
+| `pulse 5-8 step 4 every 2 start 600` | width that moves between these high digits, by 4 every second tick. It goes on from note to note |
+| `adsr 2d 58` | attack-decay and sustain-release. A note always rises to full level first, however low its sustain is |
+| `gateoff 4` | gate off after 4 ticks: with a slow attack the note stays soft, then fades with its release |
+| `wave 81 41` | control register tick by tick: noise click, then pulse. A value without the gate bit (`40`) switches the gate off |
+| `vib 11 .1 after 40 rise 30` | a swing of 11 ticks and 0.1 semitones, starts after 40 ticks, full 30 ticks later |
+| `pitch +12 +7 +0`, `pitch =4400 =2000` | semitones from the note, or fixed frequency registers, such as for drums |
+| `hr 3` | ticks of hard restart (gate off, `ADSR` 0) before the next note; 3 is the default |
+
+**Not in the language yet:** the filter, tempo changes inside a tune, and slides longer than a `pitch` table.
+
+## 4. Read a tune
+
+`transcribe.read` looks only at the registers, so it works with every player that `run_sid` can run, and with VICE logs. It finds the tempo, the notes and the instruments, and writes bars that come again as copies.
+
+`match` and the first lines of the text say how well it reproduces the original. Read them first:
+
+| Line | Counts as right |
+|---|---|
+| `note starts` | an attack within one tick |
+| `pitch` | within half a semitone, so vibrato and detune do not count |
+| `waveform`, `envelope` | the same register values |
+| `pulse width` | within `$80`. Low is normal for a sweep: it moves the same way, but not in phase |
+
+First minute of ten well-known tunes: note starts 100%, pitch 80 to 100%, waveform 98 to 100%, envelope 83 to 100%, pulse width 24 to 100%. The lowest pitch value is a tune with many slides. Four of them, rendered from the text, were within 2 dB of the original in every octave band.
+
+- Bar lines are a guess: 32 or 16 rows from the first note. Pass `bar=24` for a waltz.
+- A warning about the beat means that the tempo varies. Read a shorter part.
+- To read a part of a VICE log, pass `sound.read_log(path, start, end)`. If the program does not play once per PAL frame, also pass `tick=` with the cycles between two ticks.
+- Look around before you print the text. With `d = transcribe.read(...)`, `d.tune` gives the sections and instruments, `d.tune.show("A", "B")` two of them.
+- Someone else's tune stays someone else's. Study the text, but do not publish it or use its melodies.
+
+**To learn from a tune,** read it in this order: `tempo` and the ADSR of each instrument, the bass voice, how voice 2 fills gaps, then which sections are copies and what changes when they return.
+
+## 5. Compose
+
+1. **Plan** in a few lines: the main idea and where it returns or changes, the sections with their mood, the job of each voice in each section, the quietest and the fullest place, and how each instrument should come across.
+2. **Write** the whole tune, then `load` it. Fix all listed mistakes in one go.
+3. **Compare the review with the plan** (below). Change only what is wrong, one kind of thing at a time, and see in the `diff` that it did what you wanted.
+4. **Ask the user to listen.** The numbers find faults. They do not say if the music is good.
+
+| Look at | Ask |
+|---|---|
+| `click` | Is this instrument meant to have a hard attack? If not, look at its first ticks: another waveform or a pitch jump there is heard on every note |
+| `dB` of each voice | Is the voice that leads in front? Does the background stay there? Is the fullest place the one in the plan? |
+| `attack` | Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
+| `almost silent` | Is the note too short for its attack? |
+| Voice 1 alone, start to end | What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing |
+| A voice with two jobs | Does one cut off a note of the other that should ring? |
+
+A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: review and render it with `chip=8580` as well before you call a tune finished.
+
+To use a tune in a C64 program you need a player: see [sid.md](./sid.md). `t.registers()` is the reference to compare it with.

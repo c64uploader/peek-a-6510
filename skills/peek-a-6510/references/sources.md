@@ -16,8 +16,11 @@ Topic guides cite these short keys, e.g. `Bauer §3.8.1`.
 
 - **`Triad`** — *A SID player routine*: hard restart and why it needs two frames. <https://df.lth.se/~triad/krad/sidmidi.html>
 - **`reSID`** — envelope generator source with the ADSR delay bug explained. <https://sources.debian.org/src/lmms/1.1.3-8.1/plugins/sid/envelope.cc/>
+- **`py65`** — 6502 CPU emulator in Python (BSD), runs the players of `.sid` files. <https://github.com/mnaberez/py65>
 - **`pyresidfp`** — the detailed reSIDfp emulation of libsidplayfp as a Python package (GPL). <https://github.com/pyresidfp/pyresidfp>
 - **`cRSID`** — small SID player in C by Hermit (WTFPL). Its `libcRSID/C64/SID*.c` is a short, readable SID emulation: envelope with the ADSR delay bug, sync and ring routing, filter. <https://github.com/mdodkins/cRSID>
+- **`GoatTracker`** — manual of a SID tracker: ticks, tempo, hard restart, multispeed. <https://sources.debian.org/src/goattracker/2.70-1/readme.txt>
+- **`SID-Wizard`** — *Creating Chiptunes with SID-Wizard*: instruments, tied notes, multispeed, tempo to BPM. <https://files.commodore.software/reference-material/manuals/commodore-64-manuals/software-manuals/creating-chiptunes-with-sid-wizard-second-edition.pdf>
 - **`NESdev`** — *Arpeggio*: fast arpeggios and why low notes get muddy. <https://nesdev.org/wiki/Arpeggio>
 
 ## Emulators & Test Suites

@@ -12,7 +12,8 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
 - [`SKILL.md`](skills/peek-a-6510/SKILL.md): the skill and its main workflow.
 - [`peek6510`](skills/peek-a-6510/scripts/peek6510/): the Python package, for the skill and for your own programs.
   - `peek6510.vice` runs and debugs programs in VICE.
-  - `peek6510.sound` turns SID register writes into sound.
+  - `peek6510.sound` runs `.sid` files and turns SID register writes into sound.
+  - `peek6510.tune` plays SID music written as short text, and `peek6510.transcribe` reads `.sid` files into the same text.
   - `peek6510.image` turns images into C64 bitmaps.
 - [`references/`](skills/peek-a-6510/references/): guides to the package and the C64 hardware.
 

@@ -22,6 +22,7 @@ from pathlib import Path
 from types import TracebackType
 from typing import Any, Literal, Self
 
+from .._text import Text as _Text
 from .disasm import disasm_bytes, disasm_one
 from .hardware import format_cia, format_sid, format_vic
 from .perf import Perf, breakdown
@@ -109,13 +110,6 @@ _JOY_NAMES: dict[str, int] = {
     "right": JOY_RIGHT,
     "fire": JOY_FIRE,
 }
-
-
-class _Text(str):
-    """str subclass whose repr() renders multi-line text cleanly in pysess."""
-
-    def __repr__(self) -> str:
-        return str(self)
 
 
 class _Samples(list[Any]):

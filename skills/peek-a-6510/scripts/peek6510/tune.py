@@ -1,0 +1,661 @@
+"""SID music as short text: read it, play it, change it.
+
+One line of text is one bar, or one instrument. `parse` turns the text into a `Tune`,
+which gives the SID registers of every tick, a register log for `peek6510.sound`, or sound.
+`peek6510.transcribe` writes the same text from a .sid file. Syntax: references/tune.md.
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from . import sound
+from ._text import Text
+from .sound import Log, np
+
+FRAME = 19656  # cycles of a PAL frame, the time between two player calls unless a tune has its own
+WAVES = {"tri": 0x11, "saw": 0x21, "pulse": 0x41, "noise": 0x81}
+PITCHES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
+NAMES = ("C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B")
+
+_NOTE = re.compile(r"([A-G])(#|b)?(-?\d)$")
+_LENGTH = r"(?:\d+\.?\d*|\.\d+)"
+_OPTIONS = {  # option -> smallest and largest number of values
+    "adsr": (2, 2), "step": (1, 1), "every": (1, 1), "start": (1, 1), "vib": (2, 2),
+    "after": (1, 1), "rise": (1, 1), "gateoff": (1, 1), "pitch": (1, 999), "wave": (1, 999),
+    "hr": (1, 1),
+}  # fmt: skip
+
+
+class TuneError(ValueError):
+    """The text has mistakes. `problems` lists all of them, each with its line."""
+
+    def __init__(self, problems: Sequence[str]) -> None:
+        more = [f"and {len(problems) - 10} more"] if len(problems) > 10 else []
+        super().__init__("\n".join([*problems[:10], *more]))
+        self.problems = list(problems)
+
+
+def midi(name: str) -> int:
+    """Number of a note: C4 = 60, A4 = 69."""
+    m = _NOTE.match(name)
+    if not m:
+        raise ValueError(f"cannot read the note `{name}`; notes look like C4, Eb5 or F#3")
+    return PITCHES[m[1]] + {"#": 1, "b": -1, None: 0}[m[2]] + 12 * (int(m[3]) + 1)
+
+
+def note_name(number: int) -> str:
+    return f"{NAMES[number % 12]}{number // 12 - 1}"
+
+
+def frequency(number: float) -> int:
+    """Value of the SID frequency register on a PAL machine."""
+    return min(65535, round(440 * 2 ** ((number - 69) / 12) * 2**24 / sound.PAL))
+
+
+# 1. Instruments -------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Sweep:
+    """Pulse width that moves between two high nibbles, and goes on from note to note."""
+
+    low: int
+    high: int
+    step: int = 4
+    every: int = 1  # ticks between two steps
+    start: int = 0
+
+
+@dataclass(frozen=True)
+class Instrument:
+    """The registers of one voice, tick by tick from the start of a note.
+
+    The last value of each table stays."""
+
+    name: str
+    control: tuple[int, ...]
+    ad: int
+    sr: int
+    width: tuple[int, ...] | Sweep = (0x800,)
+    pitch: tuple[str, ...] = ("+0",)  # "+7": semitones; "=1c00": frequency register
+    vibrato: tuple[int, float, int, int] | None = None  # period, depth, after, rise
+    hard_restart: int = 3  # ticks of hard restart before the next note
+
+    @property
+    def is_drum(self) -> bool:
+        """Noise that goes on after the attack of the note."""
+        return any(_at(self.control, j) & 0x80 for j in range(3, 8))
+
+    def frequency(self, note: int, j: int, clock: int) -> int:
+        """Frequency register in tick `j` of a note. `clock` moves the vibrato."""
+        value = _at(self.pitch, j)
+        if value[0] == "=":
+            return int(value[1:], 16)
+        bend = float(value)
+        if self.vibrato:
+            period, depth, after, rise = self.vibrato
+            grown = max(0.0, min(1.0, (j - after) / max(1, rise)))
+            bend += round(depth * math.sin(2 * math.pi * (clock % period) / period) * grown, 2)
+        return min(65535, round(frequency(note) * 2 ** (bend / 12)))
+
+
+def _at[T](table: Sequence[T], j: int) -> T:
+    return table[min(j, len(table) - 1)]
+
+
+def _table(words: Sequence[str]) -> tuple[str, ...]:
+    """`41 40*3` -> 41 40 40 40"""
+    out: list[str] = []
+    for word in words:
+        value, _, count = word.partition("*")
+        out += [value] * int(count or 1)
+    return tuple(out)
+
+
+def _hex(words: Sequence[str], limit: int) -> tuple[int, ...]:
+    values = tuple(int(word, 16) for word in _table(words))
+    if any(not 0 <= value <= limit for value in values):
+        raise ValueError(f"values go from 0 to {limit:x}")
+    return values
+
+
+def _parse_instrument(name: str, words: Sequence[str]) -> Instrument:
+    if not words or words[0] not in WAVES:
+        raise ValueError(f"an instrument starts with {', '.join(WAVES)}")
+    wave, shape, options = WAVES[words[0]], [], {}
+    target = shape
+    for word in words[1:]:
+        if word in _OPTIONS:
+            if word in options:
+                raise ValueError(f"`{word}` is there twice")
+            target = options[word] = []
+        elif word[0].isalpha() and not re.fullmatch(r"[0-9a-f]+(-[0-9a-f]+)?(\*\d+)?", word):
+            raise ValueError(f"unknown option `{word}`; options: {', '.join(_OPTIONS)}")
+        else:
+            target.append(word)
+    for option, values in options.items():
+        least, most = _OPTIONS[option]
+        if not least <= len(values) <= most:
+            raise ValueError(f"`{option}` needs {least} value{'s' if least > 1 else ''}")
+    if "adsr" not in options:
+        raise ValueError(
+            "`adsr` is missing: attack-decay and sustain-release, such as `adsr 2d 58`"
+        )
+    for option, base in {"step": "sweep", "every": "sweep", "start": "sweep"}.items():
+        if option in options and not (shape and "-" in shape[0]):
+            raise ValueError(f"`{option}` needs a {base}, such as `pulse 5-8 step 4`")
+    if ("after" in options or "rise" in options) and "vib" not in options:
+        raise ValueError("`after` and `rise` belong to `vib`")
+    if "gateoff" in options and "wave" in options:
+        raise ValueError("use `gateoff` or `wave`, not both: `wave` can switch the gate off too")
+    ad, sr = _hex(options["adsr"], 0xFF)
+
+    control: tuple[int, ...] = _hex(options.get("wave", [f"{wave:x}"]), 0xFF)
+    if "gateoff" in options:
+        control = (wave,) * int(options["gateoff"][0]) + (wave & 0xFE,)
+    width: tuple[int, ...] | Sweep
+    if shape and (sweep := re.fullmatch(r"([0-9a-f])-([0-9a-f])", shape[0])):
+        low, high = int(sweep[1], 16), int(sweep[2], 16)
+        if low >= high:
+            raise ValueError("a sweep goes from a low to a high digit, such as `5-8`")
+        width = Sweep(
+            low,
+            high,
+            step=int(options.get("step", ["4"])[0], 16),
+            every=int(options.get("every", ["1"])[0]),
+            start=int(options.get("start", [f"{low:x}00"])[0], 16),
+        )
+        if not 0 < width.step <= 0x100 or width.every < 1 or not low <= width.start >> 8 <= high:
+            raise ValueError("a sweep needs step 1-100, every 1 or more, start inside its range")
+    else:
+        width = _hex(shape or ["800"], 0xFFF)
+    pitch = _table(options.get("pitch", ["+0"]))
+    for value in pitch:
+        if not re.fullmatch(r"=[0-9a-f]{1,4}|[+-]\d+(\.\d+)?", value):
+            raise ValueError(f"cannot read pitch `{value}`; use `+12`, `-0.5` or `=1c00`")
+    vibrato = None
+    if "vib" in options:
+        period, depth = options["vib"]
+        after, rise = (int(options.get(key, ["20"])[0]) for key in ("after", "rise"))
+        vibrato = int(period), float(depth), after, rise
+        if vibrato[0] < 2:
+            raise ValueError("a vibrato swing takes 2 ticks or more")
+    return Instrument(
+        name, control, ad, sr, width, pitch, vibrato, int(options.get("hr", ["3"])[0])
+    )
+
+
+# 2. The tune ----------------------------------------------------------------------------------
+
+
+@dataclass(repr=False)
+class Note:
+    """One attack. Pitches that follow without an attack are in `ties`."""
+
+    voice: int  # 0..2
+    row: int  # from the start of the tune
+    rows: int
+    pitch: int  # as in `midi`
+    instrument: Instrument
+    ties: list[tuple[int, int]] = field(default_factory=list)  # (rows after `row`, pitch)
+
+    def __repr__(self) -> str:
+        name = f"@{self.instrument.name} {note_name(self.pitch)}:{self.rows}"
+        return f"<voice {self.voice + 1} row {self.row} {name}>"
+
+
+@dataclass(frozen=True)
+class Bar:
+    label: str  # "Hymn.3": section and bar, as in the text
+    volume: int
+    line: int
+
+
+@dataclass(frozen=True, repr=False)
+class Tune:
+    tempo: float
+    rows_per_bar: int
+    instruments: dict[str, Instrument]
+    bars: list[Bar]
+    notes: list[Note]
+    tick: int = FRAME  # cycles from one tick to the next; shorter in a multispeed tune
+    text: str = field(default=Text(), compare=False)
+
+    def __repr__(self) -> str:
+        places = ", ".join(f"{name} {n}" for name, n in self.sections.items())
+        return (
+            f"<Tune {self.seconds:.0f} s, {len(self.bars)} bars of {self.rows_per_bar} rows, "
+            f"tempo {self.tempo:g}; first bars: {places}; "
+            f"instruments: {' '.join(self.instruments)}>"
+        )
+
+    def show(self, *names: str) -> Text:
+        """The lines of these sections, instruments, chords or arpeggio patterns."""
+        lines, wanted = self.text.splitlines(), set()
+        for name in names:
+            found = {b.line for b in self.bars if b.label.rsplit(".", 1)[0] == name}
+            found |= {
+                n
+                for n, line in enumerate(lines, 1)
+                if re.match(rf"(ins|chord|arp)\s+{re.escape(name)}\s|{re.escape(name)}:\s*$", line)
+            }
+            if not found:
+                raise ValueError(f"nothing is called `{name}`")
+            wanted |= found
+        return Text("\n".join(lines[n - 1] for n in sorted(wanted)))
+
+    def edit(self, *changes: str) -> Tune:
+        """The tune with other text: `edit(old, new)`, or `edit(old, new, old, new)` in one go.
+
+        Each `old` must be in the text exactly once."""
+        text = self.text
+        for old, new in zip(changes[::2], changes[1::2], strict=True):
+            if (count := text.count(old)) != 1:
+                raise ValueError(f"`{old}` is in the text {count} times, not once")
+            text = text.replace(old, new)
+        return parse(text)
+
+    def save(self, path: str | Path, first: int = 1, last: int | None = None) -> None:
+        """Write a .tune (the text), .wav or .sidlog; the last two also for some bars only."""
+        path = Path(path)
+        if path.suffix == ".tune":
+            if first != 1 or last:
+                raise ValueError("a .tune holds all bars")
+            path.write_text(self.text)
+        elif path.suffix == ".wav":
+            x = self.render(first, last)
+            sound.write_wav(path, x / max(float(abs(x).max()), 1e-9) * 0.9)
+        elif path.suffix == ".sidlog":
+            log = self.log(first, last)
+            before = [0] + [cycle for cycle, _, _ in log]
+            path.write_text(
+                "".join(f"{c - b} {reg} {v}\n" for b, (c, reg, v) in zip(before, log, strict=False))
+            )
+        else:
+            raise ValueError(f"{path}: use .tune, .wav or .sidlog")
+
+    def at(self, row: float) -> int:
+        """First tick of a row, from the start of the tune."""
+        return round(row * self.tempo)
+
+    @property
+    def seconds(self) -> float:
+        return self.at(len(self.bars) * self.rows_per_bar) * self.tick / sound.PAL
+
+    @property
+    def sections(self) -> dict[str, int]:
+        """Name of each section and its first bar, from 1."""
+        return {
+            bar.label.rsplit(".", 1)[0]: n
+            for n, bar in enumerate(self.bars, 1)
+            if bar.label.endswith(".1")
+        }
+
+    def registers(self, ring: int = 25) -> np.ndarray:
+        """All 25 registers of every tick. `ring` ticks follow, in which the last notes fade."""
+        end = self.at(len(self.bars) * self.rows_per_bar) + 1
+        table = np.zeros((end + ring, 25), np.int64)
+        for f in range(end + ring):
+            n = int(f / self.tempo / self.rows_per_bar)
+            table[f, 24] = self.bars[min(n, len(self.bars) - 1)].volume
+        spans = [(self.at(note.row), self.at(note.row + note.rows), note) for note in self.notes]
+        widths = _widths(spans)
+        clocks = [0, 0, 0]  # vibrato clock of each voice; stands still on the first tick of notes
+        for voice in range(3):
+            mine = [span for span in spans if span[2].voice == voice]
+            nexts = [start for start, _, _ in mine][1:] + [end + ring]
+            part = table[:, 7 * voice : 7 * voice + 7]
+            for (start, stop, note), following in zip(mine, nexts, strict=False):
+                s, length = note.instrument, stop - start
+                moves = [(0, note.pitch)] + [
+                    (self.at(note.row + rows) - start, pitch) for rows, pitch in note.ties
+                ]
+                for j in range(length):
+                    clocks[voice] += j > 0
+                    pitch = next(p for at, p in reversed(moves) if at <= j)
+                    q = s.frequency(pitch, j, clocks[voice])
+                    w = widths[start + j, voice]
+                    control, ad, sr = _at(s.control, j), s.ad, s.sr
+                    if j > 0 and length - j <= s.hard_restart:  # hard restart
+                        control, ad, sr = s.control[-1] & 0xFE, 0, 0
+                    if j > 0 and j == length - 1:
+                        control &= 0xFE
+                    part[start + j] = q & 255, q >> 8, w & 255, w >> 8, control, ad, sr
+                part[stop:following] = part[stop - 1]
+                part[stop:following, 4] &= 0xFE
+        return table
+
+    def log(self, first: int = 1, last: int | None = None) -> Log:
+        """Register writes of bars `first` to `last`, for everything in `peek6510.sound`."""
+        bars, last = len(self.bars), last or len(self.bars)
+        if not 1 <= first <= last <= bars:
+            raise ValueError(f"the tune has bars 1 to {bars}")
+        table = self.registers()
+        stop = len(table) if last == bars else self.at(last * self.rows_per_bar)
+        return to_log(table[self.at((first - 1) * self.rows_per_bar) : stop], self.tick)
+
+    def render(self, first: int = 1, last: int | None = None, chip: int = 6581) -> np.ndarray:
+        """Samples of bars `first` to `last`, as from `sound.render`."""
+        log = self.log(first, last)
+        return sound.render(log, chip=chip, end=(log[-1][0] // self.tick + 1) * self.tick)
+
+
+def _widths(spans: Sequence[tuple[int, int, Note]]) -> dict[tuple[int, int], int]:
+    """Pulse width by (tick, voice).
+
+    A sweep belongs to its instrument and goes on in the next note, also in another voice.
+    Its direction and its wait belong to the voice."""
+    out: dict[tuple[int, int], int] = {}
+    moving: dict[int, list[tuple[int, int, str, Sweep]]] = {}
+    for start, stop, note in spans:
+        width = note.instrument.width
+        for j in range(stop - start):
+            if isinstance(width, Sweep):
+                moving.setdefault(start + j, []).append(
+                    (-note.voice, j, note.instrument.name, width)
+                )
+            else:
+                out[start + j, note.voice] = _at(width, j)
+    value: dict[str, int] = {}
+    direction, wait = [1, 1, 1], [0, 0, 0]
+    for f in sorted(moving):
+        for minus, j, name, sweep in sorted(moving[f], key=lambda item: item[0]):
+            voice = -minus
+            now = value.setdefault(name, sweep.start)
+            if j > 0:
+                if wait[voice] > 0:
+                    wait[voice] -= 1
+                else:
+                    wait[voice] = sweep.every - 1
+                    now = (now + direction[voice] * sweep.step) & 0xFFF
+                    if direction[voice] > 0 and now >> 8 == sweep.high:
+                        direction[voice] = -1
+                    elif direction[voice] < 0 and now >> 8 == sweep.low:
+                        direction[voice] = 1
+                    value[name] = now
+            out[f, voice] = now
+    return out
+
+
+def to_log(registers: np.ndarray, tick: int = FRAME) -> Log:
+    """The changes in a table of 25 registers per tick, as a list of register writes."""
+    log: Log = []
+    last = [-1] * 25
+    for f, row in enumerate(registers.tolist()):
+        for reg, value in enumerate(row):
+            if value != last[reg]:
+                voice, part = divmod(reg, 7)
+                delay = 300 + 400 * voice + 14 * part if voice < 3 else 1700 + reg
+                log.append((f * tick + delay, reg, value))
+                last[reg] = value
+    return log
+
+
+def load(path: str | Path) -> Tune:
+    return parse(Path(path).read_text())
+
+
+# 3. The text ----------------------------------------------------------------------------------
+
+Event = tuple[
+    str, int, int, "Instrument | None"
+]  # (kind, midi, rows, instrument); kinds: note tied > .
+Cell = list[Event]
+
+
+@dataclass
+class _Line:
+    volume: int
+    cells: list[Cell]
+    label: str
+    line: int
+
+
+UNKNOWN = Instrument("", (0,), 0, 0)  # stands in for an instrument with a mistake
+
+
+class _Parser:
+    def __init__(self) -> None:
+        self.tempo, self.bar, self.unit, self.tick = 3.0, 32, 1, FRAME
+        self.instruments: dict[str, Instrument] = {}
+        self.chords: dict[str, list[int]] = {}
+        self.arps: dict[str, tuple[Instrument | None, list[tuple[int | None, float]]]] = {}
+        self.sections: dict[str, list[_Line]] = {}
+        self.section = ""
+        self.volume = 15
+        self.current: list[Instrument | None] = [None, None, None]
+
+    def line(self, text: str, number: int) -> None:
+        words = text.split()
+        head = words[0]
+        if "|" in text:
+            self.music(text, number)
+        elif head in ("tempo", "bar", "unit", "tick") and len(words) == 2:
+            if self.sections:
+                raise ValueError(f"`{head}` must come before the music")
+            value = float(words[1]) if head == "tempo" else int(words[1])
+            if value < (2000 if head == "tick" else 1):  # the writes of a tick need 1724 cycles
+                raise ValueError(f"`{head}` is too small")
+            setattr(self, head, value)
+        elif head == "ins" and len(words) > 2:
+            name = self.new(words[1], self.instruments)
+            self.instruments[name] = UNKNOWN  # so that a mistake here is reported only here
+            self.instruments[name] = _parse_instrument(name, words[2:])
+        elif head == "chord" and len(words) > 2:
+            self.chords[self.new(words[1], self.chords)] = [midi(word) for word in words[2:]]
+        elif head == "arp" and len(words) > 2:
+            self.arps[self.new(words[1], self.arps)] = self.arp(words[2:])
+        elif re.fullmatch(r"\w+:", text):
+            self.section = self.new(text[:-1], self.sections)
+            self.sections[self.section] = []
+        elif len(words) >= 3 and words[1] == "=":
+            self.copy(head, words[2], words[3:], number)
+        else:
+            raise ValueError(f"cannot read `{text[:50]}`")
+
+    def new(self, name: str, names: dict) -> str:
+        if name in names:
+            raise ValueError(f"`{name}` exists already")
+        return name
+
+    def instrument(self, name: str) -> Instrument:
+        if name not in self.instruments:
+            raise ValueError(
+                f"unknown instrument `@{name}`; instruments: {', '.join(self.instruments)}"
+            )
+        return self.instruments[name]
+
+    def arp(self, words: list[str]) -> tuple[Instrument | None, list[tuple[int | None, float]]]:
+        which = self.instrument(words.pop(0)[1:]) if words[0][0] == "@" else None
+        length, steps = None, []
+        for word in words:
+            if re.fullmatch(":" + _LENGTH, word):
+                length = float(word[1:])
+            elif re.fullmatch(r"\." + _LENGTH, word):
+                steps.append((None, float(word[1:])))
+            else:
+                m = re.fullmatch(rf"([1-9])(?::({_LENGTH}))?", word)
+                if not m or not (m[2] or length):
+                    raise ValueError(
+                        f"cannot read `{word}`; an `arp` counts the notes of a chord: `.2 1:1 2:1`"
+                    )
+                steps.append((int(m[1]), float(m[2] or length or 0)))
+        return which, steps
+
+    def copy(self, name: str, source: str, words: list[str], number: int) -> None:
+        self.new(name, self.sections)
+        if source not in self.sections:
+            raise ValueError(f"there is no section {source} yet")
+        lines, louder = self.sections[source], 0
+        for word in words:
+            if m := re.fullmatch(r"(\d+)(?:-(\d+))?", word):
+                first, last = int(m[1]), int(m[2] or m[1])
+                if not 1 <= first <= last <= len(self.sections[source]):
+                    raise ValueError(f"{source} has bars 1 to {len(self.sections[source])}")
+                lines = self.sections[source][first - 1 : last]
+            elif re.fullmatch(r"v[+-]\d+", word):
+                louder = int(word[1:])
+            else:
+                raise ValueError(f"cannot read `{word}`; use `{name} = {source} 3-6 v-2`")
+        self.sections[name] = [
+            _Line(max(0, min(15, x.volume + louder)), list(x.cells), f"{name}.{n}", number)
+            for n, x in enumerate(lines, 1)
+        ]
+        self.section = name
+
+    def music(self, text: str, number: int) -> None:
+        head, rest = text.split("|", 1)
+        volume, target = None, None
+        for word in head.split():
+            if re.fullmatch(r"v\d+", word) and int(word[1:]) < 16:
+                volume = int(word[1:])
+            elif re.fullmatch(r"\w+\.\d+", word):
+                target = word
+            else:
+                raise ValueError(f"cannot read `{word}`; before the first | comes `v0` to `v15`")
+        fields = [cell.strip() for cell in rest.split("|")]
+        if len(fields) != 3:
+            raise ValueError(f"a bar has three voices, `one | two | three`; found {len(fields)}")
+        old = None
+        if target:
+            name, index = target.split(".")
+            if not 1 <= int(index) <= len(self.sections.get(name, [])):
+                raise ValueError(f"there is no bar {target}")
+            old = self.sections[name][int(index) - 1]
+        else:
+            if not self.section:
+                self.section = "A"
+                self.sections["A"] = []
+            self.volume = self.volume if volume is None else volume
+            lines = self.sections[self.section]
+            silent: list[Cell] = [[(".", 0, self.bar, None)]] * 3  # stays if there is a mistake
+            label = f"{self.section}.{len(lines) + 1}"
+            lines.append(_Line(self.volume, silent, label, number))
+        cells: list[Cell] = []
+        for voice, cell in enumerate(fields):
+            if cell == "=":
+                if not old:
+                    raise ValueError("`=` only works when you change a bar of a section")
+                cells.append(old.cells[voice])
+                continue
+            try:
+                cells.append(self.cell(cell, voice))
+            except ValueError as e:
+                raise ValueError(f"voice {voice + 1}: {e}") from None
+        if old:
+            old.cells, old.line = cells, number
+            old.volume = old.volume if volume is None else volume
+        else:
+            lines[-1].cells = cells
+
+    def rows(self, length: float) -> int:
+        rows = length * self.unit
+        if rows != int(rows) or rows < 1:
+            raise ValueError(f"length {length:g} is not a whole number of rows")
+        return int(rows)
+
+    def cell(self, text: str, voice: int) -> Cell:
+        """One voice of one bar."""
+        words = text.split()
+        if words in ([], ["."], [">"]):
+            return [(">" if words == [">"] else ".", 0, self.bar, None)]
+        out: Cell = []
+        length: float | None = None
+        while words:
+            word = words.pop(0)
+            if word[0] == "@":
+                self.current[voice] = self.instrument(word[1:])
+            elif word in self.arps:
+                if not words or words[0] not in self.chords:
+                    raise ValueError(f"`{word}` needs a chord; chords: {', '.join(self.chords)}")
+                name = words.pop(0)
+                chord, (own, steps) = self.chords[name], self.arps[word]
+                which = own or self.current[voice]
+                for n, beats in steps:
+                    if n is None:
+                        out.append((".", 0, self.rows(beats), None))
+                    elif n > len(chord):
+                        raise ValueError(f"`{word}` uses note {n}, but {name} has {len(chord)}")
+                    else:
+                        out.append(self.note("note", chord[n - 1], beats, which))
+                self.current[voice] = self.current[voice] or own
+            elif re.fullmatch(":" + _LENGTH, word):
+                length = float(word[1:])
+            elif re.fullmatch(r"\." + _LENGTH, word):
+                out.append((".", 0, self.rows(float(word[1:])), None))
+            else:
+                name, colon, own_length = word.partition(":")
+                if colon and not re.fullmatch(_LENGTH, own_length):
+                    raise ValueError(f"cannot read the length in `{word}`")
+                beats = float(own_length) if colon else length
+                if beats is None:
+                    raise ValueError(f"`{word}` has no length; write `{word}:2`, or `:2` before it")
+                if name in (".", ">"):
+                    out.append((name, 0, self.rows(beats), None))
+                else:
+                    kind = "tied" if name[0] == "~" else "note"
+                    pitch = midi(name.removeprefix("~"))
+                    out.append(self.note(kind, pitch, beats, self.current[voice]))
+        total = sum(event[2] for event in out)
+        if total != self.bar:
+            have, want = total / self.unit, self.bar / self.unit
+            raise ValueError(f"{have:g} long, but a bar is {want:g}")
+        return out
+
+    def note(self, kind: str, pitch: int, beats: float, which: Instrument | None) -> Event:
+        if which is None:
+            self.current = [now or UNKNOWN for now in self.current]  # say it once
+            raise ValueError("no instrument chosen yet; start with `@NAME`")
+        return kind, pitch, self.rows(beats), which
+
+
+def parse(text: str) -> Tune:
+    """Read a tune. Raises `TuneError` with all mistakes at once."""
+    parser, problems = _Parser(), []
+    for number, raw in enumerate(text.splitlines(), 1):
+        line = re.sub(r"(^|\s)#(\s.*)?$", "", raw).strip()
+        if not line:
+            continue
+        try:
+            parser.line(line, number)
+        except ValueError as e:
+            problems.append(f"line {number}: {e}")
+    lines = [line for section in parser.sections.values() for line in section]
+    if not lines and not problems:
+        problems.append("there is no music: a bar looks like `| C4:8 | . | C2:8`")
+    if problems:
+        raise TuneError(problems)
+    notes: list[Note] = []
+    for voice in range(3):
+        row, last = 0, None
+        for line in lines:
+            for kind, pitch, rows, which in line.cells[voice]:
+                if kind == ".":
+                    last = None
+                elif kind == "note" and which:
+                    last = Note(voice, row, rows, pitch, which)
+                    notes.append(last)
+                elif last is None:
+                    problems.append(f"line {line.line}: voice {voice + 1}: no note to hold on to")
+                    last = Note(voice, row, rows, 60, UNKNOWN)
+                else:
+                    if kind == "tied":
+                        last.ties.append((row - last.row, pitch))
+                    last.rows += rows
+                row += rows
+    if problems:
+        raise TuneError(problems)
+    return Tune(
+        parser.tempo,
+        parser.bar,
+        parser.instruments,
+        [Bar(line.label, line.volume, line.line) for line in lines],
+        sorted(notes, key=lambda note: (note.row, note.voice)),
+        parser.tick,
+        Text(text),
+    )

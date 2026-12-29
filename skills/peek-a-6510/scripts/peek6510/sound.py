@@ -1,18 +1,20 @@
 """Turn a list of SID register writes into sound, faster than real time, and measure it.
 
-Record the list in VICE with `Vice.launch(sound="x.sidlog")`, edit it here, render it with a
-software SID. Guide, limits and other engines: references/sound.md.
+Get the list from a .sid file with `run_sid`, or record it in VICE with
+`Vice.launch(sound="x.sidlog")`. Edit it here, render it with a software SID.
+Guide, limits and other engines: references/sound.md.
 """
 
 from __future__ import annotations
 
 import wave
 from collections.abc import Callable, Collection, Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
 from ._deps import require
+from ._text import Text
 
 require("sound")
 import numpy as np  # noqa: E402
@@ -96,6 +98,171 @@ def read_log(path: str | Path, start: int | None = None, end: int | None = None)
     return [(0, reg, state[reg]) for reg in order] + [
         (int(cycle) - start, int(reg), int(value)) for cycle, reg, value in part
     ]
+
+
+class UnsupportedSid(ValueError):
+    """The tune needs more of a C64 than `run_sid` has. Play it in VICE instead."""
+
+
+@dataclass(frozen=True, repr=False)
+class SidRun:
+    """What a tune did in `run_sid`. `log` works with all functions here, as from `read_log`."""
+
+    title: str
+    author: str
+    released: str
+    song: int  # from 1
+    songs: int
+    chip: int | None  # 6581 or 8580; None: the file does not say, or both
+    clock: int  # PAL or NTSC, for `render` and `score`
+    tick: int  # cycles between two play calls
+    log: Log = field(compare=False)  # cycle 0 is the first play call; writes of init are there too
+    play_cycles: list[int] = field(compare=False)  # per play call, without cycles the VIC steals
+    memory: bytes = field(compare=False)  # all 64 KB after the last call
+
+    def __repr__(self) -> str:
+        seconds = len(self.play_cycles) * self.tick / self.clock
+        return (
+            f"<SidRun {self.title!r} by {self.author!r}, song {self.song} of {self.songs}, "
+            f"{seconds:.1f} s, {len(self.log)} writes, tick {self.tick}, "
+            f"{'PAL' if self.clock == PAL else 'NTSC'}, chip {self.chip or 'unknown'}>"
+        )
+
+
+CALL_LIMIT = 10_000_000  # cycles; init may unpack data, but a longer call waits for hardware
+# Reads that need a running chip: raster line, OSC3 and ENV3, CIA timers.
+LIVE = {0xD012, 0xD41B, 0xD41C, *range(0xDC04, 0xDC08), *range(0xDD04, 0xDD08)}
+
+
+class _Memory(list[int]):
+    """64 KB of RAM that collects SID writes. No ROMs, and I/O registers are plain memory."""
+
+    def __init__(self) -> None:
+        super().__init__([0] * 0x10000)
+        self.writes: list[tuple[int, int]] = []  # (register, value), emptied by the caller
+
+    def __getitem__(self, addr: Any) -> Any:
+        if addr in LIVE and self.io():
+            raise UnsupportedSid(f"the player reads ${addr:04X}, which needs real hardware timing")
+        return super().__getitem__(addr)
+
+    def __setitem__(self, addr: Any, value: Any) -> None:
+        if 0xD400 <= addr < 0xD800 and addr & 31 < 25 and self.io():
+            self.writes.append((addr & 31, value))
+        super().__setitem__(addr, value)
+
+    def io(self) -> bool:
+        """Does the CPU see I/O at $D000, by the bank bits in $01?"""
+        port = super().__getitem__(1)
+        return port & 4 > 0 and port & 3 > 0
+
+    def timer(self) -> int:
+        """Cycles between interrupts of CIA 1 timer A."""
+        return (super().__getitem__(0xDC04) | super().__getitem__(0xDC05) << 8) + 1
+
+
+def run_sid(path: str | Path, song: int | None = None, seconds: float = 30) -> SidRun:
+    """Run the player in a .sid file for `seconds` of music, on an emulated CPU without VICE.
+
+    Songs count from 1; default: the start song of the file. Raises `UnsupportedSid` for tunes
+    that need interrupts, ROMs, chip timing, undocumented opcodes or more than one SID.
+    """
+    raw = Path(path).read_bytes()
+    if raw[:4] not in (b"PSID", b"RSID") or len(raw) < 0x76:
+        raise ValueError(f"{path}: not a .sid file")
+
+    def word(at: int) -> int:
+        return int.from_bytes(raw[at : at + 2], "big")
+
+    def text(at: int) -> str:
+        return raw[at : at + 32].split(b"\0")[0].decode("latin-1")
+
+    version, offset, load, init, play, songs, first = (word(at) for at in range(4, 18, 2))
+    speed = int.from_bytes(raw[0x12:0x16], "big")
+    flags = word(0x76) if version >= 2 else 0
+    song = first if song is None else song
+    if not 1 <= song <= songs:
+        raise ValueError(f"song must be 1..{songs}")
+    if seconds <= 0:
+        raise ValueError("seconds must be more than 0")
+    if raw[:4] == b"RSID":
+        raise UnsupportedSid("an RSID file needs a whole C64")
+    if play == 0:
+        raise UnsupportedSid("the tune installs its own interrupt (play address 0)")
+    if flags & 1:
+        raise UnsupportedSid("the file holds Compute! MUS data without a player")
+    if version >= 3 and raw[0x7A:0x7C] != b"\0\0":
+        raise UnsupportedSid("the tune uses more than one SID")
+    data = raw[offset:]
+    if load == 0:
+        load, data = int.from_bytes(data[:2], "little"), data[2:]
+    end = load + len(data)
+    if end > 0x10000:
+        raise ValueError(f"{path}: data does not fit in memory")
+    if load < 0xE000 and end > 0xD000:
+        raise UnsupportedSid("the tune has data in RAM under the I/O registers")
+
+    ntsc = flags >> 2 & 3 == 2
+    memory = _Memory()
+    for addr, value in enumerate(data, load):
+        memory[addr] = value
+    memory[0x02A6] = 0 if ntsc else 1  # the KERNAL's PAL flag
+    memory[0xDC04], memory[0xDC05] = (0x95, 0x42) if ntsc else (0x25, 0x40)  # its 60 Hz timer
+    log: Log = []
+    play_cycles: list[int] = []
+    _call(memory, init or load, song - 1, log, 0)
+    log = [(0, reg, value) for _, reg, value in log]
+    clock = NTSC if ntsc else PAL
+    by_timer = speed >> min(song - 1, 31) & 1
+    tick = memory.timer() if by_timer else (17095 if ntsc else 19656)
+    now = 0
+    for n in range(max(1, round(seconds * clock / tick))):
+        now = max(now, n * tick)  # a call that takes too long delays the next one
+        play_cycles.append(_call(memory, play, 0, log, now))
+        now += play_cycles[-1]
+        if by_timer and memory.timer() != tick:
+            raise UnsupportedSid("the player changes its own speed (CIA timer) while it plays")
+    chip = {1: 6581, 2: 8580}.get(flags >> 4 & 3)
+    return SidRun(
+        title=text(0x16),
+        author=text(0x36),
+        released=text(0x56),
+        song=song,
+        songs=songs,
+        chip=chip,
+        clock=clock,
+        tick=tick,
+        log=log,
+        play_cycles=play_cycles,
+        memory=bytes(memory),
+    )
+
+
+def _call(memory: _Memory, addr: int, a: int, log: Log, start: int) -> int:
+    """JSR to `addr`, add its SID writes to `log` from cycle `start`, and return its cycles."""
+    require("psid")
+    from py65.devices.mpu6502 import MPU
+
+    # Bank out the ROMs that lie over the code, as PSID players do.
+    memory[1] = 0x37 if addr < 0xA000 else 0x36 if addr < 0xD000 else 0x35
+    memory[0x1FE] = memory[0x1FF] = 0  # RTS goes to $0001, which is never code
+    cpu: Any = MPU(memory=memory, pc=addr)
+    cpu.a, cpu.sp = a, 0xFD
+    while cpu.pc != 1:
+        at = cpu.pc
+        opcode = memory[at]
+        if opcode == 0:
+            raise UnsupportedSid(f"BRK at ${at:04X}: a crash, or a call to a ROM routine")
+        if cpu.instruct[opcode] is MPU.inst_not_implemented:  # py65 would skip it silently
+            raise UnsupportedSid(f"undocumented opcode ${opcode:02X} at ${at:04X}")
+        cpu.step()
+        if memory.writes:
+            when = start + cpu.processorCycles - 1  # a write is the last cycle of its instruction
+            log += [(when, reg, value) for reg, value in memory.writes]
+            memory.writes.clear()
+        if cpu.processorCycles > CALL_LIMIT:
+            raise UnsupportedSid(f"the call to ${addr:04X} does not return")
+    return cpu.processorCycles
 
 
 # 2. Edit --------------------------------------------------------------------------------------
@@ -361,12 +528,14 @@ def _voice_notes(
     return found
 
 
-def score(log: Log, step: int, bar: int = 16, clock: int = PAL) -> str:
+def score(log: Log, step: int, bar: int = 16, clock: int = PAL) -> Text:
     """The notes as a table, one line per step in which something happens."""
     lines: dict[int, list[str]] = {}
     for note in notes(log, step, clock):
         lines.setdefault(note.step, ["", "", ""])[note.voice] = str(note)
-    return "\n".join(
-        f"bar {n // bar + 1:3} step {n % bar:2} | " + " | ".join(f"{cell:14}" for cell in cells)
-        for n, cells in sorted(lines.items())
+    return Text(
+        "\n".join(
+            f"bar {n // bar + 1:3} step {n % bar:2} | " + " | ".join(f"{cell:14}" for cell in cells)
+            for n, cells in sorted(lines.items())
+        )
     )

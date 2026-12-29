@@ -1,0 +1,298 @@
+"""Needs numpy, py65 only through run_sid: uv run --all-extras pytest"""
+
+import hashlib
+import os
+import re
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("numpy")
+
+from peek6510 import review, sound, transcribe, tune  # noqa: E402
+
+EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
+HEAD = """
+tempo 5
+bar 8
+ins a pulse 5-8 step 40 start 600 adsr 09 a8
+ins b tri adsr 0a 89
+ins c saw adsr 0a 68 wave 81 21 hr 2
+chord Dm D3 F3 A3
+arp up @b 1:2 2:2 3:2 .2
+"""
+
+
+def make(body: str) -> tune.Tune:
+    return tune.parse(HEAD + body)
+
+
+def pitches(t: tune.Tune, voice: int = 0) -> list[tuple[int, int, str]]:
+    return [(n.row, n.rows, tune.note_name(n.pitch)) for n in t.notes if n.voice == voice]
+
+
+def problems(body: str) -> str:
+    with pytest.raises(tune.TuneError) as e:
+        make(body)
+    return str(e.value)
+
+
+# The text ---------------------------------------------------------------------------------------
+
+
+def test_notes_rests_holds_and_lengths() -> None:
+    t = make("| @a C4:2 .2 :2 E4 G4 | . | .\n| >:4 A4:4 | . | .")
+    assert pitches(t) == [(0, 2, "C4"), (4, 2, "E4"), (6, 6, "G4"), (12, 4, "A4")]
+
+
+def test_arps_count_the_notes_of_a_chord() -> None:
+    assert pitches(make("| . | up Dm | ."), 1) == [(0, 2, "D3"), (2, 2, "F3"), (4, 2, "A3")]
+
+
+def test_an_arp_does_not_change_the_instrument_after_it() -> None:
+    t = make("| . | @a C4:8 | .\n| . | up Dm | .\n| . | C4:8 | .")
+    assert t.notes[-1].instrument.name == "a"
+
+
+def test_sections_are_copied_and_changed() -> None:
+    t = make("A:\nv9 | @a C4:8 | . | @b C2:8\n| D4:8 | . | D2:8\nB = A v+2\nB.2 v5 | E4:8 | = | =")
+    assert [(b.label, b.volume) for b in t.bars] == [
+        ("A.1", 9),
+        ("A.2", 9),
+        ("B.1", 11),
+        ("B.2", 5),
+    ]
+    assert [p for *_, p in pitches(t)] == ["C4", "D4", "C4", "E4"]
+    assert [p for *_, p in pitches(t, 2)] == ["C2", "D2", "C2", "D2"]
+    assert t.sections == {"A": 1, "B": 3}
+
+
+def test_all_mistakes_are_reported_with_their_lines() -> None:
+    text = problems("| @a C4:7 | . | .\n| @x C4:8 | . | .\n| H4:8 | . | .\n| C4:8 | .")
+    assert [line.split(":")[0] for line in text.splitlines()] == [f"line {n}" for n in range(9, 13)]
+    assert "7 long, but a bar is 8" in text
+    assert "unknown instrument `@x`" in text
+
+
+def test_a_mistake_is_reported_once() -> None:
+    bad = "ins z pulse 5-8 start 200 adsr 09 a8\n"
+    assert len(problems(bad + "A:\n| @z C4:8 | . | .\n| D4:8 | . | .\nB = A 2").splitlines()) == 1
+    assert len(problems("| C4:8 | . | .\n| D4:8 | . | .\nA.2 | = | = | =").splitlines()) == 1
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ("| > | . | .", "no note to hold on to"),
+        ("| C4:8 | . | .", "no instrument chosen"),
+        ("ins z pulse", "`adsr` is missing"),
+        ("ins z pulse adsr 09", "`adsr` needs 2"),
+        ("ins z tri adsr 09 a8 vibe 3", "unknown option `vibe`"),
+        ("ins z tri step 4 adsr 09 a8", "`step` needs a sweep"),
+        ("ins z tri adsr 09 1a8", "from 0 to ff"),
+        ("B = Q", "no section Q"),
+        ("", "no music"),
+    ],
+)
+def test_mistakes(line: str, message: str) -> None:
+    assert message in problems(line)
+
+
+def test_the_example_in_the_guide_is_valid() -> None:
+    guide = (EXAMPLES.parent.parent / "references/tune.md").read_text()
+    text = guide.split("## 3. The text")[1].split("```")[1]
+    assert list(tune.parse(text).sections) == ["A", "B", "End"]
+
+
+# Registers --------------------------------------------------------------------------------------
+
+
+def test_a_note_in_registers() -> None:
+    table = make("v7 | @c A4:4 .4 | . | .").registers(ring=0)
+    assert table[0].tolist()[:7] == [0x45, 0x1D, 0, 8, 0x81, 0x0A, 0x68]
+    assert table[:21, 4].tolist() == [0x81] + [0x21] * 17 + [0x20] * 3
+    assert table[17:20, 5].tolist() == [0x0A, 0, 0]  # hard restart: hr 2
+    assert set(table[:, 24]) == {7}
+
+
+def test_a_tied_note_changes_pitch_without_an_attack() -> None:
+    table = make("| @b A4:4 ~A5:4 | . | .").registers(ring=0)
+    assert (table[:37, 4] == 0x11).all()
+    assert table[19, 1] == 0x1D and table[20, 1] == 0x3A
+
+
+def test_pulse_sweep_turns_and_goes_on_in_the_next_note() -> None:
+    table = make("| @a C4:4 C4:4 | . | .").registers(ring=0)
+    width = (table[:40, 2] | table[:40, 3] << 8).tolist()
+    assert width[:3] == [0x600, 0x640, 0x680]
+    assert max(width) == 0x800
+    assert width[20] == width[19]  # not back to the start
+
+
+def test_part_of_a_tune_starts_with_all_registers() -> None:
+    t = make("v9 | @a C4:8 | . | .\nv5 | D4:8 | . | .")
+    log = t.log(2, 2)
+    assert {reg for _, reg, _ in log[:25]} == set(range(25))
+    assert (24, 5) in {(reg, value) for _, reg, value in log[:25]}
+    with pytest.raises(ValueError, match="bars 1 to 2"):
+        t.log(2, 3)
+
+
+@pytest.mark.parametrize(
+    ("name", "digest"), [("northern-water", "9ba87b50b793"), ("slow-waltz", "78e2f9f982f1")]
+)
+def test_examples_keep_their_registers(name: str, digest: str) -> None:
+    """Checked against the recordings that were made when the tunes were composed."""
+    table = tune.load(EXAMPLES / f"{name}.tune").registers()
+    assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
+
+
+# Reading ----------------------------------------------------------------------------------------
+
+
+def test_reading_gives_the_written_notes_back() -> None:
+    t = tune.load(EXAMPLES / "northern-water.tune")
+    reading = transcribe.read(t.log(), bar=48)
+    again = tune.parse(reading.text)
+    key = lambda x: {(n.voice, n.row, n.pitch) for n in x.notes}  # noqa: E731
+    assert key(again) == key(t)
+    assert again.tempo == pytest.approx(3.25, abs=1e-3)
+    assert min(reading.match.values()) > 97
+    assert reading.warnings == []
+
+
+def test_reading_finds_tied_notes_and_copies() -> None:
+    # the notes of one row show how long a row is; the reader makes sections of four bars
+    bars = "| @a A4:4 ~B4:4 | @b C4:1 D4:7 | @c D2:4 D2:4\n| C5:8 | up Dm | A2:4 A2:4\n"
+    t = make("A:\n" + bars * 2 + "B = A\nC = A v-3")
+    reading = transcribe.read(t.log(), bar=8)
+    assert "~B4:4" in reading.text
+    assert "\nB = A\nC = A v-3\n" in reading.text
+
+
+def test_reading_keeps_the_speed_of_other_players() -> None:
+    t = make("tick 9828\n" + "| @a C4:2 D4:2 E4:4 | . | @b C2:4 G2:4\n" * 4)
+    again = tune.parse(transcribe.read(t.log(), bar=8, tick=9828).text)
+    assert again.tick == 9828
+    assert again.seconds == pytest.approx(t.seconds, abs=0.1)
+
+
+# Review -----------------------------------------------------------------------------------------
+
+
+FAULTY = """
+ins click tri adsr 09 a8 wave 81 11
+ins slow tri adsr c9 a8
+| @click A3:8 | @b C4:8 | @slow C3:8
+| A3:8 | C4:8 | C3:8
+| A3:8 | C4:8 | C3:1 C3:7
+"""
+
+
+def test_reading_a_recording_that_starts_in_a_note() -> None:
+    """The fit can place row 0 before the first tick."""
+    t = make("A:\n| @a C4:4 E4:4 | . | .\n| D4:4 F4:4 | . | .")
+    states = t.registers()
+    hits = [
+        transcribe._Hit(n.voice, max(0, t.at(n.row) - 1), 0, 0)
+        for n in t.notes  # one tick early
+    ]
+    match = transcribe._match(t, states[1:], -1, hits, len(hits))
+    assert match["note starts"] == 100 and match["pitch"] == 100
+
+
+def test_review_finds_clicks_and_lost_notes() -> None:
+    pytest.importorskip("pyresidfp")
+    result = review.review(make(FAULTY))
+    assert set(result.clicks) == {("click", 0)}
+    assert [(n.voice, n.row) for n in result.quiet] == [(2, 16)]
+    assert list(result.loudness) == [(1, 3)]
+    assert "click click (voice 1): " in repr(result)
+    assert abs(sound.level(result.mix) - result.loudness[1, 3][0]) < 3
+
+
+def test_review_of_some_bars_and_what_a_change_did(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("pyresidfp")
+    t = make(FAULTY)
+    before = review.review(t, 2, 3)
+    assert list(before.loudness) == [(2, 3)]
+    assert [(n.voice, n.row) for n in before.quiet] == [(2, 16)]
+    assert review.review(t, 2, 3).diff(before) == "nothing changed"
+    jobs = []
+    popen = review.subprocess.Popen
+    monkeypatch.setattr(
+        review.subprocess, "Popen", lambda *a, **k: jobs.append(a) or popen(*a, **k)
+    )
+    after = review.review(t.edit("adsr 09 a8 wave 81 11", "adsr 39 a8"), 2, 3)
+    assert len(jobs) == 2  # the mix and voice 1; the other voices are in memory
+    changes = after.diff(before)
+    assert re.search(r"click click \(voice 1\): \d+ dB on 2 notes -> \d+ dB", changes)
+
+
+# In a session -----------------------------------------------------------------------------------
+
+
+def test_everything_prints_short() -> None:
+    t = tune.load(EXAMPLES / "northern-water.tune")
+    assert len(repr(t)) < 400
+    assert repr(t.notes[0]) == "<voice 3 row 0 @pedal D2:48>"
+    assert len(repr(transcribe.read(t.log(), bar=48))) < 800
+
+
+def test_show_and_edit() -> None:
+    t = make("A:\nv9 | @a C4:8 | up Dm | .\nB = A\nB.1 | D4:8 | = | =\nC:\n| E4:8 | . | .")
+    assert t.show("a", "C") == "ins a pulse 5-8 step 40 start 600 adsr 09 a8\nC:\n| E4:8 | . | ."
+    assert t.show("B") == "B.1 | D4:8 | = | ="
+    assert t.show("Dm", "up").startswith("chord Dm")
+    again = t.edit("| E4:8", "| G4:8")
+    both = t.edit("start 600", "start 300", "pulse 5-8", "pulse 2-4")  # each alone is a mistake
+    assert both.instruments["a"].width == tune.Sweep(2, 4, 0x40, 1, 0x300)
+    assert (t.notes[-1].pitch, again.notes[-1].pitch) == (64, 67)
+    with pytest.raises(ValueError, match="not once"):
+        t.edit(":8", "")
+    with pytest.raises(ValueError, match="nothing is called"):
+        t.show("Z")
+
+
+def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
+    pytest.importorskip("pyresidfp")
+    t = make("| @a C4:8 | . | .\n| D4:8 | . | .")
+    for name in ("x.tune", "x.wav", "x.sidlog"):
+        t.save(tmp_path / name)
+    assert tune.load(tmp_path / "x.tune") == t
+    assert len(sound.read_wav(tmp_path / "x.wav")) > 0.8 * 48000
+    assert sound.read_log(tmp_path / "x.sidlog", 0) == t.log()
+    with pytest.raises(ValueError, match="use .tune"):
+        t.save(tmp_path / "x.mp3")
+
+
+def test_text_prints_without_quotes_in_a_session() -> None:
+    t = tune.load(EXAMPLES / "slow-waltz.tune")
+    name = next(iter(t.instruments))
+    reading = transcribe.read(t.log(1, 8), tick=t.tick)
+    for text in (t.text, t.show(name), t.edit("tempo", "tempo").text, reading.text):
+        assert repr(text) == str(text)
+
+
+def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+    started = []
+    popen = subprocess.Popen
+
+    def sleeper(command: list[str], **options: object) -> object:
+        started.append(popen([sys.executable, "-c", "import time; time.sleep(60)"], **options))  # type: ignore
+        return started[-1]
+
+    monkeypatch.setattr(review, "_cache", {})
+    monkeypatch.setattr(review.subprocess, "Popen", sleeper)
+    t = tune.load(EXAMPLES / "slow-waltz.tune")
+    threading.Timer(1, os.kill, (os.getpid(), signal.SIGINT)).start()
+    begin = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        review.review(t, 1, 2)
+    assert time.monotonic() - begin < 10
+    assert len(started) == 4 and all(p.wait(5) is not None for p in started)
