@@ -11,6 +11,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from functools import cache
 from pathlib import Path
 
 from . import sound
@@ -52,6 +53,7 @@ def note_name(number: int) -> str:
     return f"{NAMES[number % 12]}{number // 12 - 1}"
 
 
+@cache
 def frequency(number: float) -> int:
     """Value of the SID frequency register on a PAL machine."""
     return min(65535, round(440 * 2 ** ((number - 69) / 12) * 2**24 / sound.PAL))
@@ -91,17 +93,41 @@ class Instrument:
         """Noise that goes on after the attack of the note."""
         return any(_at(self.control, j) & 0x80 for j in range(3, 8))
 
-    def frequency(self, note: int, j: int, clock: int) -> int:
-        """Frequency register in tick `j` of a note. `clock` moves the vibrato."""
+    @property
+    def swing(self) -> tuple[int, int, int]:
+        """Vibrato in whole numbers: full depth in 1/256 semitones, shifted right by the second
+        number to fit in a byte, and how much it grows in a tick, times 256."""
+        _, depth, _, rise = self.vibrato or (0, 0.0, 0, 1)
+        shift = 0
+        while round(depth * 256) >> shift > 255:
+            shift += 1
+        full = round(depth * 256) >> shift
+        return full, shift, -(-full * 256 // max(1, rise))
+
+    def frequency(self, note: int, j: int) -> tuple[int, int]:
+        """Frequency register in tick `j` of a note without vibrato, and how much higher the
+        next semitone is: 0 for a fixed frequency.
+
+        Only whole numbers and no division, so that player.s gets the same values."""
         value = _at(self.pitch, j)
         if value[0] == "=":
-            return int(value[1:], 16)
-        bend = float(value)
-        if self.vibrato:
-            period, depth, after, rise = self.vibrato
-            grown = max(0.0, min(1.0, (j - after) / max(1, rise)))
-            bend += round(depth * math.sin(2 * math.pi * (clock % period) / period) * grown, 2)
-        return min(65535, round(frequency(note) * 2 ** (bend / 12)))
+            return int(value[1:], 16), 0
+        semitone, part = divmod(note * 256 + round(float(value) * 256), 256)
+        low = frequency(semitone)
+        step = frequency(semitone + 1) - low
+        return low + (step * part + 128 >> 8), step
+
+
+@cache
+def sine(period: int) -> list[int]:
+    """One swing of a vibrato without its sign, 0 to 255."""
+    return [round(255 * abs(math.sin(2 * math.pi * n / period))) for n in range(period)]
+
+
+def _wave(period: int, clock: int, swing: int) -> int:
+    phase = clock % period
+    bend = swing * sine(period)[phase] + 128 >> 8
+    return bend if 2 * phase < period else -bend
 
 
 def _at[T](table: Sequence[T], j: int) -> T:
@@ -261,7 +287,8 @@ class Tune:
         return parse(text)
 
     def save(self, path: str | Path, first: int = 1, last: int | None = None) -> None:
-        """Write a .tune (the text), .wav or .sidlog; the last two also for some bars only."""
+        """Write the text (.tune), sound (.wav, .sidlog; also for some bars only), or a program
+        for a C64 (.prg, .sid, or .inc: the data for player.s)."""
         path = Path(path)
         if path.suffix == ".tune":
             if first != 1 or last:
@@ -276,12 +303,28 @@ class Tune:
             path.write_text(
                 "".join(f"{c - b} {reg} {v}\n" for b, (c, reg, v) in zip(before, log, strict=False))
             )
-        else:
-            raise ValueError(f"{path}: use .tune, .wav or .sidlog")
+        elif path.suffix in (".prg", ".sid", ".inc"):
+            from . import player
 
-    def at(self, row: float) -> int:
-        """First tick of a row, from the start of the tune."""
-        return round(row * self.tempo)
+            if first != 1 or last:
+                raise ValueError(f"a {path.suffix} holds all bars")
+            if path.suffix == ".inc":
+                path.write_text(player.data(self))
+            else:
+                player.build(self, path)
+        else:
+            raise ValueError(f"{path}: use .tune, .wav, .sidlog, .prg, .sid or .inc")
+
+    @property
+    def ticks_per_row(self) -> int:
+        """The tempo times 65536, as player.s counts it."""
+        return round(self.tempo * 65536)
+
+    def at(self, row: int) -> int:
+        """First tick of a row, from the start of the tune: rounded, and a half to even."""
+        time = row * self.ticks_per_row + 0x8000
+        tick = time >> 16
+        return tick - 1 if time & 0xFFFF == 0 and tick & 1 else tick
 
     @property
     def seconds(self) -> float:
@@ -300,9 +343,8 @@ class Tune:
         """All 25 registers of every tick. `ring` ticks follow, in which the last notes fade."""
         end = self.at(len(self.bars) * self.rows_per_bar) + 1
         table = np.zeros((end + ring, 25), np.int64)
-        for f in range(end + ring):
-            n = int(f / self.tempo / self.rows_per_bar)
-            table[f, 24] = self.bars[min(n, len(self.bars) - 1)].volume
+        for n, bar in enumerate(self.bars):  # from the first whole tick in the bar
+            table[-(-n * self.rows_per_bar * self.ticks_per_row >> 16) :, 24] = bar.volume
         spans = [(self.at(note.row), self.at(note.row + note.rows), note) for note in self.notes]
         widths = _widths(spans)
         clocks = [0, 0, 0]  # vibrato clock of each voice; stands still on the first tick of notes
@@ -315,13 +357,26 @@ class Tune:
                 moves = [(0, note.pitch)] + [
                     (self.at(note.row + rows) - start, pitch) for rows, pitch in note.ties
                 ]
+                restart = min(s.hard_restart, length - moves[-1][0])  # not before the last tie
+                swing = 0  # of the vibrato, in steps of the frequency register
+                made = None
                 for j in range(length):
                     clocks[voice] += j > 0
                     pitch = next(p for at, p in reversed(moves) if at <= j)
-                    q = s.frequency(pitch, j, clocks[voice])
+                    q, step = s.frequency(pitch, j)
+                    if s.vibrato and j > s.vibrato[2]:
+                        full, shift, growth = s.swing
+                        grown = min(full * 256, (j - s.vibrato[2]) * growth) >> 8
+                        # the player has time for one voice per tick
+                        if made != (step, grown) and (start + j) % 3 == voice:
+                            made = step, grown
+                            swing = (step * grown + 128 >> 8) << shift
+                        if _at(s.pitch, j)[0] != "=":
+                            q += _wave(s.vibrato[0], clocks[voice], swing)
+                    q &= 0xFFFF
                     w = widths[start + j, voice]
                     control, ad, sr = _at(s.control, j), s.ad, s.sr
-                    if j > 0 and length - j <= s.hard_restart:  # hard restart
+                    if j > 0 and length - j <= restart:
                         control, ad, sr = s.control[-1] & 0xFE, 0, 0
                     if j > 0 and j == length - 1:
                         control &= 0xFE

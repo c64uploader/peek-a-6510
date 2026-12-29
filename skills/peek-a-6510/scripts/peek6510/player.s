@@ -1,0 +1,1105 @@
+; ============================================================================
+; Plays a tune compiled by player.py. The code is the same for every tune.
+;
+;   jsr tune_init       once, with the interrupts off
+;   jsr tune_play       once per tick
+;
+; tune_play first writes the 25 SID registers that the call before prepared, so
+; their timing does not depend on the work. Then it calculates the next tick.
+; The rules are those of Tune.registers in tune.py: change both together.
+;
+; Zero page: 17 bytes at TUNE_ZP. The program must leave them alone.
+; TUNE_SQUARES: 2 KB of RAM, from the start of a page.
+; ============================================================================
+.ifndef TUNE_ZP
+TUNE_ZP = $02
+.endif
+.ifndef TUNE_SQUARES
+TUNE_SQUARES = $c000
+.endif
+.assert <TUNE_SQUARES = 0, error, "TUNE_SQUARES must be the start of a page"
+sq_lo   = TUNE_SQUARES          ; f(n) = n * n / 4, for n = 0 to 511
+sq_hi   = TUNE_SQUARES + $200
+df_lo   = TUNE_SQUARES + $400   ; f(n - 255)
+df_hi   = TUNE_SQUARES + $600
+
+ptr     = TUNE_ZP               ; 2 bytes
+mlo     = TUNE_ZP + 2
+mhi     = TUNE_ZP + 3
+frac    = TUNE_ZP + 4
+tmp     = TUNE_ZP + 5
+mb      = TUNE_ZP + 6
+m_sl    = TUNE_ZP + 7           ; pointers into the tables, see `scale`
+m_sh    = TUNE_ZP + 9
+m_dl    = TUNE_ZP + 11
+m_dh    = TUNE_ZP + 13
+fq      = TUNE_ZP + 15          ; frequency, from `note_frequency`
+
+; Events in a voice
+E_REST  = $60                   ; below: notes, C-0 = 0
+E_TIE   = $61                   ; new pitch without an attack; the note follows
+E_LONG  = $62                   ; length in rows follows
+E_INS   = $63                   ; instrument follows
+E_END   = $7f                   ; end of the bar
+                                ; $80-$bf: length 1-64, $c0-$ff: instrument 0-63
+K_NOTE  = 0
+K_TIE   = 1
+K_REST  = 2                     ; also after the end of the voice
+
+.segment "BSS"
+tune_bss:
+sh_flo: .res 3                  ; the SID registers of the next call
+sh_fhi: .res 3
+sh_plo: .res 3
+sh_phi: .res 3
+sh_ctl: .res 3
+sh_ad:  .res 3
+sh_sr:  .res 3
+sh_vol: .res 1
+turn:   .res 1                  ; voice that may calculate its swing in this tick
+busy:   .res 1                  ; larger work done in this tick
+
+left_lo: .res 3                 ; ticks left in this event
+left_hi: .res 3
+active: .res 3                  ; a note sounds
+ins:    .res 3
+pitch:  .res 3
+base_lo: .res 3                 ; frequency without vibrato
+base_hi: .res 3
+step_lo: .res 3                 ; to the next semitone
+step_hi: .res 3
+wide_lo: .res 3                 ; how far the vibrato swings now
+wide_hi: .res 3
+fixed:  .res 3                  ; no vibrato: a frequency register from the table
+moved:  .res 3                  ; a new note or row of the pitch table
+dirty:  .res 3                  ; `wide` must be calculated
+todo:   .res 3                  ; a table runs, or `moved` or `unset` is set
+c_pos:  .res 3                  ; rows of the tables, and ticks left in them
+c_left: .res 3
+p_pos:  .res 3
+p_left: .res 3
+w_pos:  .res 3
+w_left: .res 3
+w_wait: .res 3                  ; pulse sweep: ticks to the next step
+w_down: .res 3
+clk_lo: .res 3                  ; vibrato: ticks in which the voice sounded
+clk_hi: .res 3
+period: .res 3
+phase:  .res 3                  ; clk mod period
+unset:  .res 3                  ; the phase is not calculated yet
+delay:  .res 3
+grow_lo: .res 3
+grow_hi: .res 3
+
+pending: .res 3                 ; the next event: 1 not read yet, 2 without its time
+n_kind: .res 3
+n_pitch: .res 3
+n_ins:  .res 3
+n_lo:   .res 3
+n_hi:   .res 3
+n_flo:  .res 3                  ; its frequency, and the step to the next semitone
+n_fhi:  .res 3
+n_slo:  .res 3
+n_shi:  .res 3
+n_fixed: .res 3
+length: .res 3                  ; in rows
+time0:  .res 3                  ; end of the next event: ticks, 16.16 bits
+time1:  .res 3
+time2:  .res 3
+time3:  .res 3
+last_lo: .res 3                 ; the same, rounded to a tick
+last_hi: .res 3
+ev_lo:  .res 3                  ; next byte
+ev_hi:  .res 3
+ord_lo: .res 3                  ; next bar in the list of the voice
+ord_hi: .res 3
+
+v_pos:  .res 1                  ; volume
+v_bars: .res 1
+v_lo:   .res 1
+v_hi:   .res 1
+v_time: .res 4
+v_last: .res 2
+tune_bss_end:
+pw_lo:  .res INSTRUMENTS        ; pulse sweeps go on from note to note
+pw_hi:  .res INSTRUMENTS
+
+.segment "CODE"
+; ============================================================================
+tune_play:
+.repeat 3, V
+    lda sh_flo+V
+    sta $d400+7*V
+    lda sh_fhi+V
+    sta $d401+7*V
+    lda sh_plo+V
+    sta $d402+7*V
+    lda sh_phi+V
+    sta $d403+7*V
+    lda sh_ctl+V
+    sta $d404+7*V
+    lda sh_ad+V
+    sta $d405+7*V
+    lda sh_sr+V
+    sta $d406+7*V
+.endrepeat
+    lda sh_vol
+    sta $d418
+
+prepare:
+    ldx turn                    ; 0, 1, 2, 0, ...
+    inx
+    cpx #3
+    bcc :+
+    ldx #0
+:   stx turn
+    lda #0
+    sta busy
+    ldx #2                      ; voices share pulse sweeps: the order matters
+    jsr voice
+    dex
+    jsr voice
+    dex
+    jsr voice
+    jsr volume
+    lda busy                    ; read one event ahead, for one voice, in a quiet tick
+    bne @done
+    ldx #2
+@pending:
+    lda pending,x
+    bne @read
+    dex
+    bpl @pending
+@done:
+    rts
+@read:
+    cmp #2
+    beq :+
+    jmp read_event
+:   jmp read_time
+
+; ============================================================================
+tune_init:
+    ldx #0
+    txa
+@clear:
+    sta tune_bss,x
+    inx
+    cpx #<(tune_bss_end - tune_bss)
+    bne @clear
+    .assert tune_bss_end - tune_bss < 256, error, "too many variables"
+    ldx #$18
+@sid:
+    sta $d400,x
+    dex
+    bpl @sid
+
+    ldx #0                      ; f(n+1) = f(n) + (n+1)/2
+    stx sq_lo
+    stx sq_hi
+    stx tmp                     ; high byte of n
+@square:
+    txa
+    clc
+    adc #1
+    sta mlo                     ; low byte of n+1
+    lda tmp
+    adc #0
+    lsr
+    lda mlo
+    ror
+    ldy tmp
+    bne @upper
+    clc
+    adc sq_lo,x
+    sta sq_lo+1,x
+    lda sq_hi,x
+    adc #0
+    sta sq_hi+1,x
+    inx
+    bne @square
+    inc tmp
+    bne @square
+@upper:
+    clc
+    adc sq_lo+$100,x
+    sta sq_lo+$101,x
+    lda sq_hi+$100,x
+    adc #0
+    sta sq_hi+$101,x
+    inx
+    cpx #$ff
+    bne @square
+    ldy #$ff                    ; f(n - 255), the same table mirrored around 255
+    ldx #0
+@mirror:
+    lda sq_lo,x
+    sta df_lo,y
+    lda sq_hi,x
+    sta df_hi,y
+    lda sq_lo+1,x
+    sta df_lo+$100,x
+    lda sq_hi+1,x
+    sta df_hi+$100,x
+    dey
+    inx
+    bne @mirror
+    lda #>sq_lo
+    sta m_sl+1
+    lda #>sq_hi
+    sta m_sh+1
+    lda #>df_lo
+    sta m_dl+1
+    lda #>df_hi
+    sta m_dh+1
+
+    ldx #<INSTRUMENTS           ; 0 means 256
+@width:
+    dex
+    lda i_start_lo,x
+    sta pw_lo,x
+    lda i_start_hi,x
+    sta pw_hi,x
+    cpx #0
+    bne @width
+
+    ldx #2
+@start:
+    lda order_lo,x
+    sta ord_lo,x
+    lda order_hi,x
+    sta ord_hi,x
+    lda #<end_mark
+    sta ev_lo,x
+    lda #>end_mark
+    sta ev_hi,x
+    lda #1
+    sta pending,x
+    jsr read_all
+    dex
+    bpl @start
+    lda vol_bars
+    sta v_bars
+    lda vol_value
+    sta sh_vol
+    jsr volume_time
+    lda #2
+    sta turn
+    jmp prepare
+
+end_mark:
+    .byte E_END
+
+; ============================================================================
+; One tick of voice X. Keeps X.
+; ============================================================================
+voice:
+    lda left_lo,x
+    bne @same
+    lda left_hi,x
+    beq :+
+@same:
+    lda active,x
+    bne @on
+    jmp count
+@on:
+    jmp later
+:   lda pending,x
+    beq :+
+    jsr read_all
+:   lda n_lo,x
+    sta left_lo,x
+    lda n_hi,x
+    sta left_hi,x
+    lda #1
+    sta pending,x
+    ldy n_kind,x
+    beq @note
+    dey
+    beq @tie
+    lda #0
+    sta active,x
+    lda sh_ctl,x
+    and #$fe
+    sta sh_ctl,x
+    jmp count
+@tie:
+    lda n_pitch,x
+    sta pitch,x
+    lda #1
+    sta moved,x
+    sta todo,x
+    jmp later
+
+; ---- first tick of a note
+@note:
+    inc busy
+    lda #1
+    sta active,x
+    sta todo,x
+    lda n_pitch,x
+    sta pitch,x
+    lda n_flo,x
+    sta sh_flo,x
+    lda n_fhi,x
+    sta sh_fhi,x
+    lda n_ins,x
+    sta ins,x
+    tay
+    lda i_ad,y
+    sta sh_ad,x
+    lda i_sr,y
+    sta sh_sr,x
+    lda i_period,y
+    beq @tables
+    cmp period,x
+    beq @vibrato
+    sta period,x                ; another swing: `later` finds its phase
+    lda #1
+    sta unset,x
+@vibrato:
+    lda i_after,y
+    sta delay,x
+    lda n_flo,x
+    sta base_lo,x
+    lda n_fhi,x
+    sta base_hi,x
+    lda n_slo,x
+    sta step_lo,x
+    lda n_shi,x
+    sta step_hi,x
+    lda n_fixed,x
+    sta fixed,x
+    lda #1
+    sta dirty,x
+    lda #0
+    sta grow_lo,x
+    sta grow_hi,x
+    sta wide_lo,x
+    sta wide_hi,x
+@tables:
+    lda i_width,y
+    sta w_pos,x
+    beq @sweep                  ; 0: a sweep
+    lda i_pitch,y
+    sta p_pos,x
+    lda i_control,y
+    sta c_pos,x
+    ldy w_pos,x
+    lda wt_ticks,y
+    sta w_left,x
+    lda wt_lo,y
+    sta sh_plo,x
+    lda wt_hi,y
+    sta sh_phi,x
+    jmp @rows
+@sweep:
+    lda pw_lo,y
+    sta sh_plo,x
+    lda pw_hi,y
+    sta sh_phi,x
+    lda i_pitch,y
+    sta p_pos,x
+    lda i_control,y
+    sta c_pos,x
+@rows:
+    ldy c_pos,x
+    lda ct_ticks,y
+    sta c_left,x
+    lda ct_value,y
+    sta sh_ctl,x
+    ldy p_pos,x
+    lda pt_ticks,y
+    and #$7f
+    sta p_left,x
+    jmp count
+
+; ---- the ticks after it
+later:
+    inc clk_lo,x
+    bne :+
+    inc clk_hi,x
+:   lda period,x
+    beq @control
+    inc phase,x
+    cmp phase,x
+    bne @control
+    lda #0
+    sta phase,x
+@control:
+    lda todo,x
+    bne :+
+    jmp @steady
+:   lda unset,x
+    beq @table
+    lda delay,x
+    beq @divide_now
+    lda busy
+    bne @table
+@divide_now:                    ; phase = clk mod period
+    inc busy
+    lda #0
+    sta unset,x
+    lda period,x
+    sta mb
+    lda clk_lo,x
+    sta mlo
+    lda clk_hi,x                ; small: subtract, then divide only the low byte
+@high:
+    cmp mb
+    bcc @low
+    sbc mb
+    bcs @high
+@low:
+    ldy #8
+@divide:
+    asl mlo
+    rol
+    bcs @take
+    cmp mb
+    bcc @bit
+@take:
+    sbc mb
+@bit:
+    dey
+    bne @divide
+    sta phase,x
+@table:
+    lda c_left,x
+    beq @pitch
+    dec c_left,x
+    bne @pitch
+    inc c_pos,x
+    ldy c_pos,x
+    lda ct_ticks,y
+    sta c_left,x
+    lda ct_value,y
+    sta sh_ctl,x
+@pitch:
+    lda p_left,x
+    beq @vibrato
+    dec p_left,x
+    bne @vibrato
+    inc p_pos,x
+    ldy p_pos,x
+    lda pt_ticks,y
+    and #$7f
+    sta p_left,x
+    lda #1
+    sta moved,x
+@vibrato:
+    lda moved,x
+    beq :+
+    jsr frequency
+:   lda c_left,x
+    ora p_left,x
+    ora unset,x
+    sta todo,x
+@steady:
+    ldy ins,x
+    lda i_period,y
+    beq @to_width
+    lda delay,x
+    beq @grow
+    dec delay,x
+@to_width:
+    jmp @width
+@grow:
+    lda grow_hi,x
+    cmp i_full,y
+    beq @grown
+    clc
+    lda grow_lo,x
+    adc i_grow_lo,y
+    sta grow_lo,x
+    lda grow_hi,x
+    adc i_grow_hi,y
+    bcs @full
+    cmp i_full,y
+    bcc @more
+@full:
+    lda i_full,y
+@more:
+    cmp grow_hi,x
+    beq @grown
+    sta grow_hi,x
+    lda #1
+    sta dirty,x
+@grown:
+    lda dirty,x
+    beq @swing
+    cpx turn
+    bne @swing
+    inc busy
+    lda #0
+    sta dirty,x
+    lda step_lo,x
+    sta ptr
+    lda step_hi,x
+    sta ptr+1
+    lda grow_hi,x
+    jsr scale
+    ldy ins,x
+    pha
+    lda i_shift,y
+    beq @wide
+    tay
+    pla
+@shift:
+    asl mlo
+    rol
+    dey
+    bne @shift
+    pha
+@wide:
+    pla
+    sta wide_hi,x
+    lda mlo
+    sta wide_lo,x
+@swing:
+    lda fixed,x
+    bne @to_width
+    lda wide_lo,x
+    sta ptr
+    lda wide_hi,x
+    sta ptr+1
+    ldy ins,x
+    lda i_sine,y
+    clc
+    adc phase,x
+    tay
+    lda sines,y
+    jsr scale
+    sta mhi
+    ldy ins,x
+    lda phase,x
+    cmp i_half,y
+    bcs @below
+    lda base_lo,x               ; carry is clear
+    adc mlo
+    sta sh_flo,x
+    lda base_hi,x
+    adc mhi
+    sta sh_fhi,x
+    jmp @width
+@below:
+    lda base_lo,x               ; carry is set
+    sbc mlo
+    sta sh_flo,x
+    lda base_hi,x
+    sbc mhi
+    sta sh_fhi,x
+
+@width:
+    lda w_pos,x
+    beq @sweep
+    lda w_left,x
+    beq @held
+    dec w_left,x
+    bne @held
+    inc w_pos,x
+    ldy w_pos,x
+    lda wt_ticks,y
+    sta w_left,x
+    lda wt_lo,y
+    sta sh_plo,x
+    lda wt_hi,y
+    sta sh_phi,x
+@held:
+    jmp @restart
+@sweep:
+    ldy ins,x
+    lda w_wait,x
+    beq @step
+    dec w_wait,x
+    jmp @swept
+@step:
+    lda i_every,y
+    sta w_wait,x                ; ticks between two steps, less one
+    lda w_down,x
+    bne @down
+    clc
+    lda pw_lo,y
+    adc i_step_lo,y
+    sta pw_lo,y
+    sta sh_plo,x
+    lda pw_hi,y
+    adc i_step_hi,y
+    and #$0f
+    sta pw_hi,y
+    sta sh_phi,x
+    cmp i_high,y
+    bne @restart
+    inc w_down,x
+    bne @restart
+@down:
+    sec
+    lda pw_lo,y
+    sbc i_step_lo,y
+    sta pw_lo,y
+    sta sh_plo,x
+    lda pw_hi,y
+    sbc i_step_hi,y
+    and #$0f
+    sta pw_hi,y
+    sta sh_phi,x
+    cmp i_low,y
+    bne @restart
+    dec w_down,x
+    jmp @restart
+@swept:                         ; another voice can have moved it
+    lda pw_lo,y
+    sta sh_plo,x
+    lda pw_hi,y
+    sta sh_phi,x
+
+@restart:
+    lda left_hi,x
+    bne count
+    ldy ins,x
+    lda i_restart,y
+    cmp left_lo,x
+    bcs @near                   ; in the hard restart
+    lda left_lo,x
+    cmp #1
+    bne count
+@near:
+    lda pending,x
+    beq :+
+    jsr read_all
+    ldy ins,x
+:   lda n_kind,x
+    cmp #K_TIE
+    beq count
+    lda i_restart,y
+    cmp left_lo,x
+    bcs @hard
+    lda sh_ctl,x                ; last tick, without a hard restart
+    and #$fe
+    sta sh_ctl,x
+    jmp count
+@hard:
+    lda i_off,y                 ; last value of the control table, gate off
+    sta sh_ctl,x
+    lda #0
+    sta sh_ad,x
+    sta sh_sr,x
+
+count:
+    lda left_lo,x
+    bne :+
+    dec left_hi,x
+:   dec left_lo,x
+    rts
+
+; ============================================================================
+; Frequency of voice X from note and pitch table, without vibrato
+; ============================================================================
+frequency:
+    lda #1
+    sta dirty,x
+    lda #0
+    sta moved,x
+    lda pitch,x
+    sta tmp
+    ldy p_pos,x
+    jsr note_frequency
+    sta fixed,x
+    lda ptr
+    sta step_lo,x
+    lda ptr+1
+    sta step_hi,x
+    lda fq
+    sta base_lo,x
+    sta sh_flo,x
+    lda fq+1
+    sta base_hi,x
+    sta sh_fhi,x
+    rts
+
+; Note tmp with row Y of the pitch table: frequency in fq, step to the next
+; semitone in ptr. A is not 0 if the row is a fixed frequency.
+note_frequency:
+    lda pt_ticks,y
+    bmi @fixed
+    lda pt_lo,y
+    sta frac
+    clc
+    lda pt_hi,y
+    adc tmp
+    tay
+    sec
+    lda f_lo+1,y
+    sbc f_lo,y
+    sta ptr
+    lda f_hi+1,y
+    sbc f_hi,y
+    sta ptr+1
+    lda f_lo,y
+    sta fq
+    lda f_hi,y
+    sta fq+1
+    lda frac
+    beq @done
+    jsr scale
+    sta mhi
+    clc
+    lda fq
+    adc mlo
+    sta fq
+    lda fq+1
+    adc mhi
+    sta fq+1
+    lda #0
+@done:
+    rts
+@fixed:
+    lda pt_lo,y
+    sta fq
+    lda pt_hi,y
+    sta fq+1
+    lda #0
+    sta ptr
+    sta ptr+1
+    lda #1
+    rts
+
+; (ptr * A + 128) / 256: high byte in A, low byte in mlo. Keeps X.
+; a * b = f(a + b) - f(a - b), and the pointers hold one factor.
+scale:
+    sta m_sl
+    sta m_sh
+    eor #$ff
+    sta m_dl
+    sta m_dh
+    ldy ptr
+    sec
+    lda (m_sl),y
+    sbc (m_dl),y
+    sta mlo
+    lda (m_sh),y
+    sbc (m_dh),y
+    asl mlo                     ; round
+    adc #0
+    sta mlo
+    ldy ptr+1
+    beq @small
+    sec
+    lda (m_sl),y
+    sbc (m_dl),y
+    sta tmp
+    lda (m_sh),y
+    sbc (m_dh),y
+    sta mhi
+    clc
+    lda tmp
+    adc mlo
+    sta mlo
+    lda mhi
+    adc #0
+    rts
+@small:
+    tya
+    rts
+
+; ============================================================================
+; Read the next event of voice X, then calculate its length in ticks. The parts
+; can run in different ticks; `read_all` does what is left. Keeps X.
+; ============================================================================
+read_all:
+    lda pending,x
+    beq :++
+    cmp #2
+    beq :+
+    jsr read_event
+    jmp read_all
+:   jmp read_time
+:   rts
+
+read_event:
+    lda #2
+    sta pending,x
+    lda #K_NOTE
+    sta n_kind,x
+    lda ev_lo,x
+    sta ptr
+    lda ev_hi,x
+    sta ptr+1
+    ldy #0
+@byte:
+    lda (ptr),y
+    iny
+    cmp #E_REST
+    bcs :+
+    jmp @note
+:   beq @rest
+    cmp #$c0
+    bcs @instrument
+    cmp #$80
+    bcs @length
+    cmp #E_TIE
+    beq @tie
+    cmp #E_LONG
+    beq @long
+    cmp #E_INS
+    beq @other
+    lda ord_lo,x                ; the end of this bar: go on with the next
+    sta ptr
+    lda ord_hi,x
+    sta ptr+1
+    ldy #1
+    lda (ptr),y
+    beq @finished
+    pha
+    dey
+    lda (ptr),y
+    pha
+    clc
+    lda ptr
+    adc #2
+    sta ord_lo,x
+    lda ptr+1
+    adc #0
+    sta ord_hi,x
+    pla
+    sta ev_lo,x
+    pla
+    sta ev_hi,x
+    lda #1                      ; its first event is another part
+    sta pending,x
+    rts
+@finished:                      ; silent from here: rests without an end
+    lda #K_REST
+    sta n_kind,x
+    lda #$ff
+    sta n_lo,x
+    sta n_hi,x
+    lda #0
+    sta pending,x
+    rts
+@instrument:
+    and #$3f
+    sta n_ins,x
+    bpl @byte
+@length:
+    and #$3f
+    adc #0                      ; carry is set: 1 to 64
+    sta length,x
+    bne @byte
+@long:
+    lda (ptr),y
+    iny
+    sta length,x
+    bne @byte
+@other:
+    lda (ptr),y
+    iny
+    sta n_ins,x
+    jmp @byte
+@rest:
+    lda #K_REST
+    sta n_kind,x
+    bne @timing
+@tie:
+    lda #K_TIE
+    sta n_kind,x
+    lda (ptr),y
+    iny
+@note:
+    sta n_pitch,x
+@timing:
+    tya
+    clc
+    adc ptr
+    sta ev_lo,x
+    lda ptr+1
+    adc #0
+    sta ev_hi,x
+    lda n_kind,x
+    bne @read
+    lda n_pitch,x
+    sta tmp
+    ldy n_ins,x
+    lda i_pitch,y
+    tay
+    jsr note_frequency
+    sta n_fixed,x
+    lda fq
+    sta n_flo,x
+    lda fq+1
+    sta n_fhi,x
+    lda ptr
+    sta n_slo,x
+    lda ptr+1
+    sta n_shi,x
+@read:
+    rts
+
+read_time:                      ; time += length * ticks per row
+    lda #0
+    sta pending,x
+    lda length,x
+    sta m_sl
+    sta m_sh
+    eor #$ff
+    sta m_dl
+    sta m_dh
+    lda #<ROW_FRACTION
+    beq @middle
+    tay
+    sec
+    lda (m_sl),y
+    sbc (m_dl),y
+    sta mlo
+    lda (m_sh),y
+    sbc (m_dh),y
+    sta tmp
+    clc
+    lda time0,x
+    adc mlo
+    sta time0,x
+    lda time1,x
+    adc tmp
+    sta time1,x
+    bcc @middle
+    inc time2,x
+    bne @middle
+    inc time3,x
+@middle:
+    lda #>ROW_FRACTION
+    beq @whole
+    tay
+    sec
+    lda (m_sl),y
+    sbc (m_dl),y
+    sta mlo
+    lda (m_sh),y
+    sbc (m_dh),y
+    sta tmp
+    clc
+    lda time1,x
+    adc mlo
+    sta time1,x
+    lda time2,x
+    adc tmp
+    sta time2,x
+    bcc @whole
+    inc time3,x
+@whole:
+    lda #ROW_TICKS
+    tay
+    sec
+    lda (m_sl),y
+    sbc (m_dl),y
+    sta mlo
+    lda (m_sh),y
+    sbc (m_dh),y
+    sta tmp
+    clc
+    lda time2,x
+    adc mlo
+    sta time2,x
+    lda time3,x
+    adc tmp
+    sta time3,x
+    ; round to a tick, a half to even
+    lda time2,x
+    sta mlo
+    lda time3,x
+    sta mhi
+    lda time1,x
+    bpl @rounded                ; less than a half
+    asl
+    ora time0,x
+    bne @up
+    lda mlo
+    and #1
+    beq @rounded
+@up:
+    inc mlo
+    bne @rounded
+    inc mhi
+@rounded:
+    sec
+    lda mlo
+    tay
+    sbc last_lo,x
+    sta n_lo,x
+    lda mhi
+    sbc last_hi,x
+    sta n_hi,x
+    tya
+    sta last_lo,x
+    lda mhi
+    sta last_hi,x
+    rts
+
+; ============================================================================
+; Master volume, by bars
+; ============================================================================
+volume:
+    lda v_lo
+    bne @count
+    lda v_hi
+    bne @borrow
+    lda v_bars
+    beq @done                   ; the last value stays
+    dec v_bars
+    bne @bar
+    inc v_pos
+    ldy v_pos
+    lda vol_value,y
+    sta sh_vol
+    lda vol_bars,y
+    sta v_bars
+    beq @done
+@bar:
+    jsr volume_time
+    lda v_lo
+    bne @count
+@borrow:
+    dec v_hi
+@count:
+    dec v_lo
+@done:
+    rts
+
+volume_time:                    ; ticks of this bar; it starts on its first whole tick
+    clc
+    lda v_time
+    adc #<BAR_TIME
+    sta v_time
+    lda v_time+1
+    adc #>BAR_TIME
+    sta v_time+1
+    lda v_time+2
+    adc #^BAR_TIME
+    sta v_time+2
+    lda v_time+3
+    adc #>(BAR_TIME >> 16)
+    sta v_time+3
+    lda v_time
+    ora v_time+1
+    cmp #1                      ; carry: there is a fraction
+    lda v_time+2
+    adc #0
+    tay
+    lda v_time+3
+    adc #0
+    sta tmp
+    tya
+    sec
+    sbc v_last
+    sta v_lo
+    lda tmp
+    sbc v_last+1
+    sta v_hi
+    sty v_last
+    lda tmp
+    sta v_last+1
+    rts
+
+.segment "RODATA"
+; PAL frequencies of all notes from C-0 (16 Hz), and one more to calculate between them
+f_lo:   .lobytes FREQUENCIES
+f_hi:   .hibytes FREQUENCIES

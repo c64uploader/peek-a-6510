@@ -1,0 +1,157 @@
+"""The C64 player writes what tune.py calculates. Needs numpy, py65 and cl65."""
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+np = pytest.importorskip("numpy")
+pytest.importorskip("py65")
+
+from peek6510 import player, sound, tune  # noqa: E402
+
+ROOT = Path(__file__).parent.parent / "skills/peek-a-6510"
+needs_cl65 = pytest.mark.skipif(shutil.which("cl65") is None, reason="cl65 not found on PATH")
+# Tempo 2.5: every second row starts on a half tick
+SMALL = """# Small test
+tempo 2.5
+bar 16
+ins sweep pulse 5-8 step 40 every 2 start 600 adsr 09 a8 vib 7 .3 after 4 rise 9
+ins table pulse 700*3 a00 300 adsr 0a 89 wave 81 41*4 40 pitch +12 +7*2 -0.5 hr 1
+ins drum noise adsr 08 00 pitch =4400 =2000*2 =0800 wave 81 11 80
+ins high saw adsr 0a a8 vib 7 .2 rise 5
+ins wide tri adsr 2d 58 vib 50 3 rise 40 gateoff 9 hr 5
+chord Dm D3 F3 A3
+arp up @table 1:1 2:1 3:2 .4
+
+A:
+v12 | @sweep C4:3 ~G4:2 .1 C5:10 | up Dm up Dm | @wide A2:16
+v7 | > | @drum C3:1 C3:1 .6 @table B6:8 | ~C3:8 .8
+B = A v-3
+B.2 | @wide C0:16 | = | =
+C:
+| @high A7:3 ~B7:13 | . | .
+"""
+
+
+def compare(t: tune.Tune, path: Path) -> list[list[int]]:
+    """Ticks and registers in which the player and Python differ."""
+    t.save(path)
+    want = t.registers()
+    run = sound.run_sid(path, seconds=len(want) * t.tick / sound.PAL)
+    assert run.tick == t.tick
+    assert len(run.play_cycles) >= len(want)
+    got, now = np.zeros_like(want), np.zeros(25, int)
+    log = [*run.log, (len(want) * t.tick, 0, 0)]
+    at = 0
+    for i in range(len(want)):
+        while log[at][0] < (i + 1) * t.tick:
+            now[log[at][1]] = log[at][2]
+            at += 1
+        got[i] = now
+    return np.argwhere(got != want).tolist()
+
+
+@needs_cl65
+@pytest.mark.parametrize("speed", ["", "tick 4914\n"])
+def test_the_player_writes_the_registers_of_the_tune(speed: str, tmp_path: Path) -> None:
+    assert compare(tune.parse(speed + SMALL), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+def test_long_notes_and_many_instruments(tmp_path: Path) -> None:
+    head = "tempo 1\nbar 64\nins a saw adsr 09 a8 hr 3\n"
+    for tail in ("| >:1 .63 | . | .", "| >:62 .2 | . | .\n| D4:64 | . | ."):
+        long = head + "| @a C4:64 | . | .\n" + "| > | . | .\n" * 3 + tail
+        assert compare(tune.parse(long), tmp_path / "x.sid") == []
+    names = range(256)
+    many = "tempo 2\nbar 4\n" + "".join(
+        f"ins i{n} pulse 5-8 step 4 start 6{n:02x} adsr 09 a8\n" for n in names
+    )
+    many += "".join(f"| @i{n} C4:4 | . | .\n" for n in names)
+    assert compare(tune.parse(many), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+def test_the_most_volume_changes(tmp_path: Path) -> None:
+    text = "tempo 1\nbar 4\nins a tri adsr 09 a8\n"
+    text += "".join(f"v{8 + n % 2} | @a C4:4 | . | .\n" for n in range(256))
+    with pytest.raises(ValueError, match="254 changes"):
+        tune.parse(text).save(tmp_path / "x.inc")
+    text = text.rsplit("v", 1)[0]
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+def test_the_comparison_notices_a_wrong_player(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    text = player.SOURCE.read_text()
+    half = "    and #1\n    beq @rounded\n"  # a half tick goes to the even one
+    assert text.count(half) == 1
+    wrong = tmp_path / "wrong.s"
+    wrong.write_text(text.replace(half, "    and #1\n    beq @up\n"))
+    monkeypatch.setattr(player, "SOURCE", wrong)
+    assert compare(tune.parse(SMALL), tmp_path / "x.sid")
+
+
+@needs_cl65
+@pytest.mark.parametrize("name", ["northern-water", "slow-waltz"])
+def test_examples_play_the_same_and_stay_small(name: str, tmp_path: Path) -> None:
+    t = tune.load(ROOT / f"examples/tunes/{name}.tune")
+    assert compare(t, tmp_path / "x.sid") == []
+    labels = player.build(t, tmp_path / "y.sid")
+    assert labels["tune_data_end"] - labels["tune_data"] <= len(t.text.encode())
+
+
+@needs_cl65
+def test_a_program_and_a_sid_file(tmp_path: Path) -> None:
+    t = tune.parse(SMALL)
+    t.save(tmp_path / "x.prg")
+    t.save(tmp_path / "x.sid")
+    assert (tmp_path / "x.prg").read_bytes()[:2] == b"\x01\x08"  # loads at $0801
+    head = (tmp_path / "x.sid").read_bytes()
+    assert head[:4] == b"PSID" and head[0x16:0x36].rstrip(b"\0") == b"Small test"
+
+
+@needs_cl65
+def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
+    guide = (ROOT / "references/tune.md").read_text()
+    found = re.search(r"```asm\n(.*?)```", guide, re.S)
+    assert found
+    (tmp_path / "main.s").write_text(found[1])
+    shutil.copy(player.SOURCE, tmp_path)
+    tune.parse(SMALL).save(tmp_path / "tune.inc")
+    command = "cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -o main.prg main.s"
+    assert command in guide
+    done = subprocess.run(command.split(), cwd=tmp_path, capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize(
+    ("line", "message"),
+    [
+        ("ins z tri adsr 09 a8\n| @z C8:16 | . | .", "only C0 to B7"),
+        ("ins z tri adsr 09 a8 pitch +0*2 +12\n| @z C4:8 ~B7:8 | . | .", "@z B7 with `pitch .12`"),
+        ("ins z tri adsr 09 a8 pitch +0.999\n| @z B7:16 | . | .", "only C0 to B7"),
+        ("| . | . | .", "no notes"),
+        ("tempo 260\nins z tri adsr 09 a8\n| @z C4:16 | . | .", "tempo below 256"),
+        ("tempo 255\nbar 300\nins z tri adsr 09 a8\n| @z C4:300 | . | .", "65535 ticks"),
+        ("tick 70000\nins z tri adsr 09 a8\n| @z C4:16 | . | .", "65536 cycles"),
+        ("ins z tri adsr 09 a8 vib 200 1\nins y tri adsr 09 a8 vib 100 1\n"
+         "| @z C4:16 | @y C4:16 | .", "together 256 ticks"),
+        ("ins z pulse " + " ".join(f"{n:x}" for n in range(1, 260)) + " adsr 09 a8\n"
+         "| @z C4:16 | . | .", "pulse tables are too long"),
+    ],
+)  # fmt: skip
+def test_what_the_player_cannot_play(line: str, message: str, tmp_path: Path) -> None:
+    t = tune.parse("tempo 5\nbar 16\n" + line)
+    with pytest.raises(ValueError, match=message):
+        t.save(tmp_path / "x.inc")
+
+
+def test_a_part_of_a_tune_is_no_program(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="holds all bars"):
+        tune.parse(SMALL).save(tmp_path / "x.prg", 1, 2)

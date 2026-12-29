@@ -1,10 +1,11 @@
-# Tunes as Text: Read, Compose, Check
+# Tunes as Text: Read, Compose, Check, Play
 
-One short text language for SID music, in both directions. No C64 player and no VICE.
+One short text language for SID music, in both directions. No VICE needed. A tune also becomes a C64 program or data for your own.
 
 ```
 .sid file or VICE log --read--> text --play--> registers per tick --> sound, or a .sidlog
                                  ^ write or change it here
+                                 +--compile--> .prg, .sid, or .inc for your program
 ```
 
 | Module | For |
@@ -12,6 +13,7 @@ One short text language for SID music, in both directions. No C64 player and no 
 | [tune.py](../scripts/peek6510/tune.py) | text to registers, register log and sound |
 | [transcribe.py](../scripts/peek6510/transcribe.py) | registers of any player to text |
 | [review.py](../scripts/peek6510/review.py) | loudness, attacks, clicks and lost notes as numbers |
+| [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | text to C64 data, and the player for it |
 
 Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune).
 
@@ -41,7 +43,7 @@ pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav"
 | `t` | length, tempo, sections with their first bar, instruments |
 | `t.show("Hymn", "horn")` | the lines of these sections, instruments, chords or arps, instead of the whole file |
 | `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
-| `t.save(path)` | `.tune` text, `.wav` sound or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s |
+| `t.save(path)` | `.tune` text, `.wav` sound or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 6 |
 | `review.review(t, 5, 12)` | measure only these bars, 1 to 2 s. Compare it with a review of the same bars |
 | `r2.diff(r)` | only the lines that changed |
 | `t.registers()`, `t.log()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
@@ -174,4 +176,43 @@ First minute of ten well-known tunes: note starts 100%, pitch 80 to 100%, wavefo
 
 A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: review and render it with `chip=8580` as well before you call a tune finished.
 
-To use a tune in a C64 program you need a player: see [sid.md](./sid.md). `t.registers()` is the reference to compare it with.
+## 6. Play on a C64
+
+`t.save("x.prg")` writes a program that plays the tune, `t.save("x.sid")` a file for SID players. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
+
+For your own program, copy `player.s` next to it and save the data with `t.save("tune.inc")`:
+
+```asm
+; cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -o main.prg main.s
+.segment "CODE"
+    sei
+    lda #$7f
+    sta $dc0d           ; no timer interrupts
+    lda $dc0d
+    jsr tune_init
+    lda #<irq
+    sta $0314
+    lda #>irq
+    sta $0315
+    lda #$1b
+    sta $d011
+    lda #250            ; raster line
+    sta $d012
+    lda #1
+    sta $d01a
+    asl $d019           ; forget an earlier raster event
+    cli
+    jmp *
+irq:
+    asl $d019
+    jsr tune_play       ; once per tick
+    jmp $ea81
+.include "tune.inc"
+.include "player.s"
+```
+
+- **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
+- **Memory:** the player has 2.3 KB. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With three voices that all start, bend and sweep at once it can reach 50.
+- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` and all `pitch` tables each, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 volume changes. `save` says which one a tune breaks.
+- **End:** the last notes fade, then it stays silent. `tune_init` starts it again.
