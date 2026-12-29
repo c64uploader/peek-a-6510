@@ -889,3 +889,20 @@ def test_reading_very_high_notes_of_an_ntsc_machine() -> None:
     reading = transcribe.read(run)
     assert "voice 1 is too high for a PAL machine in places" in reading.warnings
     assert min(note.pitch for note in reading.tune.notes if note.voice == 0) >= 107
+
+
+def test_reading_does_not_change_notes_to_save_text() -> None:
+    # one short melody bends into its notes, the other does not
+    t = make(
+        "ins d pulse 800 adsr 09 a8 pitch +0:5 +3:3 +8\n"
+        "ins e = d pitch -1:4 +0\nins f = d pitch +0\n"
+        + "| @f C4:1 D4:1 E4:2 G4:4 | @b C3:8 | .\n" * 8
+        + "| @d C4:4 A#3:4 | @b C3:8 | .\n| @e C4:2 D4:2 G4:4 | @b C3:8 | .\n",
+        bar=8,
+    )
+    reading = transcribe.read(t.log())
+    a, b = t.registers(), reading.tune.registers()
+    size = min(len(a), len(b)) - 30
+    on = a[:size, 4] & 1 > 0
+    x, y = (transcribe._pitch(table[:size], 0)[on] for table in (a, b))
+    assert np.abs(x - y).max() < 0.5

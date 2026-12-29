@@ -30,6 +30,10 @@ NOTES = range(12, 108)  # C0 to B7, which the C64 player has
 NEAR_PITCH = 3  # cents: the same for pitches
 BARS = (32, 16, 24)  # rows in a bar to try if the tempo changes
 BAR, CHANGE, MISSED = 15, 30, 60  # characters: a bar, another tempo, a note between the rows
+# How often a tick counts that sounds clearly wrong, against one that is only a little off
+WRONG_NOTE, WRONG_WAVE, WRONG_WIDTH = 20, 5, 5
+FAR_WIDTH = 0x100  # from here on a pulse width sounds clearly wrong
+FILTER = 50000  # characters that a wrong filter is worth, if it is wrong all the time
 NEAR_WIDTH = 8  # of 4096 steps: the same for pulse widths
 
 
@@ -543,7 +547,7 @@ def _instruments(
     for hit in hits:
         r = 7 * hit.voice
         ad, sr = hit.envelope
-        hit.end = min(max(hit.off, hit.stop - 2), hit.off + round(RELEASE[sr & 15] * speed))
+        hit.end = min(hit.stop, hit.off + round(RELEASE[sr & 15] * speed))
         broad[ad, sr].append(hit)
         control = states[hit.start : hit.end, r + 4]
         on += len(control)
@@ -962,11 +966,13 @@ class _Bends:
         )
 
     def wrong(self, tone: _Tone) -> int:
+        """Ticks with another pitch. One that sounds like another note counts `WRONG_NOTE` times."""
         size = len(tone.line)
         table = self.table[np.minimum(np.arange(size), len(self.table) - 1)]
         cents = tone.cents(self.vibs[0])
         real = np.where(table >= FIXED / 2, cents + FIXED, cents - tone.note)
-        return int(((np.abs(real - table) > 5) & tone.heard).sum())
+        off = np.abs(real - table)[tone.heard]
+        return int((off > 5).sum() + (WRONG_NOTE - 1) * (off > 50).sum())
 
 
 def _vibratos(tone: _Tone) -> list[_Vib | None]:
@@ -1130,7 +1136,7 @@ def _wave_parts(
 
     def miss(n: int, k: int) -> int:
         at = np.minimum(np.arange(len(pieces[n])), len(made[k]) - 1)
-        return int((made[k][at] != pieces[n]).sum())
+        return WRONG_WAVE * int((made[k][at] != pieces[n]).sum())
 
     left = set(range(len(tables)))
     for k in sorted(left, key=lambda k: sum(len(pieces[n]) for n in mine[k])):
@@ -1207,7 +1213,8 @@ def _width_tables(
         made.append(np.array([played[j] for j in range(longest)]))
 
     def miss(n: int, k: int) -> int:
-        return int((np.abs(made[k][moves[n]] - real[n]) > 2 * NEAR_WIDTH)[heard[n]].sum())
+        off = np.abs(made[k][moves[n]] - real[n])[heard[n]]
+        return int((off > 2 * NEAR_WIDTH).sum() + (WRONG_WIDTH - 1) * (off > FAR_WIDTH).sum())
 
     left = set(range(len(texts)))
     mine = [[n for n, x in enumerate(which) if x == k] for k in range(len(texts))]
@@ -1317,7 +1324,9 @@ def _width_sweeps(
             for (a, b, voice), line, on in zip(spans, real, heard, strict=True):
                 ours = np.array([made[t, voice] for t in range(a, b)])
                 ours = 0x1000 - ours if down else ours
-                wrong += int((np.abs(ours - line) > 2 * NEAR_WIDTH)[on].sum())
+                off = np.abs(ours - line)[on]
+                wrong += int((off > 2 * NEAR_WIDTH).sum())
+                wrong += int((WRONG_WIDTH - 1) * (off > FAR_WIDTH).sum())
             out.append(_Widths([(words, group)], wrong))
     return out
 
@@ -1496,8 +1505,8 @@ def _filters(
 
 
 def _price(moves: _Moves) -> float:
-    """A percent of wrong ticks is worth 100 characters."""
-    return moves.chars + 10000 * moves.wrong
+    """In characters."""
+    return moves.chars + FILTER * moves.wrong
 
 
 def _name_filters(programs: list[str]) -> tuple[list[str], list[str]]:
