@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import subprocess
 import tempfile
+from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -21,6 +22,7 @@ LOWEST = 12  # MIDI number of note 0
 LAST = LOWEST + 96
 REST, TIE, LONG, OTHER, SLIDE, TEMPO, END = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x7F
 JUMP = 127  # ticks of a table row: go to the row in `value`
+TABLES = {"ct": "wave", "pt": "pitch", "wt": "pulse", "ft": "cutoff", "ty": "filter type"}
 NO_SWEEP = (("low", 0), ("high", 0))
 
 STUB = """
@@ -136,7 +138,7 @@ def data(tune: Tune) -> str:
         f"VIB_STEPS = {int(any(ins.vibrato_step for ins in used))}",
         f"RESTARTS = {int(any(ins.restart_ad or ins.restart_sr for ins in used))}",
         *_instruments(used, filters),
-        *(_filters(tune, filters) if filters else []),
+        *(_filters(tune, filters) if filters else ["ft_banks = 0"]),
     ]
     volumes: list[list[int]] = []
     for bar in tune.bars:
@@ -162,6 +164,34 @@ def data(tune: Tune) -> str:
     for chunk, n in chunks.items():
         out += _bytes(f"bar_{n}", [*chunk, END])
     return "\n".join([*out, "tune_data_end:", ""])
+
+
+def size(tune: Tune) -> str:
+    """Bytes of the data on a C64 and rows of each table, or why the player cannot play it."""
+    try:
+        source = data(tune)
+    except ValueError as error:
+        return f"does not build: {error}"
+    count: Counter[str] = Counter()
+    rows: Counter[str] = Counter()
+    label = ""
+    for line in source.split("tune_data:\n")[1].splitlines():
+        if not line.startswith(" "):
+            label = line.split(":")[0]
+        if "ORDERS" in line:
+            continue  # six or ten bytes
+        n = line.count(",") + 1 if ".byte" in line or ".addr" in line else 0
+        kind = "instruments"
+        if label.startswith(("bar_", "order_", "vol_", "row_")):
+            kind = "notes"
+        elif label in ("shapes", "ct_value") or label.endswith(("_ticks", "_lo", "_hi", "_step")):
+            kind = "tables" if label[:2] in TABLES or label == "shapes" else kind
+        count[kind] += 2 * n if ".addr" in line else n
+        if label.endswith("_ticks"):
+            rows[TABLES[label[:2]]] += n
+    parts = ", ".join(f"{kind} {count[kind]:,}" for kind in ("instruments", "tables", "notes"))
+    table = ", ".join(f"{name} {n}" for name, n in rows.items())
+    return f"{count.total():,} bytes of data: {parts}; table rows: {table}"
 
 
 def build(tune: Tune, path: Path) -> dict[str, int]:
@@ -378,7 +408,9 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
         out += _bytes("fi_mode", [item.mode[0] for item in filters])
     out += _bytes("fi_res", [item.res << 4 for item in filters])
     out += _bytes("fi_voices", [item.voices for item in filters])
-    out += _bytes("fi_cutoff", starts)
+    out += _bytes("fi_cutoff", [at & 255 for at in starts])
+    if table.banks:
+        out += _bytes("fi_bank", [at >> 8 for at in starts])
     if depths := sorted({item.fm for item in filters if item.fm}):
         if len(depths) > 4:
             raise ValueError("the player takes 4 different depths of `fm`")
@@ -390,7 +422,8 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
 
 
 def _rows(name: str, table: _Table) -> list[str]:
-    out = _bytes(f"{name}_ticks", [ticks for ticks, _, _ in table.rows])
+    out = [f"{name}_banks = {int(table.banks)}"]
+    out += _bytes(f"{name}_ticks", [ticks for ticks, _, _ in table.rows])
     out += _bytes(f"{name}_lo", [value & 255 for _, value, _ in table.rows])
     out += _bytes(f"{name}_hi", [value >> 8 & 255 for _, value, _ in table.rows])
     return out + _bytes(f"{name}_step", [part for _, _, part in table.rows])
@@ -399,7 +432,6 @@ def _rows(name: str, table: _Table) -> list[str]:
 def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
     fields: dict[str, list[int]] = {}
     control, width, pitch = _Table("control"), _Table("pulse"), _Table("pitch")
-    width.rows.append((0, 0, 0))  # row 0 means a sweep
     shapes: list[int] = []
     places: dict[int, int] = {}
     for ins in used:
@@ -423,9 +455,13 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
             put("skip", int(ins.skip_row))
         put("off", ins.control.values[-1] & 0xFE)
         put("control", control.add(ins.control))
-        put("pitch", pitch.add(ins.pitch))
+        at = pitch.add(ins.pitch)
+        put("pitch", at & 255)
+        put("pitch_bank", at >> 8)
         sweep = ins.width if isinstance(ins.width, language.Sweep) else None
-        put("width", 0 if isinstance(ins.width, language.Sweep) else width.add(ins.width))
+        at = 0 if isinstance(ins.width, language.Sweep) else width.add(ins.width)
+        put("width", at & 255)
+        put("width_bank", at >> 8)
         start, step = (sweep.start & 0xFFF, sweep.step) if sweep else (0, 0)
         put("start_lo", start & 255)
         put("start_hi", start >> 8)
@@ -456,6 +492,9 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
         put("grow_hi", growth >> 8)
     if len(shapes) > 256:
         raise ValueError("too many vibrato lengths for the player: together 256 ticks or fewer")
+    for table in (width, pitch):
+        if not table.banks:
+            del fields["width_bank" if table is width else "pitch_bank"]
     out = [line for name, values in fields.items() for line in _bytes(f"i_{name}", values)]
     out += _bytes("shapes", shapes or [0])
     out += _bytes("ct_ticks", [n for n, _, _ in control.rows])
@@ -468,12 +507,23 @@ class _Table:
 
     In a ramp it is the lowest byte of the step, with the two others in place of the value; a
     ramp goes on from the row before. 0 ticks: the value stays. Bit 7 of the ticks: the value
-    is a frequency register."""
+    is a frequency register.
+
+    Tables of pitch, pulse and cutoff can have more than 256 rows together. They are then in banks
+    of 256, and each table is within one bank."""
 
     def __init__(self, name: str) -> None:
         self.name = name
         self.rows: list[tuple[int, int, int]] = []
         self.loops: dict[language.Table, int] = {}
+        self.first = 0
+        if name == "pulse":  # row 0 means a sweep, in every bank
+            self.first = 1
+            self.rows.append((0, 0, 0))
+
+    @property
+    def banks(self) -> bool:
+        return len(self.rows) > 256
 
     def add(self, table: language.Table) -> int:
         """The first row of this table."""
@@ -508,16 +558,25 @@ class _Table:
             while len(rows) > 1 and rows[-2][2] == 0 and _same(rows[-2], rows[-1]):
                 rows.pop()
             rows[-1] = rows[-1][0] & 0x80, *rows[-1][1:]
-            for at in range(1 if self.name == "pulse" else 0, len(self.rows) - len(rows) + 1):
-                if self.rows[at : at + len(rows)] == rows:
+            for at in range(self.first, len(self.rows) - len(rows) + 1):
+                fits = self.first <= at % 256 <= 256 - len(rows)
+                if fits and self.rows[at : at + len(rows)] == rows:
                     return at
-        else:
-            rows.append((JUMP, len(self.rows) + target, 0))
+        self._room(len(rows) + (target is not None))
+        if target is not None:
+            rows.append((JUMP, len(self.rows) + target & 255, 0))
             self.loops[table] = len(self.rows)
         self.rows += rows
-        if len(self.rows) > 256:
-            raise ValueError(f"the {self.name} tables are too long for the player: 256 rows")
         return len(self.rows) - len(rows)
+
+    def _room(self, count: int) -> None:
+        """Start another bank if this many rows do not fit into the last one."""
+        if count + self.first > 256:
+            raise ValueError(f"a {self.name} table is too long for the player: 256 rows")
+        if len(self.rows) % 256 + count > 256 or (self.rows and len(self.rows) % 256 == 0):
+            if self.name not in ("pitch", "pulse", "cutoff"):
+                raise ValueError(f"the {self.name} tables are too long for the player: 256 rows")
+            self.rows += [(0, 0, 0)] * (-len(self.rows) % 256 + self.first)
 
 
 def _same(a: tuple[int, int, int], b: tuple[int, int, int]) -> bool:

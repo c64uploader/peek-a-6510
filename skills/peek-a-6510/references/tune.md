@@ -40,7 +40,8 @@ pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav"
 
 | Call | For |
 |---|---|
-| `t` | length, tempo, sections with their first bar, instruments |
+| `t` | length, tempo, sections with their first bar, instruments, and the size on a C64, or why it does not build |
+| `t.size` | only the size: bytes of instruments, tables and notes, and the rows of each table |
 | `t.show("Hymn", "horn")` | the lines of these sections, instruments, filters, chords or arps, instead of the whole file |
 | `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
 | `t.save(path)` | `.tune` text, `.wav` sound or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 6 |
@@ -225,6 +226,7 @@ In 30 real tunes by different players, 60 s of each, half had at least 99.8% of 
 | `attack` | Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
 | `almost silent` | Is the note too short for its attack? |
 | Voice 1 alone, start to end | What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing |
+| `C64` | Does it build? Is one part much larger than you expect? Many table rows come from effects written out tick by tick: use `loop`, a ramp, `vib` or a sweep. Many instruments that differ a little can often be one |
 | A voice with two jobs | Does one cut off a note of the other that should ring? |
 
 A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: review and render it with `chip=8580` as well before you call a tune finished.
@@ -265,8 +267,8 @@ irq:
 ```
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
-- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.3 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.3 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`), 25 if all `pitch`, all `pulse` or all cutoff tables together have more than 256 rows, and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
 - **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `save` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
 - **Time:** the longest call takes about 24 raster lines in Northern Water, 15 on average, and 52 in Clockwork SID, 22 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
-- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave`, all `pitch` and all cutoff tables each, 96 filters, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `save` says which one a tune breaks.
+- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` tables together, 256 in each single `pitch`, `pulse` or cutoff table, 96 filters, 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `t.size` and `save` say which one a tune breaks.
 - **End:** the last notes fade, then it stays silent. `tune_init` starts it again.

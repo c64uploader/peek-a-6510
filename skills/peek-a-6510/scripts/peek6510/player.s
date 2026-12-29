@@ -8,7 +8,7 @@
 ; their timing does not depend on the work. Then it calculates the next tick.
 ; The rules are those of Tune.registers in tune.py: change both together.
 ;
-; Zero page: 17 bytes at TUNE_ZP. The program must leave them alone.
+; Zero page: 17 bytes at TUNE_ZP, 25 if BANKS is not 0. The program must leave them alone.
 ; TUNE_SQUARES: 2 KB of RAM, from the start of a page. A tune with `fm` in a filter
 ; needs 256 bytes more for each depth, timer A of CIA 2, and the NMI: `tune_nmi`
 ; goes into $0318. Without the KERNAL, put it into $fffa yourself.
@@ -38,6 +38,67 @@ m_sh    = TUNE_ZP + 9
 m_dl    = TUNE_ZP + 11
 m_dh    = TUNE_ZP + 13
 fq      = TUNE_ZP + 15          ; frequency, from `note_frequency`
+
+; A table of more than 256 rows is in banks of 256: `bank` sets four pointers to one of them
+t_ticks = TUNE_ZP + 17
+t_lo    = TUNE_ZP + 19
+t_hi    = TUNE_ZP + 21
+t_step  = TUNE_ZP + 23
+BANKS   = pt_banks + wt_banks + ft_banks
+
+; Bank A of table `pt`, `wt` or `ft`. Changes A and the carry, keeps X and Y.
+.macro bank table
+    .local ticks, lo, hi, step
+    ticks = .ident(.concat(.string(table), "_ticks"))
+    lo = .ident(.concat(.string(table), "_lo"))
+    hi = .ident(.concat(.string(table), "_hi"))
+    step = .ident(.concat(.string(table), "_step"))
+    clc
+    adc #>ticks
+    sta t_ticks+1
+    adc #(>lo - >ticks)
+    sta t_lo+1
+    adc #(>hi - >lo)
+    sta t_hi+1
+    adc #(>step - >hi)
+    sta t_step+1
+    lda #<ticks
+    sta t_ticks
+    lda #<lo
+    sta t_lo
+    lda #<hi
+    sta t_hi
+    lda #<step
+    sta t_step
+.endmacro
+
+; Column `ticks`, `lo`, `hi` or `step` in row Y of a table
+.macro load table, column
+.if .ident(.concat(.string(table), "_banks"))
+    lda (.ident(.concat("t_", .string(column)))),y
+.else
+    lda .ident(.concat(.string(table), "_", .string(column))),y
+.endif
+.endmacro
+.macro add table, column
+.if .ident(.concat(.string(table), "_banks"))
+    adc (.ident(.concat("t_", .string(column)))),y
+.else
+    adc .ident(.concat(.string(table), "_", .string(column))),y
+.endif
+.endmacro
+
+; The same in the row before Y. Can change the carry.
+.macro before table, column
+.if .ident(.concat(.string(table), "_banks"))
+    dey
+    lda (.ident(.concat("t_", .string(column)))),y
+    iny
+    cmp #0
+.else
+    lda .ident(.concat(.string(table), "_", .string(column)))-1,y
+.endif
+.endmacro
 
 ; Events in a voice
 E_REST  = $60                   ; below: notes, C-0 = 0
@@ -86,11 +147,17 @@ c_pos:  .res 3                  ; rows of the tables, and ticks left in them
 c_left: .res 3
 p_pos:  .res 3
 p_left: .res 3
+.if pt_banks
+p_bank: .res 3
+.endif
 p_frac: .res 3                  ; value in a ramp of the pitch table, 16.8 bits
 pv_lo:  .res 3
 pv_hi:  .res 3
 w_pos:  .res 3
 w_left: .res 3
+.if wt_banks
+w_bank: .res 3
+.endif
 w_frac: .res 3                  ; the same for the pulse width: the rest is in sh_plo, sh_phi
 w_wait: .res 3                  ; pulse sweep: ticks to the next step
 w_down: .res 3
@@ -133,6 +200,9 @@ f_new:  .res 1                  ; filter of a note that starts, plus 1
 f_alone: .res 1                 ; a filter of the fourth column plays
 f_pos:  .res 1                  ; its cutoff table
 f_left: .res 1
+.if ft_banks
+f_bank: .res 1
+.endif
 f_frac: .res 1                  ; cutoff in the upper 11 of 16 bits, and a fraction
 f_lo:   .res 1
 f_hi:   .res 1
@@ -679,6 +749,10 @@ voice:
     sta b_hi,x
 .endif
 @tables:
+.if pt_banks
+    lda i_pitch_bank,y
+    sta p_bank,x
+.endif
     lda i_width,y
     sta w_pos,x
     beq @sweep                  ; 0: a sweep
@@ -686,12 +760,17 @@ voice:
     sta p_pos,x
     lda i_control,y
     sta c_pos,x
+.if wt_banks
+    lda i_width_bank,y
+    sta w_bank,x
+    jsr wt_bank
+.endif
     ldy w_pos,x
-    lda wt_ticks,y
+    load wt, ticks
     sta w_left,x
-    lda wt_lo,y
+    load wt, lo
     sta sh_plo,x
-    lda wt_hi,y
+    load wt, hi
     sta sh_phi,x
     jmp @rows
 @sweep:
@@ -709,8 +788,12 @@ voice:
     sta c_left,x
     lda ct_value,y
     sta sh_ctl,x
+.if pt_banks
+    lda p_bank,x
+    jsr pt_bank
+.endif
     ldy p_pos,x
-    lda pt_ticks,y
+    load pt, ticks
     and #$7f
     sta p_left,x
     jmp count
@@ -779,44 +862,48 @@ later:
 .endif
     lda p_left,x
     beq @vibrato
+.if pt_banks
+    lda p_bank,x
+    jsr pt_bank
+.endif
     dec p_left,x
     bne @same_row
     inc p_pos,x
     ldy p_pos,x
-    lda pt_ticks,y
+    load pt, ticks
     and #$7f
     cmp #JUMP
     bne :+
-    lda pt_lo,y
+    load pt, lo
     sta p_pos,x
     tay
-    lda pt_ticks,y
+    load pt, ticks
     and #$7f
 :   sta p_left,x
-    lda pt_step,y
+    load pt, step
     beq @moved                  ; a value
-    lda pt_step-1,y
+    before pt, step
     bne @ramp                   ; a long ramp goes on
     sta p_frac,x                ; a ramp begins at the value of the row before
-    lda pt_lo-1,y
+    before pt, lo
     sta pv_lo,x
-    lda pt_hi-1,y
+    before pt, hi
     sta pv_hi,x
     jmp @ramp
 @same_row:
     ldy p_pos,x
-    lda pt_step,y
+    load pt, step
     beq @vibrato
 @ramp:
     clc
     lda p_frac,x
-    adc pt_step,y
+    add pt, step
     sta p_frac,x
     lda pv_lo,x
-    adc pt_lo,y
+    add pt, lo
     sta pv_lo,x
     lda pv_hi,x
-    adc pt_hi,y
+    add pt, hi
     sta pv_hi,x
 @moved:
     lda #1
@@ -1009,44 +1096,48 @@ later:
     beq @sweep
     lda w_left,x
     beq @held
+.if wt_banks
+    lda w_bank,x
+    jsr wt_bank
+.endif
     dec w_left,x
     bne @same_width
     inc w_pos,x
     ldy w_pos,x
-    lda wt_ticks,y
+    load wt, ticks
     cmp #JUMP
     bne :+
-    lda wt_lo,y
+    load wt, lo
     sta w_pos,x
     tay
-    lda wt_ticks,y
+    load wt, ticks
 :   sta w_left,x
-    lda wt_step,y
+    load wt, step
     bne @new_ramp
-    lda wt_lo,y
+    load wt, lo
     sta sh_plo,x
-    lda wt_hi,y
+    load wt, hi
     sta sh_phi,x
     jmp @restart
 @new_ramp:
-    lda wt_step-1,y
+    before wt, step
     bne @wider                  ; a long ramp goes on
     sta w_frac,x
     beq @wider
 @same_width:
     ldy w_pos,x
-    lda wt_step,y
+    load wt, step
     beq @held
 @wider:
     clc
     lda w_frac,x
-    adc wt_step,y
+    add wt, step
     sta w_frac,x
     lda sh_plo,x
-    adc wt_lo,y
+    add wt, lo
     sta sh_plo,x
     lda sh_phi,x
-    adc wt_hi,y
+    add wt, hi
     sta sh_phi,x
 @held:
     jmp @restart
@@ -1148,6 +1239,22 @@ count:
 :   dec left_lo,x
     rts
 
+.if pt_banks
+pt_bank:
+    bank pt
+    rts
+.endif
+.if wt_banks
+wt_bank:
+    bank wt
+    rts
+.endif
+.if ft_banks
+ft_bank:
+    bank ft
+    rts
+.endif
+
 ; ============================================================================
 ; Frequency of voice X from note and pitch table, without vibrato
 ; ============================================================================
@@ -1158,10 +1265,14 @@ frequency:
     sta moved,x
     lda pitch,x
     sta tmp
+.if pt_banks
+    lda p_bank,x
+    jsr pt_bank
+.endif
     ldy p_pos,x
-    lda pt_step,y
+    load pt, step
     beq @value
-    lda pt_ticks,y
+    load pt, ticks
     bmi @register
     clc
     lda pv_lo,x
@@ -1180,13 +1291,13 @@ frequency:
     jmp @done
 @value:
 .if SLIDES
-    lda pt_ticks,y
+    load pt, ticks
     bmi @plain
     clc
-    lda pt_lo,y
+    load pt, lo
     adc s_fine,x
     sta frac
-    lda pt_hi,y
+    load pt, hi
     jsr note_and_bend
     jmp @done
 @plain:
@@ -1287,12 +1398,12 @@ glide_left:
 ; Note tmp with row Y of the pitch table: frequency in fq, step to the next
 ; semitone in ptr. A is not 0 if the row is a fixed frequency.
 note_frequency:
-    lda pt_ticks,y
+    load pt, ticks
     bmi fixed_row
-    lda pt_lo,y
+    load pt, lo
     sta frac
     clc
-    lda pt_hi,y
+    load pt, hi
 note_and_bend:                  ; semitones in A, their fraction in frac
     adc tmp
     tay
@@ -1322,9 +1433,9 @@ note_and_bend:                  ; semitones in A, their fraction in frac
 no_fraction:
     rts
 fixed_row:
-    lda pt_lo,y
+    load pt, lo
     sta fq
-    lda pt_hi,y
+    load pt, hi
 register:
     sta fq+1
     lda #0
@@ -1530,6 +1641,10 @@ read_event:
     lda n_pitch,x
     sta tmp
     ldy n_ins,x
+.if pt_banks
+    lda i_pitch_bank,y
+    jsr pt_bank
+.endif
     lda i_pitch,y
     tay
     jsr note_frequency
@@ -1734,12 +1849,18 @@ filter_start:                   ; filter Y
     sta f_res
     lda fi_cutoff,y
     sta f_pos
+.if ft_banks
+    lda fi_bank,y
+    sta f_bank
+    jsr ft_bank
+    lda f_pos
+.endif
     tay
-    lda ft_ticks,y
+    load ft, ticks
     sta f_left
-    lda ft_lo,y
+    load ft, lo
     sta f_lo
-    lda ft_hi,y
+    load ft, hi
     sta f_hi
     jmp cutoff
 step_filter:
@@ -1764,43 +1885,47 @@ step_filter:
 .endif
     lda f_left
     beq filter_done
+.if ft_banks
+    lda f_bank
+    jsr ft_bank
+.endif
     ldy f_pos
     dec f_left
     bne @same
     iny
-    lda ft_ticks,y
+    load ft, ticks
     cmp #JUMP
     bne :+
-    lda ft_lo,y
+    load ft, lo
     tay
-    lda ft_ticks,y
+    load ft, ticks
 :   sta f_left
     sty f_pos
-    lda ft_step,y
+    load ft, step
     bne @ramp
-    lda ft_lo,y
+    load ft, lo
     sta f_lo
-    lda ft_hi,y
+    load ft, hi
     sta f_hi
     jmp cutoff
 @ramp:
-    lda ft_step-1,y
+    before ft, step
     bne @add                    ; a long ramp goes on
     sta f_frac
     beq @add
 @same:
-    lda ft_step,y
+    load ft, step
     beq filter_done
 @add:
     clc
     lda f_frac
-    adc ft_step,y
+    add ft, step
     sta f_frac
     lda f_lo
-    adc ft_lo,y
+    add ft, lo
     sta f_lo
     lda f_hi
-    adc ft_hi,y
+    add ft, hi
     sta f_hi
 cutoff:
     lda f_lo

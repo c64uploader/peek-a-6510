@@ -633,8 +633,15 @@ class Tune:
         return (
             f"<Tune {self.seconds:.0f} s, {len(self.bars)} bars of {self.rows_per_bar} rows, "
             f"tempo {self._tempos}; first bars: {places}; "
-            f"instruments: {' '.join(self.instruments)}>"
+            f"instruments: {' '.join(self.instruments)}; C64: {self.size}>"
         )
+
+    @cached_property
+    def size(self) -> str:
+        """What the data takes on a C64, or why the player cannot play it."""
+        from . import player
+
+        return player.size(self)
 
     @property
     def _tempos(self) -> str:

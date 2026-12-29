@@ -201,6 +201,66 @@ def test_long_notes_and_many_instruments(tmp_path: Path) -> None:
     assert compare(tune.parse(many), tmp_path / "x.sid") == []
 
 
+def long_tables(kinds: tuple[str, ...]) -> str:
+    """SMALL and more, with so many rows before it that its tables are in the second bank."""
+    numbers = [(n * 37) % 0x700 + 0x80 for n in range(300)]
+    parts = [numbers[n : n + 60] for n in range(0, 300, 60)]
+    head, names = "", []
+    for n, part in enumerate(parts):
+        wide = " ".join(f"{x:x}" for x in part) if "pulse" in kinds else "800"
+        bend = " ".join(f"{x / 100:+.2f}" for x in part) if "pitch" in kinds else "+0"
+        cut = " ".join(f"{x:x}" for x in part) if "cutoff" in kinds else "400"
+        head += f"filter x{n} low {cut} res 3\n"
+        head += f"ins x{n} pulse {wide} adsr 09 a8 pitch {bend} filter x{n}\n"
+        names.append(f"@x{n} C3:2")
+    first = f"| {' '.join(names)} .:6 | . | .\n"
+    small = SMALL.replace("filter wah low", head + "filter wah low").replace("A:\n", "A:\n" + first)
+    return small + MOVING
+
+
+@needs_cl65
+@pytest.mark.parametrize(
+    "kinds", [("pitch",), ("pulse",), ("cutoff",), ("pitch", "pulse", "cutoff")]
+)
+def test_more_than_256_rows(kinds: tuple[str, ...], tmp_path: Path) -> None:
+    t = tune.parse(long_tables(kinds))
+    rows = dict(re.findall(r"(pitch|pulse|cutoff) (\d+)", t.size.split("rows:")[1]))
+    assert {kind for kind, n in rows.items() if int(n) > 256} == set(kinds)
+    assert compare(t, tmp_path / "x.sid") == []
+
+
+def test_the_banks_of_a_table() -> None:
+    """A table is within one bank, and equal ones are stored once."""
+    for name, first in (("pitch", 0), ("pulse", 1)):
+        table = player._Table(name)
+        steps = [tuple((100 * n + k, 1, 0) for k in range(100)) for n in range(6)]
+        places = [table.add(tune.Table(rows, None)) for rows in steps]
+        assert places == [first, first + 100, 256 + first, 356 + first, 512 + first, 612 + first]
+        assert places == [table.add(tune.Table(rows, None)) for rows in steps]
+        loop = table.add(tune.Table(steps[0][:90], 5))
+        assert table.rows[loop + 90] == (player.JUMP, (loop + 5) % 256, 0)
+
+
+@needs_cl65
+@pytest.mark.parametrize("name", ["northern-water", "slow-waltz", "clockwork"])
+def test_the_size_is_the_one_on_the_c64(name: str, tmp_path: Path) -> None:
+    t = tune.load(ROOT / f"examples/tunes/{name}.tune")
+    labels = player.build(t, tmp_path / "x.sid")
+    found = re.match(r"([\d,]+) bytes of data: \D+([\d,]+), \D+([\d,]+), \D+([\d,]+);", t.size)
+    assert found
+    total, *parts = (int(x.replace(",", "")) for x in found.groups())
+    assert total == sum(parts)
+    assert 0 <= labels["tune_data_end"] - labels["tune_data"] - total <= 10
+    assert f"C64: {total:,} bytes" in repr(t)
+
+
+def test_a_tune_that_does_not_build_says_so() -> None:
+    t = tune.parse("tempo 5\nbar 16\nins z tri adsr 09 a8\n| @z C8:16 | . | .")
+    assert t.size == "does not build: @z C8 with `pitch +0`: the player has only C0 to B7"
+    assert "C64: does not build" in repr(t)
+    assert "no notes" in tune.parse("tempo 5\nbar 16\n| . | . | .").size
+
+
 @needs_cl65
 def test_the_most_volume_changes(tmp_path: Path) -> None:
     text = "tempo 1\nbar 4\nins a tri adsr 09 a8\n"
@@ -288,7 +348,7 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
         ("ins z tri adsr 09 a8 vib 200 1\nins y tri adsr 09 a8 vib 100 1\n"
          "| @z C4:16 | @y C4:16 | .", "together 256 ticks"),
         ("ins z pulse " + " ".join(f"{n:x}" for n in range(1, 260)) + " adsr 09 a8\n"
-         "| @z C4:16 | . | .", "pulse tables are too long"),
+         "| @z C4:16 | . | .", "a pulse table is too long"),
     ],
 )  # fmt: skip
 def test_what_the_player_cannot_play(line: str, message: str, tmp_path: Path) -> None:

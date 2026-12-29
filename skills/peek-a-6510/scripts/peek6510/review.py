@@ -49,6 +49,7 @@ class Review:
             ]
             more = " ..." if len(places) > 5 else ""
             out["almost silent"] = f"{len(places)}: {', '.join(places[:5])}{more}"
+        out["C64 (whole tune)"] = self.tune.size
         return out
 
     def __repr__(self) -> str:
