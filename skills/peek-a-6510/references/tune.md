@@ -70,7 +70,7 @@ Use these words, in the text, the code and when you talk to the user:
 | **Tied note** | A new pitch without a new attack (legato) |
 | **Section** | Some bars of all three voices. Not a tracker pattern, which belongs to one voice |
 | **Arpeggio pattern** (`arp`) | The notes of a chord by number, played one after another with a rhythm. Each is a note of its own, with an attack |
-| **Table arpeggio** | The classic SID chord effect: one note whose pitch jumps between the notes of a chord every tick or few. Part of an instrument (`pitch +0 +4 +7 +0 +4 +7`). The table does not repeat by itself yet: write the jumps out |
+| **Table arpeggio** | The classic SID chord effect: one note whose pitch jumps between the notes of a chord every tick or few. Part of an instrument (`pitch +0 +4 +7 +0 +4 +7`). With `loop` it goes on until the note ends: `pitch loop +0 +4 +7` |
 | **Bar** | One line of the text, `bar` rows long |
 | **Beat** | A musical count, not a setting. BPM = 3007 / (tempo x rows per beat) on PAL at one tick per frame: tempo 5 with 4 rows per beat is 150 BPM |
 | **Voice** | One of the three SID channels, 1 to 3 in the text, 0 to 2 in Python |
@@ -125,7 +125,7 @@ v8 | D5:4 .4 | up Dm | D2:8
 | Option | For |
 |---|---|
 | `tri`, `saw`, `noise`, `pulse 800` | the wave; for `pulse` also a width, or a table such as `pulse 700 600 500` |
-| `pulse 5-8 step 4 every 2 start 600` | width that moves between these high digits, by 4 every second tick. It goes on from note to note |
+| `pulse 5-8 step 4 every 2 start 600` | width that moves between these high digits, by 4 every second tick. It goes on from note to note; with `reset` it starts again at `600` with each note |
 | `adsr 2d 58` | attack-decay and sustain-release. A note always rises to full level first, however low its sustain is |
 | `gateoff 4` | gate off after 4 ticks: with a slow attack the note stays soft, then fades with its release |
 | `wave 81 41` | control register tick by tick: noise click, then pulse. A value without the gate bit (`40`) switches the gate off |
@@ -133,7 +133,17 @@ v8 | D5:4 .4 | up Dm | D2:8
 | `pitch +12 +7 +0`, `pitch =4400 =2000` | semitones from the note, or fixed frequency registers, such as for drums |
 | `hr 3` | ticks of hard restart (gate off, `ADSR` 0) before the next note; 3 is the default |
 
-**Not in the language yet:** the filter, tempo changes inside a tune, and slides longer than a `pitch` table.
+**Loops and ramps** work in `pitch` and `pulse`; `wave` has loops only:
+
+| Write | For |
+|---|---|
+| `pitch +12 loop +0 +4 +7` | the octave once, then the chord until the note ends |
+| `pitch +12>+0*8`, `pitch =4400>=0800*12` | a fall in 8 ticks to the note; a drum that falls to `$0800` |
+| `pulse loop 200>a00*100 a00>200*100` | a slow wobble, 200 ticks long |
+
+`A>B*12` starts at A and reaches B after 12 ticks, where the next value takes over. So give the next ramp the same B, and there is no step between them. At the end of a table B stays. A tied note does not start the tables again.
+
+**Not in the language yet:** the filter, tempo changes inside a tune, and slides from one note to the next.
 
 ## 4. Read a tune
 
@@ -146,9 +156,9 @@ v8 | D5:4 .4 | up Dm | D2:8
 | `note starts` | an attack within one tick |
 | `pitch` | within half a semitone, so vibrato and detune do not count |
 | `waveform`, `envelope` | the same register values |
-| `pulse width` | within `$80`. Low is normal for a sweep: it moves the same way, but not in phase |
+| `pulse width` | within `$80`. Can be low for a sweep that goes on from note to note: it moves the same way, but not in phase |
 
-First minute of ten well-known tunes: note starts 100%, pitch 80 to 100%, waveform 98 to 100%, envelope 83 to 100%, pulse width 24 to 100%. The lowest pitch value is a tune with many slides. Four of them, rendered from the text, were within 2 dB of the original in every octave band.
+In 120 random tunes, 45 s of each, half had 100% of the note starts, waveforms and pulse widths right, 99% of the envelopes, and 94% of the pitch or more. The mean of the pitch is lower, 90%: slides from note to note are not read yet.
 
 - Bar lines are a guess: 32 or 16 rows from the first note. Pass `bar=24` for a waltz.
 - A warning about the beat means that the tempo varies. Read a shorter part.
@@ -212,7 +222,7 @@ irq:
 ```
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
-- **Memory:** the player has 2.3 KB. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
-- **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With three voices that all start, bend and sweep at once it can reach 50.
+- **Memory:** the player has 2.5 KB. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70.
 - **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` and all `pitch` tables each, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 volume changes. `save` says which one a tune breaks.
 - **End:** the last notes fade, then it stays silent. `tune_init` starts it again.

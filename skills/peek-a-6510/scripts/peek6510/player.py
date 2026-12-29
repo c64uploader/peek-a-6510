@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 SOURCE = Path(__file__).with_name("player.s")
 LOWEST = 12  # MIDI number of note 0
 REST, TIE, LONG, OTHER, END = 0x60, 0x61, 0x62, 0x63, 0x7F
+JUMP = 127  # ticks of a table row: go to the row in `value`
 
 STUB = """
 .segment "CODE"
@@ -219,11 +220,19 @@ def _check_range(tune: Tune, note: Note) -> None:
     moves = [(0, note.pitch), *((tune.at(note.row + rows) - start, p) for rows, p in note.ties)]
     stops = [at for at, _ in moves[1:]] + [tune.at(note.row + note.rows) - start]
     table = note.instrument.pitch
+    size = len(table.values)
     for (at, pitch), stop in zip(moves, stops, strict=True):
-        for value in table[min(at, len(table) - 1) : max(stop, 1)]:
-            if value[0] != "=" and not 0 <= pitch - LOWEST + round(float(value) * 256) / 256 < 96:
+        if stop - at >= size:  # all values of a loop, or from here to the end
+            used = set(table.values if table.loop is not None else table.values[at:])
+            used.add(table[stop])
+        else:
+            used = {table[j] for j in range(at, max(stop, at + 1))}
+        bends = [value for value in used if value < language.FIXED]
+        for value in (min(bends), max(bends)) if bends else ():
+            if not 0 <= (pitch - LOWEST) * 256 + value < 96 * 256:
                 name = f"@{note.instrument.name} {language.note_name(pitch)}"
-                raise ValueError(f"{name} with `pitch {value}`: the player has only C0 to B7")
+                bend = f"{value / 256:+.3g}"
+                raise ValueError(f"{name} with `pitch {bend}`: the player has only C0 to B7")
 
 
 def _rest(row: int, end: int, bar: int) -> list[tuple[int, int, int | None, int]]:
@@ -255,7 +264,7 @@ def _split(note: Note) -> list[tuple[int, int, int | None, int]]:
 def _instruments(used: list[Instrument]) -> list[str]:
     fields: dict[str, list[int]] = {}
     control, width, pitch = _Table("control"), _Table("pulse"), _Table("pitch")
-    width.rows.append((0, 0))  # row 0 means a sweep
+    width.rows.append((0, 0, 0))  # row 0 means a sweep
     sines: list[int] = []
     places: dict[int, int] = {}
     for ins in used:
@@ -268,11 +277,11 @@ def _instruments(used: list[Instrument]) -> list[str]:
         put("ad", ins.ad)
         put("sr", ins.sr)
         put("restart", ins.hard_restart)
-        put("off", ins.control[-1] & 0xFE)
-        put("control", control.add(list(ins.control)))
-        put("pitch", pitch.add([_pitch(value) for value in ins.pitch]))
+        put("off", ins.control.values[-1] & 0xFE)
+        put("control", control.add(ins.control))
+        put("pitch", pitch.add(ins.pitch))
         sweep = ins.width if isinstance(ins.width, language.Sweep) else None
-        put("width", 0 if isinstance(ins.width, language.Sweep) else width.add(list(ins.width)))
+        put("width", 0 if isinstance(ins.width, language.Sweep) else width.add(ins.width))
         start, step = (sweep.start & 0xFFF, sweep.step) if sweep else (0, 0)
         put("start_lo", start & 255)
         put("start_hi", start >> 8)
@@ -299,50 +308,74 @@ def _instruments(used: list[Instrument]) -> list[str]:
         raise ValueError("too many vibrato lengths for the player: together 256 ticks or fewer")
     out = [line for name, values in fields.items() for line in _bytes(f"i_{name}", values)]
     out += _bytes("sines", sines or [0])
-    out += _bytes("ct_ticks", [n for n, _ in control.rows])
-    out += _bytes("ct_value", [value for _, value in control.rows])
+    out += _bytes("ct_ticks", [n for n, _, _ in control.rows])
+    out += _bytes("ct_value", [value for _, value, _ in control.rows])
     for name, table in (("wt", width), ("pt", pitch)):
-        fixed = [0x80 if value >= FIXED else 0 for _, value in table.rows]
-        out += _bytes(f"{name}_ticks", [n | f for (n, _), f in zip(table.rows, fixed, strict=True)])
-        out += _bytes(f"{name}_lo", [value & 255 for _, value in table.rows])
-        out += _bytes(f"{name}_hi", [value >> 8 & 255 for _, value in table.rows])
+        out += _bytes(f"{name}_ticks", [n for n, _, _ in table.rows])
+        out += _bytes(f"{name}_lo", [value & 255 for _, value, _ in table.rows])
+        out += _bytes(f"{name}_hi", [value >> 8 & 255 for _, value, _ in table.rows])
+        out += _bytes(f"{name}_step", [part for _, _, part in table.rows])
     return out
 
 
-FIXED = 1 << 16  # marks a frequency register among the pitches
-
-
-def _pitch(value: str) -> int:
-    if value[0] == "=":
-        return FIXED | int(value[1:], 16)
-    return round(float(value) * 256) & 0xFFFF
-
-
 class _Table:
-    """Rows of all instruments: ticks and value. 0 ticks: the value stays."""
+    """Rows of all instruments: ticks, value, and a third number that is 0 for a value.
+
+    In a ramp it is the lowest byte of the step, with the two others in place of the value; a
+    ramp goes on from the row before. 0 ticks: the value stays. Bit 7 of the ticks: the value
+    is a frequency register."""
 
     def __init__(self, name: str) -> None:
         self.name = name
-        self.rows: list[tuple[int, int]] = []
+        self.rows: list[tuple[int, int, int]] = []
+        self.loops: dict[language.Table, int] = {}
 
-    def add(self, values: list[int]) -> int:
-        """The first row of these values, one for each tick."""
-        rows: list[tuple[int, int]] = []
-        for value in values:
-            if rows and rows[-1][1] == value and rows[-1][0] < 127:
-                rows[-1] = rows[-1][0] + 1, value
-            else:
-                rows.append((1, value))
-        while len(rows) > 1 and rows[-2][1] == rows[-1][1]:
-            rows.pop()
-        rows[-1] = 0, rows[-1][1]
-        for at in range(1 if self.name == "pulse" else 0, len(self.rows) - len(rows) + 1):
-            if self.rows[at : at + len(rows)] == rows:
-                return at
+    def add(self, table: language.Table) -> int:
+        """The first row of this table."""
+        if table in self.loops:
+            return self.loops[table]
+        rows: list[tuple[int, int, int]] = []
+        target = None
+        for n, (value, ticks, step) in enumerate(table.rows):
+            if n == table.loop:
+                target = len(rows)
+            fixed = 0x80 if value >= language.FIXED else 0
+            value &= 0xFFFF
+            plain = 1 if step else ticks
+            if rows and len(rows) != target and rows[-1][2] == 0:
+                left, before, _ = rows[-1]
+                if before == value and left & 0x80 == fixed:
+                    plain += left & 0x7F
+                    rows.pop()
+            rows += [(fixed | k, value, 0) for k in _parts(plain)]
+            if step:
+                step &= 0xFFFFFF
+                rows += [(fixed | k, step >> 8, step & 255) for k in _parts(ticks - 1)]
+        if target is not None and len({(row[0] & 0x80, *row[1:]) for row in rows[target:]}) == 1:
+            target = None  # one value: it stays
+        if target is None:
+            while len(rows) > 1 and rows[-2][2] == 0 and _same(rows[-2], rows[-1]):
+                rows.pop()
+            rows[-1] = rows[-1][0] & 0x80, *rows[-1][1:]
+            for at in range(1 if self.name == "pulse" else 0, len(self.rows) - len(rows) + 1):
+                if self.rows[at : at + len(rows)] == rows:
+                    return at
+        else:
+            rows.append((JUMP, len(self.rows) + target, 0))
+            self.loops[table] = len(self.rows)
         self.rows += rows
         if len(self.rows) > 256:
             raise ValueError(f"the {self.name} tables are too long for the player: 256 rows")
         return len(self.rows) - len(rows)
+
+
+def _same(a: tuple[int, int, int], b: tuple[int, int, int]) -> bool:
+    return a[0] & 0x80 == b[0] & 0x80 and a[1:] == b[1:]
+
+
+def _parts(ticks: int) -> list[int]:
+    """Ticks for one row each."""
+    return [JUMP - 1] * (ticks // (JUMP - 1)) + ([ticks % (JUMP - 1)] if ticks % (JUMP - 1) else [])
 
 
 def _bytes(label: str, values: list[int]) -> list[str]:

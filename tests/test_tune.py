@@ -9,10 +9,11 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
-pytest.importorskip("numpy")
+np = pytest.importorskip("numpy")
 
 from peek6510 import review, sound, transcribe, tune  # noqa: E402
 
@@ -28,8 +29,8 @@ arp up @b 1:2 2:2 3:2 .2
 """
 
 
-def make(body: str) -> tune.Tune:
-    return tune.parse(HEAD + body)
+def make(body: str, bar: int = 8) -> tune.Tune:
+    return tune.parse(HEAD.replace("bar 8", f"bar {bar}") + body)
 
 
 def pitches(t: tune.Tune, voice: int = 0) -> list[tuple[int, int, str]]:
@@ -94,6 +95,14 @@ def test_a_mistake_is_reported_once() -> None:
         ("ins z pulse adsr 09", "`adsr` needs 2"),
         ("ins z tri adsr 09 a8 vibe 3", "unknown option `vibe`"),
         ("ins z tri step 4 adsr 09 a8", "`step` needs a sweep"),
+        ("ins z pulse 800 reset adsr 09 a8", "`reset` needs a sweep"),
+        ("ins z pulse 5-8 reset 3 adsr 09 a8", "`reset` takes no value"),
+        ("ins z pulse 20>90 adsr 09 a8", "a ramp needs its ticks"),
+        ("ins z tri adsr 09 a8 wave 11>41*4", "`wave` has no ramps"),
+        ("ins z tri adsr 09 a8 pitch +0 loop", "needs values after it"),
+        ("ins z tri adsr 09 a8 pitch loop +0 loop +1", "two loops"),
+        ("ins z tri adsr 09 a8 pitch +12>=1000*4", "both ends need `=`"),
+        ("ins z pulse 800*0 adsr 09 a8", "1 to 65535 ticks"),
         ("ins z tri adsr 09 1a8", "from 0 to ff"),
         ("B = Q", "no section Q"),
         ("", "no music"),
@@ -118,6 +127,43 @@ def test_a_note_in_registers() -> None:
     assert table[:21, 4].tolist() == [0x81] + [0x21] * 17 + [0x20] * 3
     assert table[17:20, 5].tolist() == [0x0A, 0, 0]  # hard restart: hr 2
     assert set(table[:, 24]) == {7}
+
+
+def widths(table: Any, voice: int = 0) -> list[int]:
+    return (table[:, 7 * voice + 2] | table[:, 7 * voice + 3] << 8).tolist()
+
+
+def test_a_loop_repeats_until_the_note_ends() -> None:
+    t = make("ins z tri adsr 0a 89 pitch +12 loop +0 +4 +7\n| @z C4:8 | . | .")
+    table = t.registers(ring=0)
+    played = (table[:37, 0] | table[:37, 1] << 8).tolist()
+    chord = [tune.frequency(60 + n) for n in (0, 4, 7)]
+    assert played == [tune.frequency(72)] + chord * 12
+
+
+def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
+    line = "ins z pulse loop 200>a00*100 a00>200*100 adsr 0a 89\n"
+    t = make(line + "| @z C4:8 | . | .\n" + "| > | . | .\n" * 14)
+    width = widths(t.registers(ring=0))[:590]
+    assert (min(width), max(width), width[0], width[100], width[200]) == (512, 2560, 512, 2560, 512)
+    assert max(abs(b - a) for a, b in zip(width, width[1:], strict=False)) <= 22
+    assert width[200:400] == width[:200]
+
+
+def test_the_end_of_a_ramp_stays() -> None:
+    table = make("ins z pulse 20>90*12 adsr 0a 89\n| @z C4:8 | . | .").registers(ring=0)
+    width = widths(table)
+    assert width[0] == 0x20 and width[11] < 0x90 and set(width[12:37]) == {0x90}
+    assert width == sorted(width)
+
+
+def test_reset_starts_a_sweep_again_but_not_on_a_tied_note() -> None:
+    line = "ins z pulse 5-8 step 4 start 600 reset adsr 0a 89\n"
+    width = widths(make(line + "| @z C4:2 ~D4:2 E4:4 | . | .").registers(ring=0))
+    assert width[:20] == list(range(0x600, 0x650, 4))
+    assert width[20:25] == [0x600, 0x604, 0x608, 0x60C, 0x610]
+    chord = make(line + "| @z C4:8 | .2 @z E4:6 | .").registers(ring=0)  # a sweep for each voice
+    assert widths(chord)[10] == 0x628 and widths(chord, 1)[10] == 0x600
 
 
 def test_a_tied_note_changes_pitch_without_an_attack() -> None:
@@ -173,6 +219,19 @@ def test_reading_finds_tied_notes_and_copies() -> None:
     reading = transcribe.read(t.log(), bar=8)
     assert "~B4:4" in reading.text
     assert "\nB = A\nC = A v-3\n" in reading.text
+
+
+def test_reading_finds_loops_and_ramps() -> None:
+    lines = (
+        "ins z pulse 5-8 step 4 start 600 reset adsr 0a 89 pitch loop +0 +4 +7\n"
+        "ins y saw adsr 0a 68 wave 81 loop 21*4 11*4\nins x tri adsr 0a 79 pitch +12>+0*12\n"
+    )
+    t = make(lines + "| @z C4:16 | @y A2:16 | @x C3:4 C3:4 C3:4 C3:4\n" * 6, bar=16)
+    reading = transcribe.read(t.log(), bar=16)
+    assert min(reading.match.values()) > 97
+    assert "loop +0 +4 +7" in reading.text or "loop +4 +7 +0" in reading.text
+    assert "wave 81 loop 21*4 11*4" in reading.text
+    assert "pitch +12>+0*12" in reading.text and " pulse 600>" in reading.text
 
 
 def test_reading_keeps_the_speed_of_other_players() -> None:

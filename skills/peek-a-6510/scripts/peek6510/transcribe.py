@@ -18,6 +18,8 @@ from .sound import Log, SidRun, np
 from .tune import Tune
 
 HEAD = 32  # ticks of a note that go into the tables of its instrument
+LONG = 96  # the same if they repeat
+SWEEP = 600  # the same for the pulse width
 
 
 @dataclass
@@ -293,17 +295,109 @@ def _majority(rows: list[list], count: int) -> tuple[list, float]:
     return out, hit / max(1, total)
 
 
-def _short(values: list[str]) -> str:
+def _short(values: list[str], end: bool = True) -> str:
     """Drop repeats at the end, and write repeats inside as `40*3`."""
-    while len(values) > 1 and values[-1] == values[-2]:
+    values = list(values)
+    while end and len(values) > 1 and values[-1] == values[-2] and "*" not in values[-1]:
         values.pop()
     out: list[list] = []
     for value in values:
-        if out and out[-1][0] == value:
+        if out and out[-1][0] == value and "*" not in value:  # a ramp has its ticks
             out[-1][1] += 1
         else:
             out.append([value, 1])
     return " ".join(value + (f"*{n}" if n > 1 else "") for value, n in out)
+
+
+def _loop(values: list, near: int = 0) -> tuple[int, int] | None:
+    """Start and length of a pattern that repeats to the end, at least twice."""
+    n, best = len(values), None
+    line = np.array(values) if near else None
+    for size in range(2, n // 2 + 1):
+        if line is not None:
+            wrong = np.nonzero(np.abs(line[size:] - line[:-size]) > near)[0]
+            start = int(wrong[-1]) + 1 if len(wrong) else 0
+        else:
+            start = n - size
+            while start and values[start - 1] == values[start - 1 + size]:
+                start -= 1
+        if n - start >= 2 * size + 1 and (best is None or start + size < sum(best)):
+            best = start, size
+    if best and all(value == values[best[0]] for value in values[best[0] :]):
+        return None
+    return best
+
+
+def _steps(values: list[str]) -> str:
+    """The values of a table, with a loop if they repeat."""
+    if found := _loop(values):
+        start, size = found
+        before = _short(_slides(values[:start]), end=False)
+        again = _short(_slides(values[start : start + size]), end=False)
+        return f"{before} loop {again}".strip()
+    return _short(_slides(values[:HEAD]))
+
+
+def _slides(values: list[str]) -> list[str]:
+    """Values of `pitch` with ramps for the slides of five ticks or more."""
+    out, at = [], 0
+    while at < len(values):
+        fixed = values[at][0] == "="
+        ticks = 1
+        if values[at][0] in "=+-":
+            line = []
+            for value in values[at:]:
+                if (value[0] == "=") != fixed:
+                    break
+                line.append(int(value[1:], 16) if fixed else float(value))
+            part = np.array(line)
+            near = 0.01 * max(part[0], 1) if fixed else 0.06
+            while ticks < len(part):
+                rise = (part[ticks] - part[0]) / ticks
+                miss = part[: ticks + 1] - part[0] - rise * np.arange(ticks + 1)
+                if np.abs(miss).max() > near:
+                    break
+                ticks += 1
+            if 1 < ticks < len(part) and part[ticks] == part[ticks - 1]:
+                ticks -= 1  # it has arrived
+                end = part[ticks]
+            else:  # a ramp ends after its last tick
+                end = part[ticks - 1] + (part[ticks - 1] - part[0]) / max(1, ticks - 1)
+            if ticks >= 5 and abs(end - part[0]) > 4 * near and (not fixed or 0 <= end < 0xFFFF):
+                end = round(end) if fixed or abs(end - round(end)) < 0.15 else round(end, 2)
+                last = f"={end:04x}" if fixed else f"{end + 0.0:+g}"
+                out.append(f"{values[at]}>{last}*{ticks}")
+                at += ticks
+                continue
+        out.append(values[at])
+        at += 1
+    return out
+
+
+def _lines(values: list[int], near: int) -> list[str]:
+    """Pulse widths as values and ramps that are at most `near` away."""
+    line, out, at = np.array(values), [], 0
+    while at < len(line):
+        ticks = 1
+        while at + ticks < len(line):
+            rise = (line[at + ticks] - line[at]) / ticks
+            miss = line[at : at + ticks + 1] - line[at] - rise * np.arange(ticks + 1)
+            if np.abs(miss).max() > near:
+                break
+            ticks += 1
+        last = at + ticks == len(line)
+        end = line[at + ticks - 1]
+        if ticks > 1:  # the end of a ramp comes after its last tick
+            end += round((end - line[at]) / (ticks - 1))
+        end = min(0xFFF, max(0, int(end)))
+        if ticks < 3 and not last or abs(end - line[at]) <= near // 2:
+            count = 1 if ticks < 3 and not last else ticks
+            out += [f"{line[at]:03x}"] * count
+        else:
+            out.append(f"{line[at]:03x}>{end:03x}*{ticks}")
+            count = ticks
+        at += count
+    return out
 
 
 def _describe(
@@ -320,7 +414,7 @@ def _describe(
     for hit in group:
         stop = hit.stop - restart if fixed is not None else hit.off
         cells.append(states[hit.start : max(hit.start + 1, stop), 7 * hit.voice + 4].tolist())
-    control, _ = _majority(cells, HEAD)
+    control, _ = _majority(cells, LONG)
     control = [value | 1 if j == 0 else value for j, value in enumerate(control)]
     noise = sum(value & 0x80 > 0 for value in control[:8])
     wave = max(control[: max(3, len(control))], key=control.count)
@@ -333,7 +427,7 @@ def _describe(
         words[0] = kind = "pulse"
         words.append(_width(group, states))
     words.append(f"adsr {envelope[0]:02x} {envelope[1]:02x}")
-    waves = _short([f"{value:02x}" for value in control])
+    waves = _steps([f"{value:02x}" for value in control])
     if waves != f"{tune.WAVES[kind]:x}":
         words.append(f"wave {waves}")
     words += _bend(group, pitches, states)
@@ -364,7 +458,7 @@ def _bend(group: list[_Hit], pitches: list[np.ndarray], states: np.ndarray) -> l
         if len(line) >= 24:
             long.append(line)
     length = sorted(map(len, relative))[len(relative) // 2]
-    count = min(HEAD, max(1, length))
+    count = min(LONG, max(1, length))
     cells = []
     for j in range(count):
         a, b = (Counter(row[j] for row in rows if j < len(row)) for rows in (relative, fixed))
@@ -376,7 +470,7 @@ def _bend(group: list[_Hit], pitches: list[np.ndarray], states: np.ndarray) -> l
         after = swing[2]
         cells = [x if x[0] == "=" or abs(float(x)) >= 1 else "+0" for x in cells[:after]] + ["+0"]
         words = [f"vib {swing[0]} {swing[1]:g} after {after} rise {swing[3]}"]
-    table = _short(cells)
+    table = _steps(cells)
     return ([] if table == "+0" else [f"pitch {table}"]) + words
 
 
@@ -408,14 +502,22 @@ def _alike(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def _width(group: list[_Hit], states: np.ndarray) -> str:
+    """A table that starts again with each note, or a sweep that goes on: the nearer one."""
     rows = []
     for hit in group:
         r = 7 * hit.voice
         part = states[hit.start : hit.off]
         rows.append((part[:, r + 2] | (part[:, r + 3] & 15) << 8).tolist())
-    table, agree = _majority(rows, HEAD)
-    if agree > 0.9:
-        return _short([f"{value:03x}" for value in table])
+    table, _ = _majority(rows, SWEEP)
+    choices = [f"{Counter(value for row in rows for value in row).most_common(1)[0][0]:03x}"]
+    if found := _loop(table, near=16):
+        start, size = found
+        lines = [*_lines(table[:start], 16), "loop", *_lines(table[start : start + size], 16)]
+        choices.append(_short(lines, end=False))
+    # late ticks come from a few long notes, so a shorter table can be nearer
+    choices += [_short(_lines(table[:size], 16)) for size in (HEAD, LONG, SWEEP)]
+    choices = [words for words in choices if len(words) < 120]
+    near, _, words = max((round(_near(x, group, rows), 2), -len(x), x) for x in choices)
     steps = Counter(
         abs(b - a) for row in rows for a, b in zip(row, row[1:], strict=False) if a != b
     )
@@ -427,8 +529,24 @@ def _width(group: list[_Hit], states: np.ndarray) -> str:
         low, high = int(values.min()) >> 8, int(values.max()) >> 8
         if low < high and 0 < step <= 0x100:
             pace = f" every {every}" if every > 1 else ""
-            return f"{low:x}-{high:x} step {step:x}{pace} start {rows[0][0]:03x}"
-    return f"{Counter(value for row in rows for value in row).most_common(1)[0][0]:03x}"
+            sweep = f"{low:x}-{high:x} step {step:x}{pace} start {rows[0][0]:03x}"
+            # In a tune other instruments turn a sweep too, so alone it can look wrong
+            if near < max(0.5, _near(sweep, group, rows)):
+                return sweep
+    return words
+
+
+def _near(words: str, group: list[_Hit], rows: list[list[int]]) -> float:
+    """Share of the ticks in which these pulse widths are near the ones in `rows`."""
+    ins = tune._parse_instrument("x", ["pulse", *words.split(), "adsr", "0", "0"])
+    spans = [(hit.start, hit.stop, tune.Note(hit.voice, 0, 1, 60, ins)) for hit in group]
+    made = tune._widths(spans)
+    good = [
+        abs(made[hit.start + j, hit.voice] - value) <= 0x80
+        for hit, row in zip(group, rows, strict=True)
+        for j, value in enumerate(row)
+    ]
+    return sum(good) / max(1, len(good))
 
 
 # 3. Notes to text -----------------------------------------------------------------------------

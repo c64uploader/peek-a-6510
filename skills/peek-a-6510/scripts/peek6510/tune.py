@@ -11,7 +11,7 @@ import math
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from functools import cache
+from functools import cache, cached_property
 from pathlib import Path
 
 from . import sound
@@ -28,7 +28,7 @@ _LENGTH = r"(?:\d+\.?\d*|\.\d+)"
 _OPTIONS = {  # option -> smallest and largest number of values
     "adsr": (2, 2), "step": (1, 1), "every": (1, 1), "start": (1, 1), "vib": (2, 2),
     "after": (1, 1), "rise": (1, 1), "gateoff": (1, 1), "pitch": (1, 999), "wave": (1, 999),
-    "hr": (1, 1),
+    "hr": (1, 1), "reset": (0, 0),
 }  # fmt: skip
 
 
@@ -62,6 +62,43 @@ def frequency(number: float) -> int:
 # 1. Instruments -------------------------------------------------------------------------------
 
 
+FIXED = 1 << 16  # marks a frequency register among the values of `pitch`
+
+
+@dataclass(frozen=True)
+class Table:
+    """Values tick by tick. The last one stays, or the table goes back to row `loop`.
+
+    Each row: value, ticks, and how much the value rises in a tick, times 256."""
+
+    rows: tuple[tuple[int, int, int], ...]
+    loop: int | None = None
+
+    @cached_property
+    def values(self) -> list[int]:
+        """Each value once, without the repeats of the loop."""
+        return [value + (step * j >> 8) for value, ticks, step in self.rows for j in range(ticks)]
+
+    def __getitem__(self, j: int) -> int:
+        size = len(self.values)
+        if j < size:
+            return self.values[j]
+        if self.loop is None:
+            return self.values[-1]
+        back = sum(ticks for _, ticks, _ in self.rows[: self.loop])
+        return self.values[back + (j - back) % (size - back)]
+
+
+def ramp(a: int, b: int, ticks: int) -> tuple[int, int, int]:
+    """A row of a table from `a` to `b`, which comes after it.
+
+    The step is odd, or 0: that is how player.s knows a ramp."""
+    step = (b - a) * 256 // ticks | 1
+    if abs(step * (ticks - 1) >> 8) > abs(b - a) or step * (b - a) <= 0:
+        step -= 2 if step > 0 else -2
+    return a, ticks, step if step * (b - a) > 0 else 0
+
+
 @dataclass(frozen=True)
 class Sweep:
     """Pulse width that moves between two high nibbles, and goes on from note to note."""
@@ -75,23 +112,21 @@ class Sweep:
 
 @dataclass(frozen=True)
 class Instrument:
-    """The registers of one voice, tick by tick from the start of a note.
-
-    The last value of each table stays."""
+    """The registers of one voice, tick by tick from the start of a note."""
 
     name: str
-    control: tuple[int, ...]
+    control: Table
     ad: int
     sr: int
-    width: tuple[int, ...] | Sweep = (0x800,)
-    pitch: tuple[str, ...] = ("+0",)  # "+7": semitones; "=1c00": frequency register
+    width: Table | Sweep
+    pitch: Table  # in 1/256 semitones; or FIXED + frequency register
     vibrato: tuple[int, float, int, int] | None = None  # period, depth, after, rise
     hard_restart: int = 3  # ticks of hard restart before the next note
 
     @property
     def is_drum(self) -> bool:
         """Noise that goes on after the attack of the note."""
-        return any(_at(self.control, j) & 0x80 for j in range(3, 8))
+        return any(self.control[j] & 0x80 for j in range(3, 8))
 
     @property
     def swing(self) -> tuple[int, int, int]:
@@ -109,10 +144,10 @@ class Instrument:
         next semitone is: 0 for a fixed frequency.
 
         Only whole numbers and no division, so that player.s gets the same values."""
-        value = _at(self.pitch, j)
-        if value[0] == "=":
-            return int(value[1:], 16), 0
-        semitone, part = divmod(note * 256 + round(float(value) * 256), 256)
+        value = self.pitch[j]
+        if value >= FIXED:
+            return value - FIXED, 0
+        semitone, part = divmod(note * 256 + value, 256)
         low = frequency(semitone)
         step = frequency(semitone + 1) - low
         return low + (step * part + 128 >> 8), step
@@ -130,24 +165,66 @@ def _wave(period: int, clock: int, swing: int) -> int:
     return bend if 2 * phase < period else -bend
 
 
-def _at[T](table: Sequence[T], j: int) -> T:
-    return table[min(j, len(table) - 1)]
+_HEX = r"[0-9a-f]+"
+_BEND = r"=[0-9a-f]{1,4}|[+-]\d+(?:\.\d+)?"
 
 
-def _table(words: Sequence[str]) -> tuple[str, ...]:
-    """`41 40*3` -> 41 40 40 40"""
-    out: list[str] = []
+def _bend(word: str) -> int:
+    return FIXED + int(word[1:], 16) if word[0] == "=" else round(float(word) * 256)
+
+
+def _table(option: str, words: Sequence[str], limit: int = 0) -> Table:
+    """`41 40*3 loop 200>a00*100`: values, ramps, and where to go back to."""
+    rows: list[tuple[int, int, int]] = []
+    loop = end = None
     for word in words:
-        value, _, count = word.partition("*")
-        out += [value] * int(count or 1)
-    return tuple(out)
+        if word == "loop":
+            if loop is not None:
+                raise ValueError(f"`{option}` has two loops")
+            loop = len(rows)
+            continue
+        value = _HEX if limit else _BEND
+        found = re.fullmatch(rf"({value})(?:>({value}))?(?:\*(\d+))?", word)
+        if not found:
+            example = "`41`, `41*3`" if limit else "`+12`, `-0.5` or `=1c00`"
+            raise ValueError(f"cannot read {option} `{word}`; use {example}")
+        first, last, count = found.groups()
+        a, b = ((int(x, 16) if limit else _bend(x)) if x else None for x in (first, last))
+        assert a is not None
+        if limit and max(a, b or 0) > limit:
+            raise ValueError(f"values go from 0 to {limit:x}")
+        ticks = int(count or 1)
+        if not 0 < ticks < 0x10000:
+            raise ValueError(f"`{word}`: a value takes 1 to 65535 ticks")
+        if b is None:
+            rows.append((a, ticks, 0))
+        elif option == "wave":
+            raise ValueError("`wave` has no ramps: its values are switches")
+        elif not count:
+            raise ValueError(f"a ramp needs its ticks, such as `{word}*12`")
+        elif (a >= FIXED) != (b >= FIXED):
+            raise ValueError(f"`{word}`: both ends need `=`, or none")
+        else:
+            rows.append(ramp(a, b, ticks))
+        end = b
+    if loop == len(rows):
+        raise ValueError(f"`loop` in `{option}` needs values after it")
+    if loop is None and end is not None:
+        rows.append((end, 1, 0))
+    return Table(tuple(rows), loop)
 
 
-def _hex(words: Sequence[str], limit: int) -> tuple[int, ...]:
-    values = tuple(int(word, 16) for word in _table(words))
-    if any(not 0 <= value <= limit for value in values):
-        raise ValueError(f"values go from 0 to {limit:x}")
-    return values
+def _reset(sweep: Sweep) -> Table:
+    """The sweep as a table, which starts again with each note."""
+
+    def glide(a: int, b: int) -> tuple[int, int, int]:
+        return ramp(a, b, max(1, round(abs(b - a) * sweep.every / sweep.step)))
+
+    top, low = sweep.high << 8, sweep.low << 8 | 0xFF
+    if sweep.start > top:
+        return Table((glide(sweep.start, low), glide(low, top), glide(top, low)), 1)
+    first = (glide(sweep.start, top),) if sweep.start < top else ()
+    return Table((*first, glide(top, low), glide(low, top)), len(first))
 
 
 def _parse_instrument(name: str, words: Sequence[str]) -> Instrument:
@@ -160,31 +237,41 @@ def _parse_instrument(name: str, words: Sequence[str]) -> Instrument:
             if word in options:
                 raise ValueError(f"`{word}` is there twice")
             target = options[word] = []
-        elif word[0].isalpha() and not re.fullmatch(r"[0-9a-f]+(-[0-9a-f]+)?(\*\d+)?", word):
+        elif word[0].isalpha() and not re.fullmatch(
+            r"loop|[0-9a-f]+([->][0-9a-f]+)?(\*\d+)?", word
+        ):
             raise ValueError(f"unknown option `{word}`; options: {', '.join(_OPTIONS)}")
         else:
             target.append(word)
     for option, values in options.items():
         least, most = _OPTIONS[option]
         if not least <= len(values) <= most:
-            raise ValueError(f"`{option}` needs {least} value{'s' if least > 1 else ''}")
+            need = f"needs {least} value{'s' if least > 1 else ''}" if most else "takes no value"
+            raise ValueError(f"`{option}` {need}")
     if "adsr" not in options:
         raise ValueError(
             "`adsr` is missing: attack-decay and sustain-release, such as `adsr 2d 58`"
         )
-    for option, base in {"step": "sweep", "every": "sweep", "start": "sweep"}.items():
+    for option, base in {
+        "step": "sweep",
+        "every": "sweep",
+        "start": "sweep",
+        "reset": "sweep",
+    }.items():
         if option in options and not (shape and "-" in shape[0]):
             raise ValueError(f"`{option}` needs a {base}, such as `pulse 5-8 step 4`")
     if ("after" in options or "rise" in options) and "vib" not in options:
         raise ValueError("`after` and `rise` belong to `vib`")
     if "gateoff" in options and "wave" in options:
         raise ValueError("use `gateoff` or `wave`, not both: `wave` can switch the gate off too")
-    ad, sr = _hex(options["adsr"], 0xFF)
+    ad, sr = (int(word, 16) if re.fullmatch(_HEX, word) else -1 for word in options["adsr"])
+    if not (0 <= ad <= 0xFF and 0 <= sr <= 0xFF):
+        raise ValueError("the two values of `adsr` go from 0 to ff")
 
-    control: tuple[int, ...] = _hex(options.get("wave", [f"{wave:x}"]), 0xFF)
+    control = _table("wave", options.get("wave", [f"{wave:x}"]), 0xFF)
     if "gateoff" in options:
-        control = (wave,) * int(options["gateoff"][0]) + (wave & 0xFE,)
-    width: tuple[int, ...] | Sweep
+        control = _table("wave", [f"{wave:x}*{options['gateoff'][0]}", f"{wave & 0xFE:x}"], 0xFF)
+    width: Table | Sweep
     if shape and (sweep := re.fullmatch(r"([0-9a-f])-([0-9a-f])", shape[0])):
         low, high = int(sweep[1], 16), int(sweep[2], 16)
         if low >= high:
@@ -198,12 +285,11 @@ def _parse_instrument(name: str, words: Sequence[str]) -> Instrument:
         )
         if not 0 < width.step <= 0x100 or width.every < 1 or not low <= width.start >> 8 <= high:
             raise ValueError("a sweep needs step 1-100, every 1 or more, start inside its range")
+        if "reset" in options:
+            width = _reset(width)
     else:
-        width = _hex(shape or ["800"], 0xFFF)
-    pitch = _table(options.get("pitch", ["+0"]))
-    for value in pitch:
-        if not re.fullmatch(r"=[0-9a-f]{1,4}|[+-]\d+(\.\d+)?", value):
-            raise ValueError(f"cannot read pitch `{value}`; use `+12`, `-0.5` or `=1c00`")
+        width = _table("pulse", shape or ["800"], 0xFFF)
+    pitch = _table("pitch", options.get("pitch", ["+0"]))
     vibrato = None
     if "vib" in options:
         period, depth = options["vib"]
@@ -371,13 +457,13 @@ class Tune:
                         if made != (step, grown) and (start + j) % 3 == voice:
                             made = step, grown
                             swing = (step * grown + 128 >> 8) << shift
-                        if _at(s.pitch, j)[0] != "=":
+                        if s.pitch[j] < FIXED:
                             q += _wave(s.vibrato[0], clocks[voice], swing)
                     q &= 0xFFFF
                     w = widths[start + j, voice]
-                    control, ad, sr = _at(s.control, j), s.ad, s.sr
+                    control, ad, sr = s.control[j], s.ad, s.sr
                     if j > 0 and length - j <= restart:
-                        control, ad, sr = s.control[-1] & 0xFE, 0, 0
+                        control, ad, sr = s.control.values[-1] & 0xFE, 0, 0
                     if j > 0 and j == length - 1:
                         control &= 0xFE
                     part[start + j] = q & 255, q >> 8, w & 255, w >> 8, control, ad, sr
@@ -415,7 +501,7 @@ def _widths(spans: Sequence[tuple[int, int, Note]]) -> dict[tuple[int, int], int
                     (-note.voice, j, note.instrument.name, width)
                 )
             else:
-                out[start + j, note.voice] = _at(width, j)
+                out[start + j, note.voice] = width[j]
     value: dict[str, int] = {}
     direction, wait = [1, 1, 1], [0, 0, 0]
     for f in sorted(moving):
@@ -471,7 +557,8 @@ class _Line:
     line: int
 
 
-UNKNOWN = Instrument("", (0,), 0, 0)  # stands in for an instrument with a mistake
+_ZERO = Table(((0, 1, 0),))
+UNKNOWN = Instrument("", _ZERO, 0, 0, _ZERO, _ZERO)  # stands in for an instrument with a mistake
 
 
 class _Parser:

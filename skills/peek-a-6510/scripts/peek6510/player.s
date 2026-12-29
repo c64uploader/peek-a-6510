@@ -42,6 +42,7 @@ E_LONG  = $62                   ; length in rows follows
 E_INS   = $63                   ; instrument follows
 E_END   = $7f                   ; end of the bar
                                 ; $80-$bf: length 1-64, $c0-$ff: instrument 0-63
+JUMP    = 127                   ; ticks of a table row: go to the row in its value
 K_NOTE  = 0
 K_TIE   = 1
 K_REST  = 2                     ; also after the end of the voice
@@ -78,8 +79,12 @@ c_pos:  .res 3                  ; rows of the tables, and ticks left in them
 c_left: .res 3
 p_pos:  .res 3
 p_left: .res 3
+p_frac: .res 3                  ; value in a ramp of the pitch table, 16.8 bits
+pv_lo:  .res 3
+pv_hi:  .res 3
 w_pos:  .res 3
 w_left: .res 3
+w_frac: .res 3                  ; the same for the pulse width: the rest is in sh_plo, sh_phi
 w_wait: .res 3                  ; pulse sweep: ticks to the next step
 w_down: .res 3
 clk_lo: .res 3                  ; vibrato: ticks in which the voice sounded
@@ -472,19 +477,58 @@ later:
     inc c_pos,x
     ldy c_pos,x
     lda ct_ticks,y
-    sta c_left,x
+    cmp #JUMP
+    bne :+
+    lda ct_value,y
+    sta c_pos,x
+    tay
+    lda ct_ticks,y
+:   sta c_left,x
     lda ct_value,y
     sta sh_ctl,x
 @pitch:
     lda p_left,x
     beq @vibrato
     dec p_left,x
-    bne @vibrato
+    bne @same_row
     inc p_pos,x
     ldy p_pos,x
     lda pt_ticks,y
     and #$7f
-    sta p_left,x
+    cmp #JUMP
+    bne :+
+    lda pt_lo,y
+    sta p_pos,x
+    tay
+    lda pt_ticks,y
+    and #$7f
+:   sta p_left,x
+    lda pt_step,y
+    beq @moved                  ; a value
+    lda pt_step-1,y
+    bne @ramp                   ; a long ramp goes on
+    sta p_frac,x                ; a ramp begins at the value of the row before
+    lda pt_lo-1,y
+    sta pv_lo,x
+    lda pt_hi-1,y
+    sta pv_hi,x
+    jmp @ramp
+@same_row:
+    ldy p_pos,x
+    lda pt_step,y
+    beq @vibrato
+@ramp:
+    clc
+    lda p_frac,x
+    adc pt_step,y
+    sta p_frac,x
+    lda pv_lo,x
+    adc pt_lo,y
+    sta pv_lo,x
+    lda pv_hi,x
+    adc pt_hi,y
+    sta pv_hi,x
+@moved:
     lda #1
     sta moved,x
 @vibrato:
@@ -596,14 +640,43 @@ later:
     lda w_left,x
     beq @held
     dec w_left,x
-    bne @held
+    bne @same_width
     inc w_pos,x
     ldy w_pos,x
     lda wt_ticks,y
-    sta w_left,x
+    cmp #JUMP
+    bne :+
+    lda wt_lo,y
+    sta w_pos,x
+    tay
+    lda wt_ticks,y
+:   sta w_left,x
+    lda wt_step,y
+    bne @new_ramp
     lda wt_lo,y
     sta sh_plo,x
     lda wt_hi,y
+    sta sh_phi,x
+    jmp @restart
+@new_ramp:
+    lda wt_step-1,y
+    bne @wider                  ; a long ramp goes on
+    sta w_frac,x
+    beq @wider
+@same_width:
+    ldy w_pos,x
+    lda wt_step,y
+    beq @held
+@wider:
+    clc
+    lda w_frac,x
+    adc wt_step,y
+    sta w_frac,x
+    lda sh_plo,x
+    adc wt_lo,y
+    sta sh_plo,x
+    lda sh_phi,x
+    adc wt_hi,y
     sta sh_phi,x
 @held:
     jmp @restart
@@ -703,7 +776,25 @@ frequency:
     lda pitch,x
     sta tmp
     ldy p_pos,x
+    lda pt_step,y
+    beq @value
+    lda pt_ticks,y
+    bmi @register
+    lda pv_lo,x
+    sta frac
+    clc
+    lda pv_hi,x
+    jsr note_and_bend
+    jmp @done
+@register:
+    lda pv_lo,x
+    sta fq
+    lda pv_hi,x
+    jsr register
+    jmp @done
+@value:
     jsr note_frequency
+@done:
     sta fixed,x
     lda ptr
     sta step_lo,x
@@ -721,11 +812,12 @@ frequency:
 ; semitone in ptr. A is not 0 if the row is a fixed frequency.
 note_frequency:
     lda pt_ticks,y
-    bmi @fixed
+    bmi fixed_row
     lda pt_lo,y
     sta frac
     clc
     lda pt_hi,y
+note_and_bend:                  ; semitones in A, their fraction in frac
     adc tmp
     tay
     sec
@@ -740,7 +832,7 @@ note_frequency:
     lda f_hi,y
     sta fq+1
     lda frac
-    beq @done
+    beq no_fraction
     jsr scale
     sta mhi
     clc
@@ -751,12 +843,13 @@ note_frequency:
     adc mhi
     sta fq+1
     lda #0
-@done:
+no_fraction:
     rts
-@fixed:
+fixed_row:
     lda pt_lo,y
     sta fq
     lda pt_hi,y
+register:
     sta fq+1
     lda #0
     sta ptr

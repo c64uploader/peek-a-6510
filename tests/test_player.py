@@ -20,6 +20,8 @@ tempo 2.5
 bar 16
 ins sweep pulse 5-8 step 40 every 2 start 600 adsr 09 a8 vib 7 .3 after 4 rise 9
 ins table pulse 700*3 a00 300 adsr 0a 89 wave 81 41*4 40 pitch +12 +7*2 -0.5 hr 1
+ins loops pulse 300 loop 200>a00*30 a00>200*9 adsr 0a 89 wave 81 loop 41 40 pitch +2 loop +0 +4>-3*5
+ins falls pulse 9-c step 18 every 2 start b00 reset adsr 0a 89 pitch =4400>=0800*9 +2>+0*150 vib 9 1
 ins drum noise adsr 08 00 pitch =4400 =2000*2 =0800 wave 81 11 80
 ins high saw adsr 0a a8 vib 7 .2 rise 5
 ins wide tri adsr 2d 58 vib 50 3 rise 40 gateoff 9 hr 5
@@ -32,7 +34,9 @@ v7 | > | @drum C3:1 C3:1 .6 @table B6:8 | ~C3:8 .8
 B = A v-3
 B.2 | @wide C0:16 | = | =
 C:
-| @high A7:3 ~B7:13 | . | .
+| @high A7:3 ~B7:13 | @loops C4:9 ~E4:7 | @falls C3:3 C3:13
+| > | > | >
+| @falls G3:16 | > | C5:16
 """
 
 
