@@ -149,7 +149,7 @@ class Filter:
     """The one filter of the SID: its type, cutoff and resonance."""
 
     name: str
-    mode: int  # bits 4 to 7 of $D418
+    mode: Table  # bits 4 to 7 of $D418
     cutoff: Table  # 11 bits
     res: int = 0
     voices: int = 7  # bits, for a filter that plays on its own
@@ -336,9 +336,14 @@ def _reset(sweep: Sweep) -> Table:
 _MODES = {"low": 0x10, "band": 0x20, "high": 0x40}
 
 
+def _type(word: str) -> int:
+    """Bits of a filter type such as `low+high`; 0 if the word is not one."""
+    names = set(word.split("+"))
+    return sum(_MODES[name] for name in names) if names <= set(_MODES) else 0
+
+
 def _parse_filter(name: str, words: Sequence[str]) -> Filter:
-    modes = words[0].split("+")
-    if not set(modes) <= set(_MODES):
+    if not _type(words[0]):
         raise ValueError("a filter starts with low, band or high, or some of them: `low+high`")
     options: dict[str, list[str]] = {"cutoff": []}
     target = options["cutoff"]
@@ -364,8 +369,20 @@ def _parse_filter(name: str, words: Sequence[str]) -> Filter:
         or ("fm" in options) != (int(fm[0], 16) > 0)
     ):
         raise ValueError("`fm` needs its depth, 1 to ff: how far voice 3 moves the cutoff")
-    mode = sum(_MODES[word] for word in set(modes)) | (0x80 if "mute3" in options else 0)
-    cutoff = _table("cutoff", options["cutoff"], 0x7FF)
+    mute = 0x80 if "mute3" in options else 0
+    cutoffs, types = [], []  # a type holds until the next one in the text
+    now = _type(words[0])
+    for n, word in enumerate(options["cutoff"]):
+        if _type(word):
+            now = _type(word)
+            if n + 1 == len(options["cutoff"]):
+                raise ValueError(f"`{word}` needs a cutoff after it")
+            continue
+        cutoffs.append(word)
+        ticks = "".join(word.partition(":")[1:])
+        types.append(word if word == "loop" else f"{now | mute:02x}{ticks}")
+    cutoff = _table("cutoff", cutoffs, 0x7FF)
+    mode = _table("wave", types, 0xFF)
     bits = sum(1 << int(v) - 1 for v in set(voices))
     return Filter(name, mode, cutoff, int(res[0], 16), bits, int(fm[0], 16))
 
@@ -856,13 +873,14 @@ class Tune:
                     now, began = note.instrument.filter, f
             if f in plays:
                 now, began, alone = plays[f], f, True
-            cutoff = now.cutoff[0 if began is None else f - began]
+            tick = 0 if began is None else f - began
+            cutoff = now.cutoff[tick]
             table[f, 21:24] = (
                 0 if now.fm else cutoff & 7,
                 now.upper(cutoff),
                 now.res << 4 | (now.voices if alone else voices),
             )
-            table[f, 24] |= now.mode
+            table[f, 24] |= now.mode[tick]
             depth[f] = now.fm
         return depth
 
@@ -999,7 +1017,7 @@ class _Line:
 
 _ZERO = Table(((0, 1, 0),))
 UNKNOWN = Instrument("", _ZERO, 0, 0, _ZERO, _ZERO)
-_NO_FILTER = Filter("", 0, _ZERO)  # stands in for an instrument with a mistake
+_NO_FILTER = Filter("", _ZERO, _ZERO)  # stands in for an instrument with a mistake
 
 
 class _Parser:

@@ -130,7 +130,7 @@ ins odd = lead vib 6 =123 after 0 every 2 hr 3 ff f3 pitch +0:9 =2000:3 loop +0 
 ins kick wave 81 11 adsr 09 09 pitch =1b60 +12 +5 +0
 ins slow pulse 200 loop /a00:30 /200:20 adsr 4a ca glide 2 vib 9 .5 after 2
 ins again = lead pulse 380-c80 reset vib 2 =5 hr 4
-filter f low 600 /180:20 180:30 /400:40 res a
+filter f low 600 /180:20 low+high 180:30 loop band /400:40 low 300:200 res a mute3
 
 A:
 | @lead A4:4 C5:4 ~E5:8 | @kick C2:2 @soft A3:14 | @slow A2:16 | COLUMN

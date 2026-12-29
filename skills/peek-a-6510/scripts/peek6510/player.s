@@ -124,6 +124,8 @@ ord_hi: .res STREAMS
 
 .if FILTERS
 f_mode: .res 1                  ; $D418 without the volume
+f_type: .res 1                  ; its table of types
+f_wait: .res 1                  ; ticks until the next type
 f_res:  .res 1                  ; $D417 without the voices
 f_bits: .res 1                  ; voices whose last note has a filter
 f_route: .res 1                 ; voices that are filtered now
@@ -488,6 +490,9 @@ tune_init:
     jsr filter_start
     lda #0
     sta f_left
+.if TYPES
+    sta f_wait
+.endif
     lda #FIRST_VOICES
     sta f_bits
 .endif
@@ -1715,7 +1720,15 @@ filter_start:                   ; filter Y
     lda fi_limit,y
     sta f_limit
 .endif
+.if TYPES
+    ldx fi_type,y
+    stx f_type
+    lda ty_ticks,x
+    sta f_wait
+    lda ty_value,x
+.else
     lda fi_mode,y
+.endif
     sta f_mode
     lda fi_res,y
     sta f_res
@@ -1730,6 +1743,25 @@ filter_start:                   ; filter Y
     sta f_hi
     jmp cutoff
 step_filter:
+.if TYPES
+    lda f_wait
+    beq @typed
+    dec f_wait
+    bne @typed
+    ldy f_type
+    iny
+    lda ty_ticks,y
+    cmp #JUMP
+    bne :+
+    lda ty_value,y
+    tay
+    lda ty_ticks,y
+:   sta f_wait
+    sty f_type
+    lda ty_value,y
+    sta f_mode
+@typed:
+.endif
     lda f_left
     beq filter_done
     ldy f_pos

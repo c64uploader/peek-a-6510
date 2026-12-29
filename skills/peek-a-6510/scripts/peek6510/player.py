@@ -366,7 +366,16 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
     early += [(n.row, 1, n.voice, n.instrument.filter) for n in tune.notes if n.instrument.filter]
     first = min(early, key=lambda item: item[:3])[3]
     out = [f"FIRST_FILTER = {filters.index(first)}", f"FIRST_VOICES = {tune.first_filtered}"]
-    out += _bytes("fi_mode", [item.mode for item in filters])
+    types = _Table("filter type")
+    places = [types.add(item.mode) for item in filters]
+    changes = any(len(set(item.mode.values)) > 1 for item in filters)
+    out.append(f"TYPES = {int(changes)}")
+    if changes:
+        out += _bytes("fi_type", places)
+        out += _bytes("ty_ticks", [ticks for ticks, _, _ in types.rows])
+        out += _bytes("ty_value", [value for _, value, _ in types.rows])
+    else:
+        out += _bytes("fi_mode", [item.mode[0] for item in filters])
     out += _bytes("fi_res", [item.res << 4 for item in filters])
     out += _bytes("fi_voices", [item.voices for item in filters])
     out += _bytes("fi_cutoff", starts)

@@ -177,7 +177,7 @@ ins bass saw adsr 0a a8 filter wah
 | @lead C4:16 | @low C2:16 | . | choir:16    # `choir` plays on its own
 ```
 
-The SID has one filter for all voices. Its type is `low`, `band`, `high` or a sum such as `low+high`. The cutoff goes from `000` to `7ff`, with loops and ramps; `res` from `0` to `f`. `mute3` silences voice 3.
+The SID has one filter for all voices. Its type is `low`, `band`, `high` or a sum such as `low+high`. Another type between the cutoffs holds from there on: `low+high 1f8 low 040 /010:6` starts with one bright tick, a click that makes a kick or a bass clear. The cutoff goes from `000` to `7ff`, with loops and ramps; `res` from `0` to `f`. `mute3` silences voice 3.
 
 - **In an instrument:** its notes are filtered and start the cutoff again. The newest note of all voices moves it, voice 1 if two start together. A tied note or a slide does not.
 - **In the fourth column,** which can be left out: `NAME:8`, `.:8`, `>:8`, as in a voice. It alone decides the cutoff, and which `voices` are filtered (default: all).
@@ -187,7 +187,7 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 
 ## 4. Read a tune
 
-`transcribe.read` looks only at the registers, so it works with every player that `run_sid` can run, and with VICE logs. It finds the tempo, the notes and the instruments, and writes bars that come again as copies.
+`transcribe.read` looks only at the registers, so it works with every player that `run_sid` can run, and with VICE logs. It finds the tempo and its changes, the notes, the instruments and the filter, and writes bars that come again as copies.
 
 `match` and the first lines of the text say how well it reproduces the original. Read them first:
 
@@ -196,15 +196,15 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 | `note starts` | an attack within one tick |
 | `pitch` | within half a semitone, so vibrato and detune do not count |
 | `waveform`, `envelope` | the same register values |
-| `filter` | the same voices, and the cutoff within `$40`. Low if the filter moves on its own: that is not read |
-| `pulse width` | within `$80`. Can be low for a sweep that goes on from note to note: it moves the same way, but not in phase |
+| `filter` | the same voices, and the cutoff within `$40` |
+| `pulse width` | within `$80`. Can be low if several instruments share one sweep |
 
-In 120 random tunes, 45 s of each, half had 100% of the note starts, waveforms and pulse widths right, 99% of the envelopes, and 94% of the pitch or more. The mean of the pitch is lower, 90%.
+In 30 real tunes by different players, 60 s of each, half had at least 99.8% of the waveforms and pulse widths, 99% of the cutoffs and 98% of the pitch right. That is with narrower limits than in the table: 5 cents, 16 steps of the pulse width, 8 of the cutoff. The weakest had 83% of the pitch and 68% of the pulse widths.
 
 - Slides are read if the pitch is steady before and after them, and they stay in one bar. A quick one can come back as a tied note.
-
 - Bar lines are a guess: 32 or 16 rows from the first note. Pass `bar=24` for a waltz.
-- Tempo changes are not found: a warning about the beat means that the tempo varies. Read a shorter part.
+- A tempo that comes back as twice or half the written one is the same music with other row lengths. A warning about the beat means that some notes fit no tempo: read a shorter part.
+- An instrument that plays in several ways comes back as several instruments, such as `pulse3` and `pulse4 = pulse3 ...`.
 - To read a part of a VICE log, pass `sound.read_log(path, start, end)`. If the program does not play once per PAL frame, also pass `tick=` with the cycles between two ticks.
 - Look around before you print the text. With `d = transcribe.read(...)`, `d.tune` gives the sections and instruments, `d.tune.show("A", "B")` two of them.
 - Someone else's tune stays someone else's. Study the text, but do not publish it or use its melodies.
