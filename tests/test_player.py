@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
+from unittest import mock
 
 import pytest
 
@@ -46,7 +47,8 @@ def compare(t: tune.Tune, path: Path) -> list[list[int]]:
     """Ticks and registers in which the player and Python differ."""
     t.save(path)
     want = t.registers()
-    run = sound.run_sid(path, seconds=len(want) * t.tick / sound.PAL)
+    with mock.patch.object(sound, "LIVE", sound.LIVE - {0xD41B}):  # OSC3 is 0 for `fm`
+        run = sound.run_sid(path, seconds=len(want) * t.tick / sound.PAL)
     assert run.tick == t.tick
     assert len(run.play_cycles) >= len(want)
     got, now = np.zeros_like(want), np.zeros(25, int)
@@ -91,6 +93,58 @@ def test_tempos_that_are_the_same_for_the_player(last: str, tmp_path: Path) -> N
     text = "tempo 5\nbar 8\nins a saw adsr 09 a8\n| @a C4:8 | . | .\n"
     text += "tempo 5.000001\n| D4:8 | . | .\n" + last
     assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
+GLIDING = """tempo 4\nbar 16
+filter grain low+band 190>020*90 res f voices 1 2 mute3 fm 70
+filter other low 7ff>100*20 res 4 fm ff
+filter plain low 400 res 4
+ins a saw adsr 09 a8 glide 2
+ins b pulse 5-8 step 40 adsr 09 a8 glide 7 vib 7 .3 after 4 rise 9 hr 0
+ins c tri adsr 09 a8 pitch =4400*2 +12 +0 glide 1
+ins d tri adsr 09 a8 filter other
+ins e tri adsr 09 a8 pitch +11*2 +11>-12*9 glide 5
+| @a C4:4 G4:4 ~C5:4 ~C5:1 /A3:3 | @b C1:2 B7:6 C0:8 | @c C4:4 .4 E4:4 @d E2:4 | grain:8 plain:8
+| @d C4:2 @a C3:6 .2 C6:6 | > | @c C2:8 ~C7:8 | .
+| @e C7:8 C1:8 | @e C1:4 C7:6 C1:6 | . | ."""
+
+
+@needs_cl65
+@pytest.mark.parametrize("speed", ["", "tick 4914\n"])
+def test_glides_and_filter_fm(speed: str, tmp_path: Path) -> None:
+    text = speed + GLIDING
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+@pytest.mark.parametrize("bar, turn, tail", [(8, 8, "tempo 2\n| >:8 | . | .\n"), (16, 49, "")])
+def test_a_held_note_does_not_glide_again(bar: int, turn: int, tail: str, tmp_path: Path) -> None:
+    """The player cuts it at a new tempo and after 255 rows, where its table can move."""
+    text = f"tempo 1\nbar {bar}\nins a saw adsr 09 a8 pitch +0*{turn} +12*8 glide 3\n"
+    text += f"| @a C4:{bar} | . | .\n" + (tail or "| > | . | .\n" * 18)
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+def test_the_interrupt_of_filter_fm(tmp_path: Path) -> None:
+    """It adds the depth of voice 3 to the cutoff, and keeps the registers."""
+    from py65.devices.mpu6502 import MPU
+
+    text = "filter f low 190 fm 70\nins a tri adsr 00 f0\n| . | . | @a C3:16 | f:16"
+    t = tune.parse("tempo 4\nbar 16\n" + text)
+    labels = player.build(t, tmp_path / "x.sid")
+    with mock.patch.object(sound, "LIVE", set()):
+        memory = list(sound.run_sid(tmp_path / "x.sid", seconds=0.1).memory)
+    for level in (0, 100, 255):
+        memory[0xD41B] = level
+        memory[0x1FD:0x200] = [0x20, 0, 0]  # RTI goes to $0000
+        cpu = MPU(memory=memory, pc=labels["tune_nmi"])
+        cpu.a, cpu.x, cpu.y, cpu.sp = 1, 2, 3, 0xFC
+        while cpu.pc != 0:
+            cpu.step()
+        assert memory[0xD416] == 0x32 + (level * 0x70 >> 8)
+        assert (cpu.a, cpu.x, cpu.y, cpu.sp) == (1, 2, 3, 0xFF)
+        assert cpu.processorCycles < 50  # of 160
 
 
 @needs_cl65

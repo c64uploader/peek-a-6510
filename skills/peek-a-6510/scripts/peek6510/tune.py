@@ -18,6 +18,7 @@ from . import sound
 from ._text import Text
 from .sound import Log, np
 
+FM_PERIOD = 160  # cycles between two samples of a filter with `fm`
 FRAME = 19656  # cycles of a PAL frame, the time between two player calls unless a tune has its own
 WAVES = {"tri": 0x11, "saw": 0x21, "pulse": 0x41, "noise": 0x81}
 PITCHES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -28,7 +29,7 @@ _LENGTH = r"(?:\d+\.?\d*|\.\d+)"
 _OPTIONS = {  # option -> smallest and largest number of values
     "adsr": (2, 2), "step": (1, 1), "every": (1, 1), "start": (1, 1), "vib": (2, 2),
     "after": (1, 1), "rise": (1, 1), "gateoff": (1, 1), "pitch": (1, 999), "wave": (1, 999),
-    "hr": (1, 1), "reset": (0, 0),
+    "hr": (1, 1), "reset": (0, 0), "glide": (1, 1),
 }  # fmt: skip
 
 
@@ -150,6 +151,11 @@ class Filter:
     cutoff: Table  # 11 bits
     res: int = 0
     voices: int = 7  # bits, for a filter that plays on its own
+    fm: int = 0  # how far the output of voice 3 moves the upper 8 bits of the cutoff
+
+    def upper(self, cutoff: int) -> int:
+        """$D416 with voice 3 at its lowest. With `fm` there is room for all of the depth."""
+        return min(cutoff >> 3, 255 - self.fm)
 
 
 @dataclass(frozen=True)
@@ -165,6 +171,7 @@ class Instrument:
     vibrato: tuple[int, float, int, int] | None = None  # period, depth, after, rise
     hard_restart: int = 3  # ticks of hard restart before the next note
     filter: Filter | None = None  # its notes start it
+    glide: int = 0  # a new pitch goes 1/2**glide of the way that is left in each tick
 
     @property
     def is_drum(self) -> bool:
@@ -280,7 +287,7 @@ def _parse_filter(name: str, words: Sequence[str]) -> Filter:
     options: dict[str, list[str]] = {"cutoff": []}
     target = options["cutoff"]
     for word in words[1:]:
-        if word in ("res", "voices", "mute3"):
+        if word in ("res", "voices", "mute3", "fm"):
             target = options[word] = []
         else:
             target.append(word)
@@ -294,9 +301,17 @@ def _parse_filter(name: str, words: Sequence[str]) -> Filter:
         raise ValueError("`voices` needs some of 1 2 3")
     if options.get("mute3"):
         raise ValueError("`mute3` takes no value")
+    fm = options.get("fm", ["0"])
+    if (
+        len(fm) != 1
+        or not re.fullmatch(r"[0-9a-f]{1,2}", fm[0])
+        or ("fm" in options) != (int(fm[0], 16) > 0)
+    ):
+        raise ValueError("`fm` needs its depth, 1 to ff: how far voice 3 moves the cutoff")
     mode = sum(_MODES[word] for word in set(modes)) | (0x80 if "mute3" in options else 0)
     cutoff = _table("cutoff", options["cutoff"], 0x7FF)
-    return Filter(name, mode, cutoff, int(res[0], 16), sum(1 << int(v) - 1 for v in set(voices)))
+    bits = sum(1 << int(v) - 1 for v in set(voices))
+    return Filter(name, mode, cutoff, int(res[0], 16), bits, int(fm[0], 16))
 
 
 def _parse_instrument(
@@ -388,7 +403,10 @@ def _parse_instrument(
         if vibrato[0] < 2:
             raise ValueError("a vibrato swing takes 2 ticks or more")
     restart = int(options.get("hr", ["3"])[0])
-    return Instrument(name, control, ad, sr, width, pitch, vibrato, restart, chosen)
+    glide = options.get("glide", ["0"])[0]
+    if "glide" in options and not re.fullmatch("[1-7]", glide):
+        raise ValueError("`glide` goes from 1, fast, to 7, slow")
+    return Instrument(name, control, ad, sr, width, pitch, vibrato, restart, chosen, int(glide))
 
 
 # 2. The tune ----------------------------------------------------------------------------------
@@ -569,7 +587,13 @@ class Tune:
         }
 
     def registers(self, ring: int = 25) -> np.ndarray:
-        """All 25 registers of every tick. `ring` ticks follow, in which the last notes fade."""
+        """All 25 registers of every tick. `ring` ticks follow, in which the last notes fade.
+
+        While a filter with `fm` plays, $D416 is its value with voice 3 at its lowest."""
+        return self._registers(ring)[0]
+
+    def _registers(self, ring: int = 25) -> tuple[np.ndarray, np.ndarray]:
+        """The registers, and the depth of `fm` in each tick."""
         end = self.at(len(self.bars) * self.rows_per_bar) + 1
         table = np.zeros((end + ring, 25), np.int64)
         for n, bar in enumerate(self.bars):  # from the first whole tick in the bar
@@ -580,6 +604,7 @@ class Tune:
         for voice in range(3):
             mine = [span for span in spans if span[2].voice == voice]
             nexts = [start for start, _, _ in mine][1:] + [end + ring]
+            was = 0  # frequency of the tick before, without vibrato
             part = table[:, 7 * voice : 7 * voice + 7]
             for (start, stop, note), following in zip(mine, nexts, strict=False):
                 s, length = note.instrument, stop - start
@@ -596,8 +621,10 @@ class Tune:
                 pitch, target, slide = note.pitch << 16, note.pitch << 16, 0
                 swing = 0  # of the vibrato, in steps of the frequency register
                 made = None
+                left = 0  # of a glide, in steps of the frequency register
                 for j in range(length):
                     clocks[voice] += j > 0
+                    jumps = j in moves and j not in slides and pitch != moves[j] << 16
                     if j in moves:
                         target, slide = moves[j] << 16, slides.get(j, 0)
                         pitch = pitch if j in slides else target
@@ -606,6 +633,14 @@ class Tune:
                         if pitch >= target if slide > 0 else pitch <= target:
                             pitch = target
                     q, step = s.frequency(pitch >> 8, j)
+                    if s.glide and was and (j == 0 or jumps):
+                        left = max(-0x8000, min(0x7FFF, q - was))
+                    if j == 0:
+                        q = was if left else q
+                    elif left:
+                        left -= left >> s.glide or 1
+                        q -= left
+                    was = q = q & 0xFFFF
                     if s.vibrato and j > s.vibrato[2]:
                         full, shift, growth = s.swing
                         grown = min(full * 256, (j - s.vibrato[2]) * growth) >> 8
@@ -625,8 +660,7 @@ class Tune:
                     part[start + j] = q & 255, q >> 8, w & 255, w >> 8, control, ad, sr
                 part[stop:following] = part[stop - 1]
                 part[stop:following, 4] &= 0xFE
-        self._filter(table)
-        return table
+        return table, self._filter(table)
 
     @property
     def first_filtered(self) -> int:
@@ -634,8 +668,8 @@ class Tune:
         first = {note.voice: note for note in reversed(self.notes)}
         return sum(1 << voice for voice, note in first.items() if note.instrument.filter)
 
-    def _filter(self, table: np.ndarray) -> None:
-        """The filter registers of every tick.
+    def _filter(self, table: np.ndarray) -> np.ndarray:
+        """Write the filter registers of every tick, and return the depth of `fm`.
 
         A filter in the fourth column decides alone. Otherwise the newest note with a filter
         moves the cutoff, and each voice is filtered if its last note has a filter."""
@@ -650,8 +684,9 @@ class Tune:
             for note in notes
             if note.instrument.filter
         ]
+        depth = np.zeros(len(table), np.int64)
         if not firsts:
-            return
+            return depth
         # type, resonance and voices before the first note: a change of them can click
         now = min(reversed(firsts), key=lambda item: item[:2])[2]
         began, voices, alone = None, self.first_filtered, False
@@ -666,20 +701,24 @@ class Tune:
                 now, began, alone = plays[f], f, True
             cutoff = now.cutoff[0 if began is None else f - began]
             table[f, 21:24] = (
-                cutoff & 7,
-                cutoff >> 3,
+                0 if now.fm else cutoff & 7,
+                now.upper(cutoff),
                 now.res << 4 | (now.voices if alone else voices),
             )
             table[f, 24] |= now.mode
+            depth[f] = now.fm
+        return depth
 
     def log(self, first: int = 1, last: int | None = None) -> Log:
         """Register writes of bars `first` to `last`, for everything in `peek6510.sound`."""
         bars, last = len(self.bars), last or len(self.bars)
         if not 1 <= first <= last <= bars:
             raise ValueError(f"the tune has bars 1 to {bars}")
-        table = self.registers()
+        table, depth = self._registers()
         stop = len(table) if last == bars else self.at(last * self.rows_per_bar)
-        return to_log(table[self.at((first - 1) * self.rows_per_bar) : stop], self.tick)
+        part = slice(self.at((first - 1) * self.rows_per_bar), stop)
+        log = to_log(table[part], self.tick)
+        return _fm(log, table[part], depth[part], self.tick) if depth[part].any() else log
 
     def render(self, first: int = 1, last: int | None = None, chip: int = 6581) -> np.ndarray:
         """Samples of bars `first` to `last`, as from `sound.render`."""
@@ -746,6 +785,36 @@ def to_log(registers: np.ndarray, tick: int = FRAME) -> Log:
                 log.append((f * tick + delay, reg, value))
                 last[reg] = value
     return log
+
+
+def _fm(log: Log, registers: np.ndarray, depth: np.ndarray, tick: int) -> Log:
+    """The log with the fast cutoff of the ticks in which `fm` is on."""
+    begin = np.arange(len(registers)) * tick + 1200  # when the values of a tick reach voice 3
+    speed = registers[:, 14] | registers[:, 15] << 8
+    phase, phases = 0, []  # of its oscillator, at `begin`
+    for step, control in zip(speed.tolist(), registers[:, 18].tolist(), strict=True):
+        phase = 0 if control & 8 else phase
+        phases.append(phase)
+        phase = 0 if control & 8 else (phase + step * tick) % (1 << 24)
+    on = np.flatnonzero(depth)
+    time = np.arange(on[0] * tick, (on[-1] + 1) * tick, FM_PERIOD)
+    time = time[depth[time // tick] > 0]
+    at = np.maximum(0, (time - 1200) // tick)
+    control = registers[at, 18]
+    now = np.array(phases)[at] + np.where(control & 8, 0, speed[at] * (time - begin[at]))
+    now %= 1 << 24
+    tri = np.where(now >> 23, ~(now >> 15), now >> 15) & 0xFF
+    width = registers[at, 16] | registers[at, 17] << 8
+    out = np.full(len(time), 0xFF)  # combined waves: about the bits that all of them have
+    for bit, wave in ((0x10, tri), (0x20, now >> 16), (0x40, (now >> 12 >= width) * 0xFF)):
+        out &= np.where(control & bit, wave, 0xFF)
+    out = np.where(control & 0x70, out, 0)
+    values = registers[time // tick, 22] + (out * depth[time // tick] >> 8)
+    fast = [(int(c), 22, int(v)) for c, v in zip(time, values, strict=True)]
+    slow = [w for w in log if w[1] != 22 or not depth[w[0] // tick]]
+    off = np.flatnonzero((depth[1:] == 0) & (depth[:-1] > 0)) + 1  # back to the plain cutoff
+    slow += [(int(f) * tick + 1722, 22, int(registers[f, 22])) for f in off]
+    return sorted({*slow, *fast})
 
 
 def load(path: str | Path) -> Tune:

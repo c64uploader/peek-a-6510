@@ -352,7 +352,7 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
     [
         ("northern-water", "5cc5927e0931"),
         ("slow-waltz", "5b95a47f04bf"),
-        ("clockwork", "21f040def002"),
+        ("clockwork", "2d1fc40d6c9c"),
     ],
 )
 def test_examples_keep_their_registers(name: str, digest: str) -> None:
@@ -536,3 +536,52 @@ def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch)
         review.review(t, 1, 2)
     assert time.monotonic() - begin < 10
     assert len(started) == 4 and all(p.wait(5) is not None for p in started)
+
+
+def fast_cutoff(wave: str, note: str = "C3") -> list[tuple[int, int]]:
+    """Samples of `fm` in bar 1; bar 2 has a plain filter."""
+    t = tune.parse(f"""tempo 4
+bar 16
+filter grain low 190 fm 70
+filter plain low 400
+ins a {wave} adsr 00 f0
+| . | . | @a {note}:16 | grain:16
+| . | . | > | plain:16""")
+    end = t.at(16) * t.tick
+    log = t.log()
+    after = [(cycle, value) for cycle, reg, value in log if reg == 22 and cycle >= end]
+    assert [value for _, value in after] == [0x80]
+    assert not [w for w in t.log(2, 2) if w[1] == 22 and w[2] != 0x80]
+    return [(cycle, value) for cycle, reg, value in t.log(1, 1) if reg == 22]
+
+
+@pytest.mark.parametrize("wave", ["tri", "saw", "pulse 800"])
+def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
+    samples = fast_cutoff(wave)
+    assert {b - a for (a, _), (b, _) in zip(samples, samples[1:], strict=False)} == {160}
+    values = [value for _, value in samples[20:]]  # voice 3 has its pitch from here
+    assert min(values) in (0x32, 0x33) and max(values) in (0x32 + 0x6E, 0x32 + 0x6F)
+    steps = [b - a for a, b in zip(values, values[1:], strict=False)]
+    period = tune.sound.PAL / 160 / 130.8  # samples in a wave of C3
+    if wave == "tri":  # up and down at the same speed
+        assert max(map(abs, steps)) <= 6
+    elif wave == "saw":  # up, and one fall in each wave
+        falls = sum(step < 0 for step in steps)
+        assert falls == pytest.approx(len(steps) / period, abs=1.5)
+    else:
+        assert len(set(values)) == 2
+
+
+@pytest.mark.parametrize(
+    "line, message",
+    [
+        ("ins a saw adsr 09 a8 glide 0", "`glide` goes from 1"),
+        ("ins a saw adsr 09 a8 glide 8", "`glide` goes from 1"),
+        ("filter a low 400 fm 0", "`fm` needs its depth"),
+        ("filter a low 400 fm 100", "`fm` needs its depth"),
+        ("filter a low 400 fm", "`fm` needs its depth"),
+    ],
+)
+def test_wrong_glide_and_fm(line: str, message: str) -> None:
+    with pytest.raises(tune.TuneError, match=message):
+        tune.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")

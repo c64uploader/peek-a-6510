@@ -42,6 +42,10 @@ STUB = """
     sta $dc0d
     lda #$11
     sta $dc0e
+.if FM
+    lda #$0b                    ; screen off: its bad lines would delay the samples
+    sta $d011
+.endif
     cli
     jmp *
 irq:
@@ -121,6 +125,8 @@ def data(tune: Tune) -> str:
         '.segment "RODATA"',
         "tune_data:",
         f"FILTERS = {len(filters)}",
+        f"FM = {len({item.fm for item in filters if item.fm})}",
+        f"GLIDES = {int(any(ins.glide for ins in used))}",
         f"FILTER_COLUMN = {int(bool(tune.plays))}",
         *_instruments(used, filters),
         *(_filters(tune, filters) if filters else []),
@@ -346,6 +352,13 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
     out += _bytes("fi_res", [item.res << 4 for item in filters])
     out += _bytes("fi_voices", [item.voices for item in filters])
     out += _bytes("fi_cutoff", starts)
+    if depths := sorted({item.fm for item in filters if item.fm}):
+        if len(depths) > 4:
+            raise ValueError("the player takes 4 different depths of `fm`")
+        out += _bytes("fm_depths", depths)
+        out += _bytes("fi_limit", [255 - item.fm for item in filters])
+        pages = [f">FM_TABLES + {depths.index(i.fm)}" if i.fm else "0" for i in filters]
+        out += ["fi_fm:"] + [f"    .byte {page}" for page in pages]
     return out + _rows("ft", table)
 
 
@@ -371,6 +384,8 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
 
         if filters:
             put("filter", filters.index(ins.filter) + 1 if ins.filter else 0)
+        if any(other.glide for other in used):
+            put("glide", ins.glide)
         put("ad", ins.ad)
         put("sr", ins.sr)
         put("restart", ins.hard_restart)

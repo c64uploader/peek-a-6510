@@ -9,7 +9,9 @@
 ; The rules are those of Tune.registers in tune.py: change both together.
 ;
 ; Zero page: 17 bytes at TUNE_ZP. The program must leave them alone.
-; TUNE_SQUARES: 2 KB of RAM, from the start of a page.
+; TUNE_SQUARES: 2 KB of RAM, from the start of a page. A tune with `fm` in a filter
+; needs 256 bytes more for each depth, timer A of CIA 2, and the NMI: `tune_nmi`
+; goes into $0318. Without the KERNAL, put it into $fffa yourself.
 ; ============================================================================
 .ifndef TUNE_ZP
 TUNE_ZP = $02
@@ -22,6 +24,8 @@ sq_lo   = TUNE_SQUARES          ; f(n) = n * n / 4, for n = 0 to 511
 sq_hi   = TUNE_SQUARES + $200
 df_lo   = TUNE_SQUARES + $400   ; f(n - 255)
 df_hi   = TUNE_SQUARES + $600
+FM_TABLES = TUNE_SQUARES + $800
+FM_PERIOD = 160                 ; cycles between two samples, about 6160 Hz
 
 ptr     = TUNE_ZP               ; 2 bytes
 mlo     = TUNE_ZP + 2
@@ -136,6 +140,18 @@ f_lo:   .res 1
 f_hi:   .res 1
 sh_cut: .res 1                  ; $D415
 .endif
+.if FM
+f_fm:   .res 1                  ; table of the filter's depth, upper byte; 0: no `fm`
+f_limit: .res 1                 ; highest centre that leaves room for it
+fm_on:  .res 1                  ; what the interrupt does now, as in f_fm
+fm_centre: .res 1
+.endif
+.if GLIDES
+g_by:   .res 3                  ; glide of the instrument
+g_lo:   .res 3                  ; what is left of the way, signed
+g_hi:   .res 3
+g_new:  .res 3                  ; a tie starts a glide
+.endif
 .if TEMPOS > 1
 s_tempo: .res STREAMS
 .endif
@@ -182,10 +198,37 @@ tune_play:
     sta $d406+7*V
 .endrepeat
 .if FILTERS
+.if FM
+    lda f_fm
+    cmp fm_on
+    beq :+
+    jsr fm_switch
+:   lda f_fm
+    beq @plain
+    sta ptr+1
+    lda f_hi
+    cmp f_limit
+    bcc :+
+    lda f_limit
+:   sta fm_centre
+    lda #0
+    sta $d415
+    sta ptr
+    ldy $d41b
+    clc
+    lda (ptr),y
+    adc fm_centre
+    sta $d416
+    jmp @cutoff_done
+@plain:
+.endif
     lda sh_cut
     sta $d415
     lda f_hi
     sta $d416
+.if FM
+@cutoff_done:
+.endif
     lda f_res
     ora f_route
     sta $d417
@@ -231,8 +274,57 @@ prepare:
     jmp read_event
 :   jmp read_time
 
+.if FM
+; ============================================================================
+; The output of voice 3 moves the cutoff, FM_PERIOD cycles from sample to sample
+; ============================================================================
+tune_nmi:
+    pha
+    txa
+    pha
+    bit $dd0d
+    ldx $d41b
+    clc
+fm_table = * + 1
+    lda FM_TABLES,x
+    adc fm_centre
+    sta $d416
+    pla
+    tax
+    pla
+    rti
+
+fm_switch:                      ; to table A, or off with 0
+    sta fm_on
+    tay
+    lda #$7f
+    sta $dd0d
+    bit $dd0d
+    tya
+    beq @off
+    sta fm_table+1              ; tune_play sets fm_centre before the first sample
+    lda #<(FM_PERIOD - 1)
+    sta $dd04
+    lda #>(FM_PERIOD - 1)
+    sta $dd05
+    lda #$81
+    sta $dd0d
+    lda #$11
+@off:
+    sta $dd0e
+    rts
+.endif
+
 ; ============================================================================
 tune_init:
+.if FM
+    lda #0
+    jsr fm_switch
+    lda #<tune_nmi
+    sta $0318
+    lda #>tune_nmi
+    sta $0319
+.endif
     ldx #0
     txa
 @clear:
@@ -310,6 +402,32 @@ tune_init:
     sta m_dl+1
     lda #>df_hi
     sta m_dh+1
+
+.if FM                          ; for each depth: n * depth / 256
+    ldx #FM - 1
+@depth:
+    clc
+    txa
+    adc #>FM_TABLES
+    sta ptr+1
+    ldy #0
+    sty ptr
+    sty frac
+    sty tmp
+@entry:
+    lda tmp
+    sta (ptr),y
+    clc
+    lda frac
+    adc fm_depths,x
+    sta frac
+    bcc :+
+    inc tmp
+:   iny
+    bne @entry
+    dex
+    bpl @depth
+.endif
 
     ldx #<INSTRUMENTS           ; 0 means 256
 @width:
@@ -410,6 +528,14 @@ voice:
     sta s_part,x
     sta s_fine,x
 .endif
+.if GLIDES
+    lda n_pitch,x               ; the same: a held note, cut by player.py
+    cmp pitch,x
+    beq :+
+    lda g_by,x
+    sta g_new,x
+:
+.endif
     lda n_pitch,x
     sta pitch,x
     lda #1
@@ -438,6 +564,29 @@ voice:
     lda n_ins,x
     sta ins,x
     tay
+.if GLIDES
+    lda i_glide,y
+    sta g_by,x
+    beq @from_here
+    lda base_lo,x
+    ora base_hi,x
+    beq @from_here              ; the voice had no frequency yet
+    jsr glide_left
+    lda base_lo,x               ; still where it was
+    sta sh_flo,x
+    lda base_hi,x
+    sta sh_fhi,x
+    jmp @glides
+@from_here:
+    lda #0
+    sta g_lo,x
+    sta g_hi,x
+    lda n_flo,x
+    sta base_lo,x
+    lda n_fhi,x
+    sta base_hi,x
+@glides:
+.endif
     lda i_ad,y
     sta sh_ad,x
     lda i_sr,y
@@ -466,10 +615,12 @@ voice:
 @vibrato:
     lda i_after,y
     sta delay,x
+.if !GLIDES
     lda n_flo,x
     sta base_lo,x
     lda n_fhi,x
     sta base_hi,x
+.endif
     lda n_slo,x
     sta step_lo,x
     lda n_shi,x
@@ -673,11 +824,19 @@ later:
     sta moved,x
 @vibrato:
     lda moved,x
+.if GLIDES
+    ora g_lo,x
+    ora g_hi,x
+.endif
     beq :+
     jsr frequency
 :   lda c_left,x
     ora p_left,x
     ora unset,x
+.if GLIDES
+    ora g_lo,x
+    ora g_hi,x
+.endif
 .if SLIDES
     ora s_on,x
 .endif
@@ -964,6 +1123,52 @@ frequency:
     sta step_lo,x
     lda ptr+1
     sta step_hi,x
+.if GLIDES
+    lda g_new,x
+    beq :+
+    lda #0
+    sta g_new,x
+    lda base_lo,x
+    ora base_hi,x
+    beq :+
+    lda fq
+    sta n_flo,x                 ; the event of a tie does not use it
+    lda fq+1
+    sta n_fhi,x
+    jsr glide_left
+:   lda g_lo,x
+    ora g_hi,x
+    beq @arrived
+    lda g_lo,x
+    sta mlo
+    ldy g_by,x
+    lda g_hi,x
+@shift:
+    cmp #$80                    ; keeps the sign
+    ror
+    ror mlo
+    dey
+    bne @shift
+    sta mhi
+    ora mlo
+    bne :+
+    inc mlo                     ; so that a rising glide arrives
+:   sec
+    lda g_lo,x
+    sbc mlo
+    sta g_lo,x
+    lda g_hi,x
+    sbc mhi
+    sta g_hi,x
+    sec
+    lda fq
+    sbc g_lo,x
+    sta fq
+    lda fq+1
+    sbc g_hi,x
+    sta fq+1
+@arrived:
+.endif
     lda fq
     sta base_lo,x
     sta sh_flo,x
@@ -971,6 +1176,33 @@ frequency:
     sta base_hi,x
     sta sh_fhi,x
     rts
+
+.if GLIDES
+; The way of voice X from its frequency to n_flo and n_fhi, -$8000 to $7fff. Keeps Y.
+glide_left:
+    sec
+    lda n_flo,x
+    sbc base_lo,x
+    sta g_lo,x
+    lda n_fhi,x
+    sbc base_hi,x
+    sta g_hi,x
+    bcc @down
+    bpl @fits
+    lda #$ff
+    sta g_lo,x
+    lda #$7f
+    bne @clip
+@down:
+    bmi @fits
+    lda #0
+    sta g_lo,x
+    lda #$80
+@clip:
+    sta g_hi,x
+@fits:
+    rts
+.endif
 
 ; Note tmp with row Y of the pitch table: frequency in fq, step to the next
 ; semitone in ptr. A is not 0 if the row is a fixed frequency.
@@ -1402,6 +1634,12 @@ filter:
     sta f_new
     dey
 filter_start:                   ; filter Y
+.if FM
+    lda fi_fm,y
+    sta f_fm
+    lda fi_limit,y
+    sta f_limit
+.endif
     lda fi_mode,y
     sta f_mode
     lda fi_res,y
