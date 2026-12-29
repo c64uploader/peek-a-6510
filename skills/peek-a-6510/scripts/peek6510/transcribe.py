@@ -34,6 +34,7 @@ class _Hit:
     rows: int = 0
     base: int = 60
     ties: list[tuple[int, int]] = field(default_factory=list)
+    slides: dict[int, int] = field(default_factory=dict)  # row of a tie -> rows of its slide
     instrument: str = ""
 
 
@@ -100,7 +101,7 @@ def read(
         warnings.append(f"{lost} notes shorter than a row are left out")
     pitches = [_pitch(states, voice) for voice in range(3)]
     for hit in hits:
-        _melody(hit, pitches[hit.voice], states, tempo, first)
+        _melody(hit, pitches[hit.voice], states, tempo, first, bar)
     instruments = _instruments(hits, states, pitches)
     instruments = _filters(hits, states, _split(hits, states, instruments))
     if any(states[hit.start, 7 * hit.voice + 4] & 6 for hit in hits):
@@ -219,7 +220,9 @@ def _row(tick: int, tempo: float, first: float) -> int:
     return round((tick - first) / tempo)
 
 
-def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, tempo: float, first: float) -> None:
+def _melody(
+    hit: _Hit, pitch: np.ndarray, states: np.ndarray, tempo: float, first: float, bar: int
+) -> None:
     """The written pitch of a note, and later pitches without an attack."""
     line = pitch[hit.start : hit.off]
     tone = states[hit.start : hit.off, 7 * hit.voice + 4] & 0x80 == 0
@@ -227,6 +230,7 @@ def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, tempo: float, firs
         hit.base = 60  # a drum; its instrument has fixed frequencies
         return
     steady: list[tuple[int, int]] = []
+    ends: list[int] = []  # the row after each of them
     for n in range(hit.rows):
         a, b = (round(first + (hit.row + n + k) * tempo) - hit.start for k in (0, 1))
         part = line[max(a, 0) : b][tone[max(a, 0) : b]]
@@ -234,13 +238,22 @@ def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, tempo: float, firs
             value = round(float(np.median(part)))
             if not steady or steady[-1][1] != value:
                 steady.append((n, value))
+                ends.append(n)
+            ends[-1] = n + 1
     counts = Counter(np.round(line[tone]).astype(int).tolist())
     common = max(counts.values())
     hit.base = min(value for value, n in counts.items() if n >= 0.7 * common)
     moving = len(steady) > 1 and len({value for _, value in steady}) > 1
     if moving and len(steady) <= max(2, hit.rows // 2) and steady[0][0] == 0:
         hit.base = steady[0][1]
-        hit.ties = steady[1:]
+        for (_, before), left, (n, value) in zip(steady, ends, steady[1:], strict=False):
+            a, b = (round(first + (hit.row + k) * tempo) - hit.start for k in (left, n))
+            way = np.diff(line[max(a, 0) : b]) * (1 if value > before else -1)
+            inside = (hit.row + left) // bar == (hit.row + n - 1) // bar
+            if n > left and inside and len(way) > 1 and way.min() > -0.1 and way.max() < 3:
+                hit.slides[left] = n - left
+                n = left
+            hit.ties.append((n, value))
 
 
 # 2. Instruments -------------------------------------------------------------------------------
@@ -456,6 +469,11 @@ def _bend(group: list[_Hit], pitches: list[np.ndarray], states: np.ndarray) -> l
         if hit.ties:
             share = hit.ties[0][0] / max(1, hit.rows)
             stop = min(stop, hit.start + max(1, int(share * (hit.stop - hit.start))))
+            if hit.ties[0][0] in hit.slides:  # it can begin some ticks before its row
+                line = pitches[hit.voice]
+                first = max(hit.start + 1, stop - (hit.stop - hit.start) // hit.rows)
+                while stop > first and line[stop - 1] != line[stop - 2]:
+                    stop -= 1
         r = 7 * hit.voice
         line = pitches[hit.voice][hit.start : stop] - hit.base
         line = np.where(np.abs(line) < 0.1, 0, line)  # a slightly different frequency table
@@ -713,8 +731,11 @@ def _cell_events(hits: list[_Hit], voice: int, bar: int, n: int) -> list[tuple[s
             if hit.row + x < a:
                 out.append(("", f">:{stop - start}"))
             else:
-                tie = "~" if x else ""
-                out.append((hit.instrument, f"{tie}{tune.note_name(pitch)}:{stop - start}"))
+                tie = ("/" if x in hit.slides else "~") if x else ""
+                size = min(stop - start, hit.slides.get(x, stop - start))
+                out.append((hit.instrument, f"{tie}{tune.note_name(pitch)}:{size}"))
+                if size < stop - start:
+                    out.append(("", f">:{stop - start - size}"))
             row = stop
     if row < b:
         out.append(("", f".{b - row}"))

@@ -68,6 +68,7 @@ Use these words, in the text, the code and when you talk to the user:
 | **Tempo** (or speed) | Ticks per row. `tempo 5` at one tick per frame on PAL: 1/10 s per row. The same music at 2x needs `tempo 10`. With a fraction, rows differ by one tick: `tempo 3.25` has rows of 3 and of 4 ticks |
 | **Instrument** | The sound of a note: waveform, ADSR, pulse width and pitch, tick by tick |
 | **Tied note** | A new pitch without a new attack (legato) |
+| **Slide** | A tied note that moves to its pitch step by step (portamento, glide) |
 | **Section** | Some bars of all three voices. Not a tracker pattern, which belongs to one voice |
 | **Arpeggio pattern** (`arp`) | The notes of a chord by number, played one after another with a rhythm. Each is a note of its own, with an attack |
 | **Table arpeggio** | The classic SID chord effect: one note whose pitch jumps between the notes of a chord every tick or few. Part of an instrument (`pitch +0 +4 +7 +0 +4 +7`). With `loop` it goes on until the note ends: `pitch loop +0 +4 +7` |
@@ -108,6 +109,7 @@ v8 | D5:4 .4 | up Dm | D2:8
 |---|---|
 | `Eb4:2` | pitch and length. C4 is middle C, A4 is 440 Hz |
 | `~F4:2` | tied note: new pitch without a new attack |
+| `/G4:8` | slide: from the note before to G4 without a new attack, evenly over all 8. It arrives at the end, so `C4:4 /G4:2 >:6` then holds G4 |
 | `.2`, `>:2` | rest; hold the note before |
 | `:2 C4 D4 E4` | one length for all notes after it in this bar |
 | `.` or `>` alone | a silent bar; hold through the bar |
@@ -116,6 +118,7 @@ v8 | D5:4 .4 | up Dm | D2:8
 | `A:` | start a section |
 | `B = A`, `B = A 3-6 v-2` | copy a section, or some of its bars, louder or softer. Bars that follow are added to it |
 | `B.2 \| ... \| = \| =` | replace a bar of a section; `=` keeps that voice |
+| `tempo 4` | on a line between two bars: the tempo from the next bar on. A copy keeps the changes inside it, and what follows goes on in the last tempo |
 | `tick 9828` | cycles between two ticks, for multispeed tunes. Default: 19656, one tick per PAL frame |
 
 ### Instruments
@@ -141,7 +144,7 @@ v8 | D5:4 .4 | up Dm | D2:8
 | `pitch +12>+0*8`, `pitch =4400>=0800*12` | a fall in 8 ticks to the note; a drum that falls to `$0800` |
 | `pulse loop 200>a00*100 a00>200*100` | a slow wobble, 200 ticks long |
 
-`A>B*12` starts at A and reaches B after 12 ticks, where the next value takes over. So give the next ramp the same B, and there is no step between them. At the end of a table B stays. A tied note does not start the tables again.
+`A>B*12` starts at A and reaches B after 12 ticks, where the next value takes over. So give the next ramp the same B, and there is no step between them. At the end of a table B stays. A tied note or a slide does not start the tables again.
 
 ### Filter
 
@@ -156,12 +159,10 @@ ins bass saw adsr 0a a8 filter wah
 
 The SID has one filter for all voices. Its type is `low`, `band`, `high` or a sum such as `low+high`. The cutoff goes from `000` to `7ff`, with loops and ramps; `res` from `0` to `f`. `mute3` silences voice 3.
 
-- **In an instrument:** its notes are filtered and start the cutoff again. The newest note of all voices moves it, voice 1 if two start together. A tied note does not.
+- **In an instrument:** its notes are filtered and start the cutoff again. The newest note of all voices moves it, voice 1 if two start together. A tied note or a slide does not.
 - **In the fourth column,** which can be left out: `NAME:8`, `.8`, `>:8`, as in a voice. It alone decides the cutoff, and which `voices` are filtered (default: all).
 - **Clicks:** on a 6581 a voice jumps when it goes into the filter or out of it. If its first note has a filter, that happens before the music. In the middle of a tune do it while something loud plays.
 - The default 6581 lets nothing through below about `020`, an 8580 still does: check both.
-
-**Not in the language yet:** tempo changes inside a tune, and slides from one note to the next.
 
 ## 4. Read a tune
 
@@ -177,10 +178,12 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 | `filter` | the same voices, and the cutoff within `$40`. Low if the filter moves on its own: that is not read |
 | `pulse width` | within `$80`. Can be low for a sweep that goes on from note to note: it moves the same way, but not in phase |
 
-In 120 random tunes, 45 s of each, half had 100% of the note starts, waveforms and pulse widths right, 99% of the envelopes, and 94% of the pitch or more. The mean of the pitch is lower, 90%: slides from note to note are not read yet.
+In 120 random tunes, 45 s of each, half had 100% of the note starts, waveforms and pulse widths right, 99% of the envelopes, and 94% of the pitch or more. The mean of the pitch is lower, 90%.
+
+- Slides are read if the pitch is steady before and after them, and they stay in one bar. A quick one can come back as a tied note.
 
 - Bar lines are a guess: 32 or 16 rows from the first note. Pass `bar=24` for a waltz.
-- A warning about the beat means that the tempo varies. Read a shorter part.
+- Tempo changes are not found: a warning about the beat means that the tempo varies. Read a shorter part.
 - To read a part of a VICE log, pass `sound.read_log(path, start, end)`. If the program does not play once per PAL frame, also pass `tick=` with the cycles between two ticks.
 - Look around before you print the text. With `d = transcribe.read(...)`, `d.tune` gives the sections and instruments, `d.tune.show("A", "B")` two of them.
 - Someone else's tune stays someone else's. Study the text, but do not publish it or use its melodies.
@@ -241,7 +244,7 @@ irq:
 ```
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
-- **Memory:** the player has 2.5 KB, 2.8 KB if the tune uses the filter. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
-- **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70.
-- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave`, all `pitch` and all cutoff tables each, 96 filters, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 volume changes. `save` says which one a tune breaks.
+- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter and 0.2 KB more for slides. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
+- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave`, all `pitch` and all cutoff tables each, 96 filters, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 bars that change the volume or the tempo. `save` says which one a tune breaks.
 - **End:** the last notes fade, then it stays silent. `tune_init` starts it again.

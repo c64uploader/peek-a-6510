@@ -240,6 +240,76 @@ def test_a_tied_note_changes_pitch_without_an_attack() -> None:
     assert table[19, 1] == 0x1D and table[20, 1] == 0x3A
 
 
+def semitones(t: tune.Tune, voice: int = 0) -> Any:
+    """Pitch of a voice in each tick, from its frequency registers."""
+    table = t.registers(ring=0)[:, 7 * voice : 7 * voice + 2] @ [1, 256]
+    return 69 + 12 * np.log2(table[:-1] * sound.PAL / 2**24 / 440)
+
+
+def test_a_slide_is_even_and_arrives_in_its_last_tick() -> None:
+    line = semitones(make("| @b C4:8 | . | .\n| /G4:8 | . | ."))
+    assert np.abs(line[:40] - 60).max() < 0.05
+    steps = np.diff(line[39:80])
+    assert np.abs(steps - 7 / 40).max() < 0.03
+    assert abs(line[79] - 67) < 0.02 and line[78] < 66.9
+    down = semitones(make("| @b C4:2 /G3:2 >:2 /C4:2 | . | ."))
+    assert abs(down[19] - 55) < 0.02 and np.ptp(down[19:30]) < 0.001
+    assert abs(down[39] - 60) < 0.02
+
+
+def test_a_slide_starts_from_the_note_before() -> None:
+    t = make("| @b C4:2 ~E4:2 /G4:4 | . | .")
+    assert (t.registers(ring=0)[:37, 4] == 0x11).all()  # no attack
+    line = semitones(t)
+    assert abs(line[19] - 64) < 0.02 and abs(line[20] - 64 - 3 / 20) < 0.03
+    assert "no note to hold on to" in problems("| @b .8 | . | .\n| /G4:8 | . | .")
+    assert "no note to hold on to" in problems("| @b C4:4 .2 /G4:2 | . | .")
+    for word in ("~/G4", "/~G4", "//G4"):
+        assert "cannot read the note" in problems(f"| @b C4:4 {word}:4 | . | .")
+
+
+def test_the_tempo_changes_at_a_bar() -> None:
+    t = make("| @b C4:8 | . | .\ntempo 4\n| D4:4 E4:4 | . | .\ntempo 2.5\n| C4:8 | . | .")
+    assert [t.at(row) for row in (0, 8, 12, 16, 24)] == [0, 40, 56, 72, 92]
+    assert t.seconds == pytest.approx(92 * t.tick / sound.PAL)
+    assert [bar.tempo for bar in t.bars] == [5, 4, 2.5]
+    assert "tempo 5 4 2.5" in repr(t)
+    gates = t.registers(ring=0)[:, 4] & 1
+    assert [i for i in range(1, 92) if gates[i] > gates[i - 1]] == [40, 56, 72]
+    volumes = make("v9 | @b C4:8 | . | .\ntempo 4\nv5 | D4:8 | . | .").registers(ring=0)[:, 24]
+    assert set(volumes[:40]) == {9} and set(volumes[40:72]) == {5}
+
+
+def test_a_copy_keeps_its_tempo_changes() -> None:
+    bars = "| @b C4:8 | . | .\ntempo 4\n| D4:8 | . | ."
+    t = make(f"A:\n{bars}\nB = A\ntempo 6\nC = A")
+    assert [bar.tempo for bar in t.bars] == [5, 4, 4, 4, 6, 4]
+
+
+def test_mistakes_in_tempo_changes() -> None:
+    bar = "A:\n| @b C4:8 | . | .\n| @b C4:8 | . | .\n"
+    assert "has no bar after it" in problems(bar + "tempo 4")
+    assert "cannot change A.2" in problems(bar + "tempo 4\nA.2 | D4:8 | . | .")
+    assert "too small" in problems(bar + "tempo 0.5\n| D4:8 | . | .")
+    assert "must come before the music" in problems(bar + "bar 4\n| D4:4 | . | .")
+
+
+def test_a_slide_and_a_held_note_over_a_tempo_change() -> None:
+    t = make("| @b C4:4 /G4:4 | @b C3:8 | .\ntempo 3\n| /C4:8 | >:8 | .")
+    line = semitones(t)
+    assert abs(line[39] - 67) < 0.02 and abs(line[63] - 60) < 0.02
+    assert (t.registers(ring=0)[:60, 11] == 0x11).all()
+
+
+def test_some_bars_after_a_tempo_change() -> None:
+    pytest.importorskip("pyresidfp")
+    t = make("| @c C4:8 | . | .\ntempo 2\n| .8 | . | .\n| .8 | . | .\n| C4:8 | . | .")
+    assert t.log(4, 4)[-1][0] // t.tick < 16 + 40  # the bar and the rest of its release
+    # From tick 40; the first bar has the click of the volume register
+    got = review.review(t, 2, 4, every=1).loudness
+    assert got[3, 3][1] < got[4, 4][1] - 30
+
+
 def test_pulse_sweep_turns_and_goes_on_in_the_next_note() -> None:
     table = make("| @a C4:4 C4:4 | . | .").registers(ring=0)
     width = (table[:40, 2] | table[:40, 3] << 8).tolist()
@@ -287,6 +357,13 @@ def test_reading_finds_tied_notes_and_copies() -> None:
     reading = transcribe.read(t.log(), bar=8)
     assert "~B4:4" in reading.text
     assert "\nB = A\nC = A v-3\n" in reading.text
+
+
+def test_reading_finds_slides() -> None:
+    body = "| @a C4:4 /G4:2 >:2 | @b C3:8 | .\n| @a E4:1 E4:3 D4:4 | @b G3:8 | .\n"
+    reading = transcribe.read(make(body * 4).log(), bar=8)
+    assert " C4:4 /G4:2 >:2 |" in reading.text
+    assert reading.match["pitch"] == 100
 
 
 def test_reading_finds_loops_and_ramps() -> None:

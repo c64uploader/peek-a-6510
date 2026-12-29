@@ -151,15 +151,15 @@ class Instrument:
         full = round(depth * 256) >> shift
         return full, shift, -(-full * 256 // max(1, rise))
 
-    def frequency(self, note: int, j: int) -> tuple[int, int]:
+    def frequency(self, pitch: int, j: int) -> tuple[int, int]:
         """Frequency register in tick `j` of a note without vibrato, and how much higher the
-        next semitone is: 0 for a fixed frequency.
+        next semitone is: 0 for a fixed frequency. `pitch` counts 1/256 semitones.
 
         Only whole numbers and no division, so that player.s gets the same values."""
         value = self.pitch[j]
         if value >= FIXED:
             return value - FIXED, 0
-        semitone, part = divmod(note * 256 + value, 256)
+        semitone, part = divmod(pitch + value, 256)
         low = frequency(semitone)
         step = frequency(semitone + 1) - low
         return low + (step * part + 128 >> 8), step
@@ -368,6 +368,13 @@ class Note:
     pitch: int  # as in `midi`
     instrument: Instrument
     ties: list[tuple[int, int]] = field(default_factory=list)  # (rows after `row`, pitch)
+    slides: dict[int, int] = field(
+        default_factory=dict
+    )  # ties that slide: rows after `row`, length
+
+    @property
+    def end(self) -> int:
+        return self.row + self.rows
 
     def __repr__(self) -> str:
         name = f"@{self.instrument.name} {note_name(self.pitch)}:{self.rows}"
@@ -388,6 +395,12 @@ class Bar:
     label: str  # "Hymn.3": section and bar, as in the text
     volume: int
     line: int
+    tempo: float  # ticks per row
+
+    @property
+    def row_time(self) -> int:
+        """Ticks per row times 65536, as player.s counts them. Compare this, not `tempo`."""
+        return round(self.tempo * 65536)
 
 
 @dataclass(frozen=True, repr=False)
@@ -405,9 +418,15 @@ class Tune:
         places = ", ".join(f"{name} {n}" for name, n in self.sections.items())
         return (
             f"<Tune {self.seconds:.0f} s, {len(self.bars)} bars of {self.rows_per_bar} rows, "
-            f"tempo {self.tempo:g}; first bars: {places}; "
+            f"tempo {self._tempos}; first bars: {places}; "
             f"instruments: {' '.join(self.instruments)}>"
         )
+
+    @property
+    def _tempos(self) -> str:
+        out = [f"{self.bars[0].tempo:g}"]
+        out += [f"{self.bars[r // self.rows_per_bar].tempo:g}" for r in self.tempo_changes]
+        return " ".join(out[:6]) + (" ..." if len(out) > 6 else "")
 
     def show(self, *names: str) -> Text:
         """The lines of these sections, instruments, filters, chords or arpeggio patterns."""
@@ -466,14 +485,37 @@ class Tune:
         else:
             raise ValueError(f"{path}: use .tune, .wav, .sidlog, .prg, .sid or .inc")
 
-    @property
-    def ticks_per_row(self) -> int:
-        """The tempo times 65536, as player.s counts it."""
-        return round(self.tempo * 65536)
+    @cached_property
+    def _starts(self) -> list[int]:
+        """Start of each bar, and the end: ticks times 65536, as player.s counts them."""
+        out = [0]
+        for bar in self.bars:
+            out.append(out[-1] + self.rows_per_bar * bar.row_time)
+        return out
+
+    def _time(self, row: int) -> int:
+        n = min(row // self.rows_per_bar, len(self.bars) - 1)
+        rows = row - n * self.rows_per_bar
+        return self._starts[n] + rows * self.bars[n].row_time
+
+    @cached_property
+    def tempo_changes(self) -> list[int]:
+        """Rows with another tempo than before."""
+        pairs = enumerate(zip(self.bars, self.bars[1:], strict=False), 1)
+        return [n * self.rows_per_bar for n, (a, b) in pairs if a.row_time != b.row_time]
+
+    def slide_step(self, row: int, rows: int, start: int, end: int) -> int:
+        """What a slide adds in a tick, in 1/65536 semitones. It arrives in its last tick."""
+        time = self._time(row + rows) - self._time(row)
+        ticks = time >> 16
+        if time & 0xFFFF == 0 and any(b.row_time & 0xFFFF for b in self.bars):
+            ticks -= 1  # the rounding of `at` can take one
+        size = -(-(abs(end - start) << 16) // max(1, ticks))
+        return size if end >= start else -size
 
     def at(self, row: int) -> int:
         """First tick of a row, from the start of the tune: rounded, and a half to even."""
-        time = row * self.ticks_per_row + 0x8000
+        time = self._time(row) + 0x8000
         tick = time >> 16
         return tick - 1 if time & 0xFFFF == 0 and tick & 1 else tick
 
@@ -495,7 +537,7 @@ class Tune:
         end = self.at(len(self.bars) * self.rows_per_bar) + 1
         table = np.zeros((end + ring, 25), np.int64)
         for n, bar in enumerate(self.bars):  # from the first whole tick in the bar
-            table[-(-n * self.rows_per_bar * self.ticks_per_row >> 16) :, 24] = bar.volume
+            table[-(-self._starts[n] >> 16) :, 24] = bar.volume
         spans = [(self.at(note.row), self.at(note.row + note.rows), note) for note in self.notes]
         widths = _widths(spans)
         clocks = [0, 0, 0]  # vibrato clock of each voice; stands still on the first tick of notes
@@ -505,16 +547,29 @@ class Tune:
             part = table[:, 7 * voice : 7 * voice + 7]
             for (start, stop, note), following in zip(mine, nexts, strict=False):
                 s, length = note.instrument, stop - start
-                moves = [(0, note.pitch)] + [
-                    (self.at(note.row + rows) - start, pitch) for rows, pitch in note.ties
+                moves = {self.at(note.row + rows) - start: end for rows, end in note.ties}
+                slides = {
+                    self.at(row) - start: self.slide_step(row, rows, a, b)
+                    for row, rows, a, b in note_slides(note)
+                }
+                changes = [
+                    self.at(r) - start for r in self.tempo_changes if note.row < r < note.end
                 ]
-                restart = min(s.hard_restart, length - moves[-1][0])  # not before the last tie
+                # not before the last tie or change of the tempo
+                restart = min(s.hard_restart, length - max([0, *moves, *changes]))
+                pitch, target, slide = note.pitch << 16, note.pitch << 16, 0
                 swing = 0  # of the vibrato, in steps of the frequency register
                 made = None
                 for j in range(length):
                     clocks[voice] += j > 0
-                    pitch = next(p for at, p in reversed(moves) if at <= j)
-                    q, step = s.frequency(pitch, j)
+                    if j in moves:
+                        target, slide = moves[j] << 16, slides.get(j, 0)
+                        pitch = pitch if j in slides else target
+                    if pitch != target:
+                        pitch += slide
+                        if pitch >= target if slide > 0 else pitch <= target:
+                            pitch = target
+                    q, step = s.frequency(pitch >> 8, j)
                     if s.vibrato and j > s.vibrato[2]:
                         full, shift, growth = s.swing
                         grown = min(full * 256, (j - s.vibrato[2]) * growth) >> 8
@@ -596,6 +651,16 @@ class Tune:
         return sound.render(log, chip=chip, end=(log[-1][0] // self.tick + 1) * self.tick)
 
 
+def note_slides(note: Note) -> list[tuple[int, int, int, int]]:
+    """Row, rows, first and last pitch of the slides in a note."""
+    points = [(0, note.pitch), *note.ties]
+    return [
+        (note.row + at, note.slides[at], before, pitch)
+        for (_, before), (at, pitch) in zip(points, points[1:], strict=False)
+        if at in note.slides
+    ]
+
+
 def _widths(spans: Sequence[tuple[int, int, Note]]) -> dict[tuple[int, int], int]:
     """Pulse width by (tick, voice).
 
@@ -653,7 +718,9 @@ def load(path: str | Path) -> Tune:
 
 # 3. The text ----------------------------------------------------------------------------------
 
-Event = tuple[str, int, int, Instrument | Filter | None]  # note, tied, filter, > or .; pitch; rows
+Event = tuple[
+    str, int, int, Instrument | Filter | None
+]  # note, tied, slide, filter, > or .; pitch; rows
 Cell = list[Event]
 
 
@@ -663,6 +730,7 @@ class _Line:
     cells: list[Cell]
     label: str
     line: int
+    tempo: float | None = None  # a change before this bar
 
 
 _ZERO = Table(((0, 1, 0),))
@@ -680,6 +748,7 @@ class _Parser:
         self.sections: dict[str, list[_Line]] = {}
         self.section = ""
         self.volume = 15
+        self.change: float | None = None
         self.current: list[Instrument | None] = [None, None, None]
 
     def line(self, text: str, number: int) -> None:
@@ -688,12 +757,15 @@ class _Parser:
         if "|" in text:
             self.music(text, number)
         elif head in ("tempo", "bar", "unit", "tick") and len(words) == 2:
-            if self.sections:
+            if self.sections and head != "tempo":
                 raise ValueError(f"`{head}` must come before the music")
             value = float(words[1]) if head == "tempo" else int(words[1])
             if value < (2000 if head == "tick" else 1):  # the writes of a tick need 1724 cycles
                 raise ValueError(f"`{head}` is too small")
-            setattr(self, head, value)
+            if any(self.sections.values()):
+                self.change = float(value)  # for the next bar
+            else:
+                setattr(self, head, value)
         elif head == "ins" and len(words) > 2:
             name = self.new(words[1], self.instruments)
             self.instruments[name] = UNKNOWN  # so that a mistake here is reported only here
@@ -759,10 +831,16 @@ class _Parser:
             else:
                 raise ValueError(f"cannot read `{word}`; use `{name} = {source} 3-6 v-2`")
         self.sections[name] = [
-            _Line(max(0, min(15, x.volume + louder)), list(x.cells), f"{name}.{n}", number)
+            _Line(max(0, min(15, x.volume + louder)), list(x.cells), f"{name}.{n}", number, x.tempo)
             for n, x in enumerate(lines, 1)
         ]
+        self.next_tempo(self.sections[name][0])
         self.section = name
+
+    def next_tempo(self, line: _Line) -> None:
+        """Give a `tempo` line to the bar after it."""
+        if self.change is not None:
+            line.tempo, self.change = self.change, None
 
     def music(self, text: str, number: int) -> None:
         head, rest = text.split("|", 1)
@@ -785,6 +863,9 @@ class _Parser:
             name, index = target.split(".")
             if not 1 <= int(index) <= len(self.sections.get(name, [])):
                 raise ValueError(f"there is no bar {target}")
+            if self.change is not None:
+                self.change = None
+                raise ValueError(f"`tempo` cannot change {target}: write it before a new bar")
             old = self.sections[name][int(index) - 1]
         else:
             if not self.section:
@@ -795,6 +876,7 @@ class _Parser:
             silent: list[Cell] = [[(".", 0, self.bar, None)]] * 4  # stays if there is a mistake
             label = f"{self.section}.{len(lines) + 1}"
             lines.append(_Line(self.volume, silent, label, number))
+            self.next_tempo(lines[-1])
         cells: list[Cell] = []
         for voice, cell in enumerate(fields[:3]):
             if cell == "=":
@@ -864,8 +946,8 @@ class _Parser:
                 if name in (".", ">"):
                     out.append((name, 0, self.rows(beats), None))
                 else:
-                    kind = "tied" if name[0] == "~" else "note"
-                    pitch = midi(name.removeprefix("~"))
+                    kind = {"~": "tied", "/": "slide"}.get(name[0], "note")
+                    pitch = midi(name[1:] if kind != "note" else name)
                     out.append(self.note(kind, pitch, beats, self.current[voice]))
         return self.full(out)
 
@@ -934,8 +1016,10 @@ def parse(text: str) -> Tune:
                     problems.append(f"line {line.line}: voice {voice + 1}: no note to hold on to")
                     last = Note(voice, row, rows, 60, UNKNOWN)
                 else:
-                    if kind == "tied":
+                    if kind in ("tied", "slide"):
                         last.ties.append((row - last.row, pitch))
+                    if kind == "slide":
+                        last.slides[row - last.row] = rows
                     last.rows += rows
                 row += rows
     plays: list[Play] = []
@@ -950,13 +1034,19 @@ def parse(text: str) -> Tune:
                 problems.append(f"line {line.line}: filter: no filter to hold on to")
             sounds = kind != "."
             row += rows
+    if parser.change is not None:
+        problems.append("the last `tempo` has no bar after it")
     if problems:
         raise TuneError(problems)
+    bars, tempo = [], parser.tempo
+    for line in lines:
+        tempo = line.tempo or tempo
+        bars.append(Bar(line.label, line.volume, line.line, tempo))
     return Tune(
         parser.tempo,
         parser.bar,
         parser.instruments,
-        [Bar(line.label, line.volume, line.line) for line in lines],
+        bars,
         sorted(notes, key=lambda note: (note.row, note.voice)),
         parser.tick,
         Text(text),

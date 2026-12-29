@@ -19,7 +19,7 @@ if TYPE_CHECKING:
 SOURCE = Path(__file__).with_name("player.s")
 LOWEST = 12  # MIDI number of note 0
 LAST = LOWEST + 96
-REST, TIE, LONG, OTHER, END = 0x60, 0x61, 0x62, 0x63, 0x7F
+REST, TIE, LONG, OTHER, SLIDE, TEMPO, END = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x7F
 JUMP = 127  # ticks of a table row: go to the row in `value`
 
 STUB = """
@@ -76,12 +76,14 @@ SEGMENTS {{
 def data(tune: Tune) -> str:
     """The tune as source text for ca65, to include before player.s."""
     used = list(dict.fromkeys(note.instrument for note in tune.notes))
-    row = tune.ticks_per_row
+    tempos = list(dict.fromkeys(bar.row_time for bar in tune.bars))
+    row = max(tempos)
     for wrong, message in (
         (not used, "the tune has no notes to play"),
         (len(used) > 256, "the player takes 256 instruments"),
         (row >> 16 > 255, "the player takes a tempo below 256"),
         (row * tune.rows_per_bar >> 16 > 0xFFFF, "the player takes bars of up to 65535 ticks"),
+        (len(tempos) > 256, "the player takes 256 tempos"),
         (tune.tick > 0x10000, "the player takes ticks of up to 65536 cycles"),
     ):
         if wrong:
@@ -108,9 +110,11 @@ def data(tune: Tune) -> str:
     out = [
         "; made by peek6510.player from a .tune",
         f"TICK = {tune.tick}  ; cycles",
-        f"ROW_TICKS = {row >> 16}",
-        f"ROW_FRACTION = {row & 0xFFFF}",
-        f"BAR_TIME = {row * tune.rows_per_bar}",
+        f"ROW_TICKS = {tempos[0] >> 16}",
+        f"ROW_FRACTION = {tempos[0] & 0xFFFF}",
+        f"BAR_TIME = {tempos[0] * tune.rows_per_bar}",
+        f"TEMPOS = {len(tempos)}",
+        f"SLIDES = {int(any(note.slides for note in tune.notes))}",
         f"INSTRUMENTS = {len(used)}",
         ".define FREQUENCIES " + ", ".join(str(language.frequency(n + LOWEST)) for n in range(97)),
         '.segment "RODATA"',
@@ -122,14 +126,21 @@ def data(tune: Tune) -> str:
     ]
     volumes: list[list[int]] = []
     for bar in tune.bars:
-        if volumes and volumes[-1][0] == bar.volume and volumes[-1][1] < 255:
-            volumes[-1][1] += 1
+        tempo = tempos.index(bar.row_time)
+        if volumes and volumes[-1][:2] == [bar.volume, tempo] and volumes[-1][2] < 255:
+            volumes[-1][2] += 1
         else:
-            volumes.append([bar.volume, 1])
+            volumes.append([bar.volume, tempo, 1])
     if len(volumes) > 255:
-        raise ValueError("the player takes 254 changes of the volume")
-    out += _bytes("vol_value", [v for v, _ in volumes] + [volumes[-1][0]])
-    out += _bytes("vol_bars", [n for _, n in volumes] + [0])
+        raise ValueError("the player takes 254 changes of volume or tempo")
+    out += _bytes("vol_value", [v for v, _, _ in volumes] + [volumes[-1][0]])
+    out += _bytes("vol_bars", [n for _, _, n in volumes] + [0])
+    if len(tempos) > 1:
+        out += _bytes("vol_tempo", [n for _, n, _ in volumes])
+        for k in range(3):  # of a row, and of a bar
+            out += _bytes(f"row_{k}", [t >> 8 * k & 255 for t in tempos])
+        for k in range(4):
+            out += _bytes(f"bar_time_{k}", [t * tune.rows_per_bar >> 8 * k & 255 for t in tempos])
     out += [".define ORDERS " + ", ".join(f"order_{n}" for n in range(len(orders)))]
     out += ["order_lo: .lobytes ORDERS", "order_hi: .hibytes ORDERS"]
     for voice, order in enumerate(orders):
@@ -199,40 +210,62 @@ def _voice(tune: Tune, voice: int, numbers: dict[str, int]) -> list[tuple[int, .
     return _events(tune, [note for note in tune.notes if note.voice == voice], numbers)
 
 
+Event = tuple[int, int, int | None, tuple[int, ...]]  # row, rows, pitch, first bytes
+
+
 def _events(tune: Tune, notes: list[Note], numbers: dict[str, int]) -> list[tuple[int, ...]]:
     """The bytes of these notes, cut where a bar and an event end together."""
     bar, end = tune.rows_per_bar, len(tune.bars) * tune.rows_per_bar
-    events: list[tuple[int, int, int | None, int]] = []  # row, rows, note, kind
+    events: list[Event] = []
     row = 0
     marks: dict[int, int] = {}  # row -> instrument
     for note in notes:
         events += _rest(row, note.row, bar)
         if numbers:
             marks[note.row] = numbers[note.instrument.name]
-        events += _split(note)
-        row = note.row + note.rows
+        events += _split(tune, note)
+        row = note.end
     if row:  # nothing to write for a voice that never plays
         events += _rest(row, end, bar)
+    tempos = list(dict.fromkeys(bar.row_time for bar in tune.bars))
+    changes = {r: tempos.index(tune.bars[r // bar].row_time) for r in tune.tempo_changes}
     out: list[tuple[int, ...]] = []
     chunk: list[int] = []
     length = instrument = -1
-    for row, rows, pitch, kind in events:
+    for row, rows, pitch, kind in _cut(events, sorted(changes)):
         if row % bar == 0 and chunk:
             out.append(tuple(chunk))
             chunk, length, instrument = [], -1, -1
+        if row in changes:
+            chunk += [TEMPO, changes[row]]
         if row in marks and marks[row] != instrument:
             instrument = marks[row]
             chunk += [0xC0 | instrument] if instrument < 64 else [OTHER, instrument]
         if rows != length:
             length = rows
             chunk += [0x7F + rows] if rows <= 64 else [LONG, rows]
-        if kind == REST or pitch is None:
-            chunk.append(REST)
-            continue
-        if not 0 <= pitch - LOWEST < 96:
-            raise ValueError(f"the player has no note {language.note_name(pitch)}")
-        chunk += [TIE, pitch - LOWEST] if kind == TIE else [pitch - LOWEST]
+        chunk += kind
+        if pitch is not None:
+            if not 0 <= pitch - LOWEST < 96:
+                raise ValueError(f"the player has no note {language.note_name(pitch)}")
+            chunk.append(pitch - LOWEST)
     return [*out, tuple(chunk)] if chunk else out
+
+
+def _cut(events: list[Event], rows: list[int]) -> list[Event]:
+    """No event goes on over a change of the tempo."""
+    out: list[Event] = []
+    rows = list(rows)
+    for row, length, pitch, kind in events:
+        while rows and rows[0] <= row:
+            rows.pop(0)
+        while rows and rows[0] < row + length:
+            out.append((row, rows[0] - row, pitch, kind))
+            row, length = rows[0], row + length - rows[0]
+            kind = kind or (TIE,)
+            rows.pop(0)
+        out.append((row, length, pitch, kind))
+    return out
 
 
 def _check_range(tune: Tune, note: Note) -> None:
@@ -242,7 +275,10 @@ def _check_range(tune: Tune, note: Note) -> None:
     stops = [at for at, _ in moves[1:]] + [tune.at(note.row + note.rows) - start]
     table = note.instrument.pitch
     size = len(table.values)
-    for (at, pitch), stop in zip(moves, stops, strict=True):
+    ways = [(note.pitch, note.pitch)]  # lowest and highest pitch
+    for (rows, end), (_, before) in zip(note.ties, moves, strict=False):
+        ways.append((min(before, end), max(before, end)) if rows in note.slides else (end, end))
+    for (at, _), (lowest, highest), stop in zip(moves, ways, stops, strict=True):
         if stop - at >= size:  # all values of a loop, or from here to the end
             back = sum(ticks for _, ticks, _ in table.rows[: table.loop])
             used = set(table.values[at if table.loop is None else min(at, back) :])
@@ -250,33 +286,41 @@ def _check_range(tune: Tune, note: Note) -> None:
         else:
             used = {table[j] for j in range(at, max(stop, at + 1))}
         bends = [value for value in used if value < language.FIXED]
-        for value in (min(bends), max(bends)) if bends else ():
+        for pitch, value in ((lowest, min(bends)), (highest, max(bends))) if bends else ():
             if not 0 <= (pitch - LOWEST) * 256 + value < 96 * 256:
                 name = f"@{note.instrument.name} {language.note_name(pitch)}"
                 bend = f"{value / 256:+.3g}"
                 raise ValueError(f"{name} with `pitch {bend}`: the player has only C0 to B7")
 
 
-def _rest(row: int, end: int, bar: int) -> list[tuple[int, int, int | None, int]]:
-    out: list[tuple[int, int, int | None, int]] = []
+def _rest(row: int, end: int, bar: int) -> list[Event]:
+    out: list[Event] = []
     while row < end:
         rows = min(end, (row // bar + 1) * bar, row + 255) - row
-        out.append((row, rows, None, REST))
+        out.append((row, rows, None, (REST,)))
         row += rows
     return out
 
 
-def _split(note: Note) -> list[tuple[int, int, int | None, int]]:
+def _split(tune: Tune, note: Note) -> list[Event]:
     """A note, its tied notes, and long ones in parts of 255 rows or fewer. The last part of
     a long one has 255, so that the hard restart fits in it."""
-    out: list[tuple[int, int, int | None, int]] = []
+    out: list[Event] = []
     starts = [(0, note.pitch), *note.ties]
+    steps = {
+        row - note.row: tune.slide_step(row, rows, a, b)
+        for row, rows, a, b in language.note_slides(note)
+    }
     for (at, pitch), (stop, _) in zip(starts, [*starts[1:], (note.rows, 0)], strict=True):
+        kind = (TIE,) if at else ()
+        if at in steps:
+            kind = (SLIDE, *(steps[at] >> shift & 255 for shift in (0, 8, 16)))
         while at < stop:
             left = stop - at
             rows = left if left <= 255 else min(left - 255, 255)
-            out.append((note.row + at, rows, pitch, TIE if at else 0))
+            out.append((note.row + at, rows, pitch, kind))
             at += rows
+            kind = kind or (TIE,)
     return out
 
 

@@ -66,6 +66,40 @@ def test_the_player_writes_the_registers_of_the_tune(speed: str, tmp_path: Path)
     assert compare(tune.parse(speed + SMALL), tmp_path / "x.sid") == []
 
 
+MOVING = """
+D:
+| @high C4:4 /G4:8 >:4 | @wide C2:2 /C5:14 | @sweep A4:16 | wobble:16
+tempo 3.3
+| /C3:16 | >:3 ~E4:1 /D4:12 | /B4:1 /A4:1 /A3:14 | >
+tempo 7
+v9 | > | /C2:16 | @loops C4:4 /G4:12 | >
+E = D v-2
+tempo 1
+v12 | @wide C4:1 /D4:15 | @high C4:16 | . | .
+"""
+
+
+@needs_cl65
+@pytest.mark.parametrize("speed", ["", "tick 4914\n"])
+def test_slides_and_tempo_changes(speed: str, tmp_path: Path) -> None:
+    assert compare(tune.parse(speed + SMALL + MOVING), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+@pytest.mark.parametrize("last", ["", "tempo 4\n| E4:8 | . | .\n"])
+def test_tempos_that_are_the_same_for_the_player(last: str, tmp_path: Path) -> None:
+    text = "tempo 5\nbar 8\nins a saw adsr 09 a8\n| @a C4:8 | . | .\n"
+    text += "tempo 5.000001\n| D4:8 | . | .\n" + last
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+def test_a_filter_does_not_touch_the_slides(tmp_path: Path) -> None:
+    text = """tempo 5\nbar 16\nfilter pad band 180>240*60 res f\nins a saw adsr 09 a8
+| @a C4:1 /C6:15 | @a C3:1 /C5:15 | @a C5:1 /C2:15 | .1 pad:3 pad:12"""
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
 @needs_cl65
 def test_long_notes_and_many_instruments(tmp_path: Path) -> None:
     head = "tempo 1\nbar 64\nins a saw adsr 09 a8 hr 3\n"
@@ -150,6 +184,9 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
         ("ins z tri adsr 09 a8 pitch +0.999\n| @z B7:16 | . | .", "only C0 to B7"),
         ("| . | . | .", "no notes"),
         ("tempo 260\nins z tri adsr 09 a8\n| @z C4:16 | . | .", "tempo below 256"),
+        ("ins z tri adsr 09 a8\n| @z C4:8 /C8:8 | . | .", "only C0 to B7"),
+        ("ins z tri adsr 09 a8\n| @z C4:16 | . | .\n"
+         + "".join(f"tempo {1 + n / 100}\n| > | . | .\n" for n in range(256)), "256 tempos"),
         ("tempo 255\nbar 300\nins z tri adsr 09 a8\n| @z C4:300 | . | .", "65535 ticks"),
         ("tick 70000\nins z tri adsr 09 a8\n| @z C4:16 | . | .", "65536 cycles"),
         ("ins z tri adsr 09 a8 vib 200 1\nins y tri adsr 09 a8 vib 100 1\n"

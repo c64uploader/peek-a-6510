@@ -40,6 +40,8 @@ E_REST  = $60                   ; below: notes, C-0 = 0
 E_TIE   = $61                   ; new pitch without an attack; the note follows
 E_LONG  = $62                   ; length in rows follows
 E_INS   = $63                   ; instrument follows
+E_SLIDE = $64                   ; a tie that slides: step, 3 bytes; the note follows
+E_TEMPO = $65                   ; the number of a tempo follows
 E_END   = $7f                   ; end of the bar
                                 ; $80-$bf: length 1-64, $c0-$ff: instrument 0-63
 JUMP    = 127                   ; ticks of a table row: go to the row in its value
@@ -134,6 +136,22 @@ f_lo:   .res 1
 f_hi:   .res 1
 sh_cut: .res 1                  ; $D415
 .endif
+.if TEMPOS > 1
+s_tempo: .res STREAMS
+.endif
+.if SLIDES
+n_slide: .res STREAMS                 ; the next event slides
+n_s0:   .res 3                  ; its step: 1/65536, 1/256 and whole semitones
+n_s1:   .res 3
+n_s2:   .res 3
+s_on:   .res 3                  ; the voice slides
+s_0:    .res 3
+s_1:    .res 3
+s_2:    .res 3
+s_to:   .res 3
+s_part: .res 3                  ; fraction of `pitch`: 1/65536 and 1/256
+s_fine: .res 3
+.endif
 v_pos:  .res 1                  ; volume
 v_bars: .res 1
 v_lo:   .res 1
@@ -219,10 +237,15 @@ tune_init:
     txa
 @clear:
     sta tune_bss,x
+.if tune_bss_end - tune_bss > 256
+    sta tune_bss_end - 256,x
+.endif
     inx
+.if tune_bss_end - tune_bss < 256
     cpx #<(tune_bss_end - tune_bss)
+.endif
     bne @clear
-    .assert tune_bss_end - tune_bss < 256, error, "too many variables"
+    .assert tune_bss_end - tune_bss <= 512, error, "too many variables"
     ldx #$18
 @sid:
     sta $d400,x
@@ -367,6 +390,26 @@ voice:
     sta sh_ctl,x
     jmp count
 @tie:
+.if SLIDES
+    lda n_slide,x
+    beq @jump
+    lda n_s0,x
+    sta s_0,x
+    lda n_s1,x
+    sta s_1,x
+    lda n_s2,x
+    sta s_2,x
+    lda n_pitch,x
+    sta s_to,x
+    lda #1
+    sta s_on,x
+    sta todo,x
+    jmp later
+@jump:
+    sta s_on,x
+    sta s_part,x
+    sta s_fine,x
+.endif
     lda n_pitch,x
     sta pitch,x
     lda #1
@@ -380,6 +423,12 @@ voice:
     lda #1
     sta active,x
     sta todo,x
+.if SLIDES
+    lda #0
+    sta s_on,x
+    sta s_part,x
+    sta s_fine,x
+.endif
     lda n_pitch,x
     sta pitch,x
     lda n_flo,x
@@ -539,6 +588,45 @@ later:
     lda ct_value,y
     sta sh_ctl,x
 @pitch:
+.if SLIDES
+    lda s_on,x
+    beq @arrived
+    clc
+    lda s_part,x
+    adc s_0,x
+    sta s_part,x
+    lda s_fine,x
+    adc s_1,x
+    sta s_fine,x
+    lda pitch,x
+    adc s_2,x
+    sta pitch,x
+    ldy s_2,x
+    bmi @falls
+    cmp s_to,x                  ; up: there or past it
+    bcc @on_the_way
+    bcs @arrive
+@falls:
+    tay
+    bmi @arrive                 ; below C-0
+    cmp s_to,x
+    bcc @arrive
+    bne @on_the_way
+    lda s_part,x
+    ora s_fine,x
+    bne @on_the_way
+@arrive:
+    lda s_to,x
+    sta pitch,x
+    lda #0
+    sta s_part,x
+    sta s_fine,x
+    sta s_on,x
+@on_the_way:
+    lda #1
+    sta moved,x
+@arrived:
+.endif
     lda p_left,x
     beq @vibrato
     dec p_left,x
@@ -590,6 +678,9 @@ later:
 :   lda c_left,x
     ora p_left,x
     ora unset,x
+.if SLIDES
+    ora s_on,x
+.endif
     sta todo,x
 @steady:
     ldy ins,x
@@ -832,9 +923,12 @@ frequency:
     beq @value
     lda pt_ticks,y
     bmi @register
-    lda pv_lo,x
-    sta frac
     clc
+    lda pv_lo,x
+.if SLIDES
+    adc s_fine,x
+.endif
+    sta frac
     lda pv_hi,x
     jsr note_and_bend
     jmp @done
@@ -845,6 +939,18 @@ frequency:
     jsr register
     jmp @done
 @value:
+.if SLIDES
+    lda pt_ticks,y
+    bmi @plain
+    clc
+    lda pt_lo,y
+    adc s_fine,x
+    sta frac
+    lda pt_hi,y
+    jsr note_and_bend
+    jmp @done
+@plain:
+.endif
     jsr note_frequency
 @done:
     sta fixed,x
@@ -977,17 +1083,28 @@ read_event:
     cmp #E_REST
     bcs :+
     jmp @note
-:   beq @rest
-    cmp #$c0
+:   bne :+
+    jmp @rest
+:   cmp #$c0
     bcs @instrument
     cmp #$80
     bcs @length
     cmp #E_TIE
-    beq @tie
+    bne :+
+    jmp @tie
+:
     cmp #E_LONG
     beq @long
     cmp #E_INS
     beq @other
+.if SLIDES
+    cmp #E_SLIDE
+    beq @slide
+.endif
+.if TEMPOS > 1
+    cmp #E_TEMPO
+    beq @tempo
+.endif
     lda ord_lo,x                ; the end of this bar: go on with the next
     sta ptr
     lda ord_hi,x
@@ -1025,27 +1142,53 @@ read_event:
 @instrument:
     and #$3f
     sta n_ins,x
-    bpl @byte
+    jmp @byte
 @length:
     and #$3f
     adc #0                      ; carry is set: 1 to 64
     sta length,x
-    bne @byte
+    jmp @byte
 @long:
     lda (ptr),y
     iny
     sta length,x
-    bne @byte
+    jmp @byte
 @other:
     lda (ptr),y
     iny
     sta n_ins,x
     jmp @byte
+.if TEMPOS > 1
+@tempo:
+    lda (ptr),y
+    iny
+    sta s_tempo,x
+    jmp @byte
+.endif
 @rest:
     lda #K_REST
     sta n_kind,x
     bne @timing
+.if SLIDES
+@slide:
+    lda (ptr),y
+    iny
+    sta n_s0,x
+    lda (ptr),y
+    iny
+    sta n_s1,x
+    lda (ptr),y
+    iny
+    sta n_s2,x
+    lda #1
+    bne @tied
+.endif
 @tie:
+.if SLIDES
+    lda #0
+@tied:
+    sta n_slide,x
+.endif
     lda #K_TIE
     sta n_kind,x
     lda (ptr),y
@@ -1093,7 +1236,12 @@ read_time:                      ; time += length * ticks per row
     eor #$ff
     sta m_dl
     sta m_dh
+.if TEMPOS > 1
+    ldy s_tempo,x
+    lda row_0,y
+.else
     lda #<ROW_FRACTION
+.endif
     beq @middle
     tay
     sec
@@ -1115,7 +1263,12 @@ read_time:                      ; time += length * ticks per row
     bne @middle
     inc time3,x
 @middle:
+.if TEMPOS > 1
+    ldy s_tempo,x
+    lda row_1,y
+.else
     lda #>ROW_FRACTION
+.endif
     beq @whole
     tay
     sec
@@ -1135,7 +1288,12 @@ read_time:                      ; time += length * ticks per row
     bcc @whole
     inc time3,x
 @whole:
+.if TEMPOS > 1
+    ldy s_tempo,x
+    lda row_2,y
+.else
     lda #ROW_TICKS
+.endif
     tay
     sec
     lda (m_sl),y
@@ -1339,18 +1497,39 @@ volume:
     rts
 
 volume_time:                    ; ticks of this bar; it starts on its first whole tick
+.if TEMPOS > 1
+    ldy v_pos
+    lda vol_tempo,y
+    tay
+.endif
     clc
     lda v_time
+.if TEMPOS > 1
+    adc bar_time_0,y
+.else
     adc #<BAR_TIME
+.endif
     sta v_time
     lda v_time+1
+.if TEMPOS > 1
+    adc bar_time_1,y
+.else
     adc #>BAR_TIME
+.endif
     sta v_time+1
     lda v_time+2
+.if TEMPOS > 1
+    adc bar_time_2,y
+.else
     adc #^BAR_TIME
+.endif
     sta v_time+2
     lda v_time+3
+.if TEMPOS > 1
+    adc bar_time_3,y
+.else
     adc #>(BAR_TIME >> 16)
+.endif
     sta v_time+3
     lda v_time
     ora v_time+1
