@@ -95,6 +95,16 @@ def test_a_mistake_is_reported_once() -> None:
         ("ins z pulse adsr 09", "`adsr` needs 2"),
         ("ins z tri adsr 09 a8 vibe 3", "unknown option `vibe`"),
         ("ins z tri step 4 adsr 09 a8", "`step` needs a sweep"),
+        ("filter z soft 200", "starts with low, band or high"),
+        ("filter z low res 8", "the cutoff is missing"),
+        ("filter z low 800", "from 0 to 7ff"),
+        ("filter z low 200 res 10", "one digit"),
+        ("filter z low 200 voices 4", "some of 1 2 3"),
+        ("ins z tri adsr 09 a8 filter wah", "needs the name of a filter"),
+        ("| @a C4:8 | . | . | wah:8", "filter: cannot read `wah:8`"),
+        ("filter z low 200\n| @a C4:8 | . | . | z:7", "7 long, but a bar is 8"),
+        ("| @a C4:8 | . | . | >", "no filter to hold on to"),
+        ("| @a C4:8 | . | . | . | .", "found 5"),
         ("ins z pulse 800 reset adsr 09 a8", "`reset` needs a sweep"),
         ("ins z pulse 5-8 reset 3 adsr 09 a8", "`reset` takes no value"),
         ("ins z pulse 20>90 adsr 09 a8", "a ramp needs its ticks"),
@@ -166,6 +176,64 @@ def test_reset_starts_a_sweep_again_but_not_on_a_tied_note() -> None:
     assert widths(chord)[10] == 0x628 and widths(chord, 1)[10] == 0x600
 
 
+FILTERS = """
+filter wah low 480 380 280 200 res 8
+filter pad band+high 100>140*4 res f voices 1 2
+ins f saw adsr 0a a8 filter wah
+ins g tri adsr 0a a8 filter pad
+"""
+
+
+def filters(body: str) -> list[tuple[int, int, int]]:
+    """Cutoff, $D417 and the upper half of $D418 in every tick."""
+    table = make(FILTERS + body).registers(ring=0)
+    return [(r[21] | r[22] << 3, r[23], r[24] & 0xF0) for r in table.tolist()]
+
+
+def test_notes_start_the_filter_of_their_instrument() -> None:
+    got = filters("| @f C2:4 ~D2:2 E2:2 | . | .")
+    assert got[:5] == [(c, 0x81, 0x10) for c in (0x480, 0x380, 0x280, 0x200, 0x200)]
+    assert got[20] == (0x200, 0x81, 0x10)  # a tied note goes on
+    assert got[30][0] == 0x480
+
+
+def test_the_newest_note_moves_the_cutoff() -> None:
+    got = filters("| @f C2:8 | .2 @g C3:6 | @b C4:8")
+    assert got[9] == (0x200, 0x83, 0x10)  # voice 2 is ready too
+    assert got[10] == (0x100, 0xF3, 0x60) and got[14] == (0x140, 0xF3, 0x60)
+    together = filters("| @f C2:8 | @g C3:8 | .")
+    assert together[0] == (0x480, 0x83, 0x10)  # voice 1
+
+
+def test_a_filter_in_the_fourth_column_decides_alone() -> None:
+    got = filters("| @b C4:8 | @b C3:8 | @f C2:2 C2:6 | .1 pad:4 .3\n| @b C4:8 | . | . | wah:8")
+    assert got[5] == (0x100, 0xF3, 0x60) and got[10] == (0x140, 0xF3, 0x60)
+    assert got[25][1] == 0xF4  # after it, the voices of the instruments
+    assert got[40] == (0x480, 0x87, 0x10)
+
+
+def test_a_filter_is_ready_before_its_first_note() -> None:
+    got = filters("| . | @b C4:8 | .\n| @f C2:8 | . | .")
+    assert set(got[:40]) == {(0x480, 0x81, 0x10)}
+
+
+def test_a_changed_bar_keeps_its_filter() -> None:
+    t = make(
+        FILTERS
+        + "A:\n| @b C4:8 | . | . | pad:8\nB = A\nB.1 | D4:8 | = | =\nC = A\nC.1 | = | = | = | ."
+    )
+    assert [(p.row, p.filter.name) for p in t.plays] == [(0, "pad"), (8, "pad")]
+
+
+@pytest.mark.parametrize("chip", [6581, 8580])
+def test_the_first_filtered_note_does_not_click(chip: int) -> None:
+    pytest.importorskip("pyresidfp")
+    t = make(FILTERS + "| . | . | .\n" + "| @f C2:8 | . | .\n" * 3)
+    x, bar = t.render(chip=chip), 40 * t.tick / sound.PAL * 48000
+    first, later = (float(abs(x[int(n * bar) :][:4800]).max()) for n in (1, 3))
+    assert first < 1.1 * later
+
+
 def test_a_tied_note_changes_pitch_without_an_attack() -> None:
     table = make("| @b A4:4 ~A5:4 | . | .").registers(ring=0)
     assert (table[:37, 4] == 0x11).all()
@@ -232,6 +300,16 @@ def test_reading_finds_loops_and_ramps() -> None:
     assert "loop +0 +4 +7" in reading.text or "loop +4 +7 +0" in reading.text
     assert "wave 81 loop 21*4 11*4" in reading.text
     assert "pitch +12>+0*12" in reading.text and " pulse 600>" in reading.text
+
+
+def test_reading_finds_the_filter() -> None:
+    body = "| @f C2:4 E2:4 | @b C4:8 | @c C3:2 .6\n| @f G2:8 | @b E4:4 D4:4 | @c C3:2 .6\n" * 4
+    reading = transcribe.read(make(FILTERS + body).log(), bar=8)
+    found = {ins.filter for ins in reading.tune.instruments.values() if ins.filter}
+    assert [(x.mode, x.res, x.cutoff.values[:4]) for x in found] == [
+        (0x10, 8, [0x480, 0x380, 0x280, 0x200])
+    ]
+    assert reading.match["filter"] == 100 and reading.warnings == []
 
 
 def test_reading_keeps_the_speed_of_other_players() -> None:

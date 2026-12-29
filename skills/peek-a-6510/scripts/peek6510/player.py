@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from . import tune as language
+from .tune import Note
 
 if TYPE_CHECKING:
-    from .tune import Instrument, Note, Tune
+    from .tune import Filter, Instrument, Tune
 
 SOURCE = Path(__file__).with_name("player.s")
 LOWEST = 12  # MIDI number of note 0
+LAST = LOWEST + 96
 REST, TIE, LONG, OTHER, END = 0x60, 0x61, 0x62, 0x63, 0x7F
 JUMP = 127  # ticks of a table row: go to the row in `value`
 
@@ -85,6 +87,11 @@ def data(tune: Tune) -> str:
         if wrong:
             raise ValueError(message)
     numbers = {ins.name: n for n, ins in enumerate(used)}
+    filters = list(
+        dict.fromkeys([i.filter for i in used if i.filter] + [p.filter for p in tune.plays])
+    )
+    if len(filters) > LAST - LOWEST:
+        raise ValueError(f"the player takes {LAST - LOWEST} filters")
     for note in tune.notes:
         _check_range(tune, note)
     chunks: dict[tuple[int, ...], int] = {}
@@ -92,6 +99,12 @@ def data(tune: Tune) -> str:
         [chunks.setdefault(chunk, len(chunks)) for chunk in _voice(tune, voice, numbers)]
         for voice in range(3)
     ]
+    if tune.plays:
+        plays = [
+            Note(3, play.row, play.rows, LOWEST + filters.index(play.filter), used[0])
+            for play in tune.plays
+        ]
+        orders.append([chunks.setdefault(x, len(chunks)) for x in _events(tune, plays, {})])
     out = [
         "; made by peek6510.player from a .tune",
         f"TICK = {tune.tick}  ; cycles",
@@ -102,7 +115,10 @@ def data(tune: Tune) -> str:
         ".define FREQUENCIES " + ", ".join(str(language.frequency(n + LOWEST)) for n in range(97)),
         '.segment "RODATA"',
         "tune_data:",
-        *_instruments(used),
+        f"FILTERS = {len(filters)}",
+        f"FILTER_COLUMN = {int(bool(tune.plays))}",
+        *_instruments(used, filters),
+        *(_filters(tune, filters) if filters else []),
     ]
     volumes: list[list[int]] = []
     for bar in tune.bars:
@@ -114,7 +130,7 @@ def data(tune: Tune) -> str:
         raise ValueError("the player takes 254 changes of the volume")
     out += _bytes("vol_value", [v for v, _ in volumes] + [volumes[-1][0]])
     out += _bytes("vol_bars", [n for _, n in volumes] + [0])
-    out += [".define ORDERS order_0, order_1, order_2"]
+    out += [".define ORDERS " + ", ".join(f"order_{n}" for n in range(len(orders)))]
     out += ["order_lo: .lobytes ORDERS", "order_hi: .hibytes ORDERS"]
     for voice, order in enumerate(orders):
         out += [f"order_{voice}:"] + [f"    .addr bar_{n}" for n in order] + ["    .addr 0"]
@@ -180,14 +196,19 @@ def _header(tune: Tune, init: int) -> bytes:
 
 
 def _voice(tune: Tune, voice: int, numbers: dict[str, int]) -> list[tuple[int, ...]]:
-    """The events of a voice, cut where a bar and an event end together."""
+    return _events(tune, [note for note in tune.notes if note.voice == voice], numbers)
+
+
+def _events(tune: Tune, notes: list[Note], numbers: dict[str, int]) -> list[tuple[int, ...]]:
+    """The bytes of these notes, cut where a bar and an event end together."""
     bar, end = tune.rows_per_bar, len(tune.bars) * tune.rows_per_bar
     events: list[tuple[int, int, int | None, int]] = []  # row, rows, note, kind
     row = 0
     marks: dict[int, int] = {}  # row -> instrument
-    for note in [n for n in tune.notes if n.voice == voice]:
+    for note in notes:
         events += _rest(row, note.row, bar)
-        marks[note.row] = numbers[note.instrument.name]
+        if numbers:
+            marks[note.row] = numbers[note.instrument.name]
         events += _split(note)
         row = note.row + note.rows
     if row:  # nothing to write for a voice that never plays
@@ -223,7 +244,8 @@ def _check_range(tune: Tune, note: Note) -> None:
     size = len(table.values)
     for (at, pitch), stop in zip(moves, stops, strict=True):
         if stop - at >= size:  # all values of a loop, or from here to the end
-            used = set(table.values if table.loop is not None else table.values[at:])
+            back = sum(ticks for _, ticks, _ in table.rows[: table.loop])
+            used = set(table.values[at if table.loop is None else min(at, back) :])
             used.add(table[stop])
         else:
             used = {table[j] for j in range(at, max(stop, at + 1))}
@@ -261,7 +283,32 @@ def _split(note: Note) -> list[tuple[int, int, int | None, int]]:
 # The instruments ----------------------------------------------------------------------------------
 
 
-def _instruments(used: list[Instrument]) -> list[str]:
+def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
+    """Cutoff tables hold 32 times the cutoff: the upper byte is $D416."""
+    table = _Table("cutoff")
+    starts = []
+    for item in filters:
+        rows = tuple((value << 5, ticks, step << 5) for value, ticks, step in item.cutoff.rows)
+        starts.append(table.add(language.Table(rows, item.cutoff.loop)))
+    early = [(play.row, 0, 0, play.filter) for play in tune.plays]
+    early += [(n.row, 1, n.voice, n.instrument.filter) for n in tune.notes if n.instrument.filter]
+    first = min(early, key=lambda item: item[:3])[3]
+    out = [f"FIRST_FILTER = {filters.index(first)}", f"FIRST_VOICES = {tune.first_filtered}"]
+    out += _bytes("fi_mode", [item.mode for item in filters])
+    out += _bytes("fi_res", [item.res << 4 for item in filters])
+    out += _bytes("fi_voices", [item.voices for item in filters])
+    out += _bytes("fi_cutoff", starts)
+    return out + _rows("ft", table)
+
+
+def _rows(name: str, table: _Table) -> list[str]:
+    out = _bytes(f"{name}_ticks", [ticks for ticks, _, _ in table.rows])
+    out += _bytes(f"{name}_lo", [value & 255 for _, value, _ in table.rows])
+    out += _bytes(f"{name}_hi", [value >> 8 & 255 for _, value, _ in table.rows])
+    return out + _bytes(f"{name}_step", [part for _, _, part in table.rows])
+
+
+def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
     fields: dict[str, list[int]] = {}
     control, width, pitch = _Table("control"), _Table("pulse"), _Table("pitch")
     width.rows.append((0, 0, 0))  # row 0 means a sweep
@@ -274,6 +321,8 @@ def _instruments(used: list[Instrument]) -> list[str]:
                 raise ValueError(f"@{ins.name}: the player takes `{name}` up to {limit}")
             fields.setdefault(name, []).append(value)
 
+        if filters:
+            put("filter", filters.index(ins.filter) + 1 if ins.filter else 0)
         put("ad", ins.ad)
         put("sr", ins.sr)
         put("restart", ins.hard_restart)
@@ -310,12 +359,7 @@ def _instruments(used: list[Instrument]) -> list[str]:
     out += _bytes("sines", sines or [0])
     out += _bytes("ct_ticks", [n for n, _, _ in control.rows])
     out += _bytes("ct_value", [value for _, value, _ in control.rows])
-    for name, table in (("wt", width), ("pt", pitch)):
-        out += _bytes(f"{name}_ticks", [n for n, _, _ in table.rows])
-        out += _bytes(f"{name}_lo", [value & 255 for _, value, _ in table.rows])
-        out += _bytes(f"{name}_hi", [value >> 8 & 255 for _, value, _ in table.rows])
-        out += _bytes(f"{name}_step", [part for _, _, part in table.rows])
-    return out
+    return out + _rows("wt", width) + _rows("pt", pitch)
 
 
 class _Table:

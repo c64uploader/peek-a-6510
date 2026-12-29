@@ -102,8 +102,7 @@ def read(
     for hit in hits:
         _melody(hit, pitches[hit.voice], states, tempo, first)
     instruments = _instruments(hits, states, pitches)
-    if any((states[:, 23] & 7 > 0) & (states[:, 24] & 0x70 > 0)):
-        warnings.append("the filter is in use: the text has no filter yet, so it sounds brighter")
+    instruments = _filters(hits, states, _split(hits, states, instruments))
     if any(states[hit.start, 7 * hit.voice + 4] & 6 for hit in hits):
         warnings.append("sync or ring modulation: the pitch of the voice before matters too")
 
@@ -335,10 +334,10 @@ def _steps(values: list[str]) -> str:
         before = _short(_slides(values[:start]), end=False)
         again = _short(_slides(values[start : start + size]), end=False)
         return f"{before} loop {again}".strip()
-    return _short(_slides(values[:HEAD]))
+    return _short(_slides(values[:HEAD], stay=True))
 
 
-def _slides(values: list[str]) -> list[str]:
+def _slides(values: list[str], stay: bool = False) -> list[str]:
     """Values of `pitch` with ramps for the slides of five ticks or more."""
     out, at = [], 0
     while at < len(values):
@@ -358,8 +357,9 @@ def _slides(values: list[str]) -> list[str]:
                 if np.abs(miss).max() > near:
                     break
                 ticks += 1
-            if 1 < ticks < len(part) and part[ticks] == part[ticks - 1]:
-                ticks -= 1  # it has arrived
+            arrived = ticks < len(part) and part[ticks] == part[ticks - 1]
+            if ticks > 1 and (arrived or stay and at + ticks == len(values)):
+                ticks -= 1  # the end stays
                 end = part[ticks]
             else:  # a ramp ends after its last tick
                 end = part[ticks - 1] + (part[ticks - 1] - part[0]) / max(1, ticks - 1)
@@ -374,8 +374,13 @@ def _slides(values: list[str]) -> list[str]:
     return out
 
 
-def _lines(values: list[int], near: int) -> list[str]:
-    """Pulse widths as values and ramps that are at most `near` away."""
+def _lines(values: list[int], near: int, top: int = 0xFFF) -> list[str]:
+    """The values of `_lines`, up to a last one that stays."""
+    return _pieces(values, near, top, True)
+
+
+def _pieces(values: list[int], near: int, top: int = 0xFFF, stay: bool = False) -> list[str]:
+    """Pulse widths or cutoffs as values and ramps that are at most `near` away."""
     line, out, at = np.array(values), [], 0
     while at < len(line):
         ticks = 1
@@ -387,9 +392,11 @@ def _lines(values: list[int], near: int) -> list[str]:
             ticks += 1
         last = at + ticks == len(line)
         end = line[at + ticks - 1]
-        if ticks > 1:  # the end of a ramp comes after its last tick
+        if last and stay and ticks > 1:
+            ticks -= 1  # the end stays
+        elif ticks > 1:  # the end of a ramp comes after its last tick
             end += round((end - line[at]) / (ticks - 1))
-        end = min(0xFFF, max(0, int(end)))
+        end = min(top, max(0, int(end)))
         if ticks < 3 and not last or abs(end - line[at]) <= near // 2:
             count = 1 if ticks < 3 and not last else ticks
             out += [f"{line[at]:03x}"] * count
@@ -512,7 +519,7 @@ def _width(group: list[_Hit], states: np.ndarray) -> str:
     choices = [f"{Counter(value for row in rows for value in row).most_common(1)[0][0]:03x}"]
     if found := _loop(table, near=16):
         start, size = found
-        lines = [*_lines(table[:start], 16), "loop", *_lines(table[start : start + size], 16)]
+        lines = [*_pieces(table[:start], 16), "loop", *_pieces(table[start : start + size], 16)]
         choices.append(_short(lines, end=False))
     # late ticks come from a few long notes, so a shorter table can be nearer
     choices += [_short(_lines(table[:size], 16)) for size in (HEAD, LONG, SWEEP)]
@@ -531,9 +538,100 @@ def _width(group: list[_Hit], states: np.ndarray) -> str:
             pace = f" every {every}" if every > 1 else ""
             sweep = f"{low:x}-{high:x} step {step:x}{pace} start {rows[0][0]:03x}"
             # In a tune other instruments turn a sweep too, so alone it can look wrong
-            if near < max(0.5, _near(sweep, group, rows)):
+            # A long table is rather a sweep that began at many places
+            if near - len(words) / 1000 < max(0.5, _near(sweep, group, rows) - 0.05):
                 return sweep
     return words
+
+
+def _cutoff(states: np.ndarray) -> np.ndarray:
+    return states[:, 21] & 7 | (states[:, 22] & 255) << 3
+
+
+def _routed(hit: _Hit, states: np.ndarray) -> bool:
+    return bool(states[min(hit.start + 1, hit.stop - 1), 23] >> hit.voice & 1)
+
+
+def _split(hits: list[_Hit], states: np.ndarray, instruments: list[str]) -> list[str]:
+    """Two instruments for one that has a filter only on some notes, such as on one voice."""
+    out = []
+    for line in instruments:
+        ins, name, words = line.split(" ", 2)
+        group = [hit for hit in hits if hit.instrument == name]
+        dry = [hit for hit in group if not _routed(hit, states)]
+        out.append(line)
+        if 0.1 * len(group) <= len(dry) <= 0.9 * len(group):
+            for hit in dry:
+                hit.instrument = f"{name}dry"
+            out.append(f"{ins} {name}dry {words}")
+    return out
+
+
+def _filters(hits: list[_Hit], states: np.ndarray, instruments: list[str]) -> list[str]:
+    """Lines of the filters, and the instruments with the filter that their notes start.
+
+    The newest filtered note moves the cutoff, so each note counts until the next one."""
+    cutoff = _cutoff(states)
+    groups: dict[str, list[_Hit]] = defaultdict(list)
+    for hit in hits:
+        groups[hit.instrument].append(hit)
+    chosen: dict[str, list[_Hit]] = {}
+    which: dict[str, str] = {}  # instrument -> filter
+    for name, group in groups.items():
+        if sum(_routed(hit, states) for hit in group) >= 0.5 * len(group):
+            chosen[name] = group
+    starts = sorted((hit.start, -hit.voice) for group in chosen.values() for hit in group)
+    ends = {a: b[0] for a, b in zip(starts, starts[1:], strict=False)}
+    names: dict[str, str] = {}
+    lines, used = [], Counter()
+    for name, group in chosen.items():
+        rows, modes = [], Counter()
+        for hit in group:
+            stop = min(hit.stop, ends.get((hit.start, -hit.voice), hit.stop))
+            if stop > hit.start:
+                rows.append(cutoff[hit.start : stop].tolist())
+            at = slice(hit.start, max(stop, hit.start + 1))
+            modes.update((states[at, 24] & 0xF0 | (states[at, 23] >> 4 & 15)).tolist())
+        mode = modes.most_common(1)[0][0]
+        kinds = [kind for kind, bit in tune._MODES.items() if mode & bit]
+        if not kinds:
+            continue  # routed into a filter that lets nothing through
+        if not rows:  # always behind a note of another voice
+            rows = [[int(cutoff[hit.start])] for hit in group]
+        words = f"{'+'.join(kinds)} {_moves(rows)} res {mode & 15:x}"
+        words += " mute3" if mode & 0x80 else ""
+        if words not in names:
+            kind = kinds[0]
+            used[kind] += 1
+            names[words] = f"{kind}{used[kind]}"
+            lines.append(f"filter {names[words]} {words}")
+        which[name] = names[words]
+    for line in instruments:
+        name = line.split()[1]
+        lines.append(f"{line} filter {which[name]}" if name in which else line)
+    return lines
+
+
+def _moves(rows: list[list[int]]) -> str:
+    """The cutoff of the notes as a table; one value if it does not start again with them."""
+    table, _ = _majority(rows, SWEEP)
+    choices = [f"{int(np.median([value for row in rows for value in row])):03x}"]
+    if found := _loop(table, near=8):
+        start, size = found
+        lines = [
+            *_pieces(table[:start], 8, 0x7FF),
+            "loop",
+            *_pieces(table[start : start + size], 8, 0x7FF),
+        ]
+        choices.append(_short(lines, end=False))
+    choices += [_short(_lines(table[:size], 8, 0x7FF)) for size in (HEAD, LONG, SWEEP)]
+
+    def near(words: str) -> float:
+        made = tune._table("cutoff", words.split(), 0x7FF)
+        good = [abs(made[j] - value) <= 0x20 for row in rows for j, value in enumerate(row)]
+        return round(sum(good) / len(good), 2)
+
+    return max((x for x in choices if len(x) < 120), key=lambda words: (near(words), -len(words)))
 
 
 def _near(words: str, group: list[_Hit], rows: list[list[int]]) -> float:
@@ -641,6 +739,10 @@ def _match(
         pulse = on & (y[:, 4] & 0x40 > 0)
         wide = np.abs((x[:, 2] | x[:, 3] << 8) - (y[:, 2] | (y[:, 3] & 15) << 8)) <= 0x80
         good["pulse width"].append(wide[pulse])
+    heard = (b[:, 23] & 7 > 0) & (b[:, 24] & 0x70 > 0)
+    if heard.any():
+        same = (a[:, 23] & 7 == b[:, 23] & 7) & (np.abs(_cutoff(a) - _cutoff(b)) <= 0x40)
+        good["filter"].append(same[heard])
     ours_on = {(note.voice, made.at(note.row)) for note in made.notes}
     theirs = [(hit.voice, hit.start - first) for hit in hits if hit.start - first < size]
     near = [any((v, f + d) in ours_on for d in (-1, 0, 1)) for v, f in theirs]

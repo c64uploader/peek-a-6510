@@ -43,6 +43,7 @@ E_INS   = $63                   ; instrument follows
 E_END   = $7f                   ; end of the bar
                                 ; $80-$bf: length 1-64, $c0-$ff: instrument 0-63
 JUMP    = 127                   ; ticks of a table row: go to the row in its value
+STREAMS = 3 + FILTER_COLUMN      ; three voices, and the filters of the fourth column
 K_NOTE  = 0
 K_TIE   = 1
 K_REST  = 2                     ; also after the end of the voice
@@ -60,8 +61,8 @@ sh_vol: .res 1
 turn:   .res 1                  ; voice that may calculate its swing in this tick
 busy:   .res 1                  ; larger work done in this tick
 
-left_lo: .res 3                 ; ticks left in this event
-left_hi: .res 3
+left_lo: .res STREAMS                 ; ticks left in this event
+left_hi: .res STREAMS
 active: .res 3                  ; a note sounds
 ins:    .res 3
 pitch:  .res 3
@@ -96,29 +97,43 @@ delay:  .res 3
 grow_lo: .res 3
 grow_hi: .res 3
 
-pending: .res 3                 ; the next event: 1 not read yet, 2 without its time
-n_kind: .res 3
-n_pitch: .res 3
-n_ins:  .res 3
-n_lo:   .res 3
-n_hi:   .res 3
+pending: .res STREAMS                 ; the next event: 1 not read yet, 2 without its time
+n_kind: .res STREAMS
+n_pitch: .res STREAMS
+n_ins:  .res STREAMS
+n_lo:   .res STREAMS
+n_hi:   .res STREAMS
 n_flo:  .res 3                  ; its frequency, and the step to the next semitone
 n_fhi:  .res 3
 n_slo:  .res 3
 n_shi:  .res 3
 n_fixed: .res 3
-length: .res 3                  ; in rows
-time0:  .res 3                  ; end of the next event: ticks, 16.16 bits
-time1:  .res 3
-time2:  .res 3
-time3:  .res 3
-last_lo: .res 3                 ; the same, rounded to a tick
-last_hi: .res 3
-ev_lo:  .res 3                  ; next byte
-ev_hi:  .res 3
-ord_lo: .res 3                  ; next bar in the list of the voice
-ord_hi: .res 3
+length: .res STREAMS                  ; in rows
+time0:  .res STREAMS                  ; end of the next event: ticks, 16.16 bits
+time1:  .res STREAMS
+time2:  .res STREAMS
+time3:  .res STREAMS
+last_lo: .res STREAMS                 ; the same, rounded to a tick
+last_hi: .res STREAMS
+ev_lo:  .res STREAMS                  ; next byte
+ev_hi:  .res STREAMS
+ord_lo: .res STREAMS                  ; next bar in the list of the voice
+ord_hi: .res STREAMS
 
+.if FILTERS
+f_mode: .res 1                  ; $D418 without the volume
+f_res:  .res 1                  ; $D417 without the voices
+f_bits: .res 1                  ; voices whose last note has a filter
+f_route: .res 1                 ; voices that are filtered now
+f_new:  .res 1                  ; filter of a note that starts, plus 1
+f_alone: .res 1                 ; a filter of the fourth column plays
+f_pos:  .res 1                  ; its cutoff table
+f_left: .res 1
+f_frac: .res 1                  ; cutoff in the upper 11 of 16 bits, and a fraction
+f_lo:   .res 1
+f_hi:   .res 1
+sh_cut: .res 1                  ; $D415
+.endif
 v_pos:  .res 1                  ; volume
 v_bars: .res 1
 v_lo:   .res 1
@@ -148,7 +163,19 @@ tune_play:
     lda sh_sr+V
     sta $d406+7*V
 .endrepeat
+.if FILTERS
+    lda sh_cut
+    sta $d415
+    lda f_hi
+    sta $d416
+    lda f_res
+    ora f_route
+    sta $d417
     lda sh_vol
+    ora f_mode
+.else
+    lda sh_vol
+.endif
     sta $d418
 
 prepare:
@@ -166,10 +193,13 @@ prepare:
     jsr voice
     dex
     jsr voice
+.if FILTERS
+    jsr filter
+.endif
     jsr volume
     lda busy                    ; read one event ahead, for one voice, in a quiet tick
     bne @done
-    ldx #2
+    ldx #STREAMS - 1
 @pending:
     lda pending,x
     bne @read
@@ -268,7 +298,7 @@ tune_init:
     cpx #0
     bne @width
 
-    ldx #2
+    ldx #STREAMS - 1
 @start:
     lda order_lo,x
     sta ord_lo,x
@@ -288,6 +318,14 @@ tune_init:
     lda vol_value
     sta sh_vol
     jsr volume_time
+.if FILTERS                     ; before the first note: a later change can click
+    ldy #FIRST_FILTER
+    jsr filter_start
+    lda #0
+    sta f_left
+    lda #FIRST_VOICES
+    sta f_bits
+.endif
     lda #2
     sta turn
     jmp prepare
@@ -355,6 +393,20 @@ voice:
     sta sh_ad,x
     lda i_sr,y
     sta sh_sr,x
+.if FILTERS
+    lda i_filter,y
+    beq @unfiltered
+    sta f_new
+    lda f_bits
+    ora voice_bit,x
+    bne @routed
+@unfiltered:
+    lda voice_bit,x
+    eor #$ff
+    and f_bits
+@routed:
+    sta f_bits
+.endif
     lda i_period,y
     beq @tables
     cmp period,x
@@ -821,15 +873,15 @@ note_and_bend:                  ; semitones in A, their fraction in frac
     adc tmp
     tay
     sec
-    lda f_lo+1,y
-    sbc f_lo,y
+    lda fq_lo+1,y
+    sbc fq_lo,y
     sta ptr
-    lda f_hi+1,y
-    sbc f_hi,y
+    lda fq_hi+1,y
+    sbc fq_hi,y
     sta ptr+1
-    lda f_lo,y
+    lda fq_lo,y
     sta fq
-    lda f_hi,y
+    lda fq_hi,y
     sta fq+1
     lda frac
     beq no_fraction
@@ -1010,6 +1062,10 @@ read_event:
     sta ev_hi,x
     lda n_kind,x
     bne @read
+.if FILTER_COLUMN
+    cpx #3
+    beq @read
+.endif
     lda n_pitch,x
     sta tmp
     ldy n_ins,x
@@ -1127,6 +1183,131 @@ read_time:                      ; time += length * ticks per row
     sta last_hi,x
     rts
 
+.if FILTERS
+; ============================================================================
+; The filter. Its cutoff table works like those of the voices
+; ============================================================================
+filter:
+.if FILTER_COLUMN
+    ldx #3
+    lda left_lo+3
+    ora left_hi+3
+    bne @count
+    lda pending+3
+    beq :+
+    jsr read_all
+:   lda n_lo+3
+    sta left_lo+3
+    lda n_hi+3
+    sta left_hi+3
+    lda #1
+    sta pending+3
+    ldy n_kind+3
+    beq @begin
+    dey
+    beq @count                  ; a long one goes on
+    lda #0
+    sta f_alone
+    beq @count
+@begin:
+    lda #1
+    sta f_alone
+    lda #0
+    sta f_new
+    ldy n_pitch+3
+    jsr filter_start
+    ldy n_pitch+3
+    lda fi_voices,y
+    sta f_route
+    ldx #3
+    jmp count
+@count:
+    jsr count
+    lda f_alone
+    beq @notes
+    lda #0                      ; notes do not move it
+    sta f_new
+    beq step_filter             ; always
+@notes:
+.endif
+    lda f_bits
+    sta f_route
+    ldy f_new
+    beq step_filter
+    lda #0
+    sta f_new
+    dey
+filter_start:                   ; filter Y
+    lda fi_mode,y
+    sta f_mode
+    lda fi_res,y
+    sta f_res
+    lda fi_cutoff,y
+    sta f_pos
+    tay
+    lda ft_ticks,y
+    sta f_left
+    lda ft_lo,y
+    sta f_lo
+    lda ft_hi,y
+    sta f_hi
+    jmp cutoff
+step_filter:
+    lda f_left
+    beq filter_done
+    ldy f_pos
+    dec f_left
+    bne @same
+    iny
+    lda ft_ticks,y
+    cmp #JUMP
+    bne :+
+    lda ft_lo,y
+    tay
+    lda ft_ticks,y
+:   sta f_left
+    sty f_pos
+    lda ft_step,y
+    bne @ramp
+    lda ft_lo,y
+    sta f_lo
+    lda ft_hi,y
+    sta f_hi
+    jmp cutoff
+@ramp:
+    lda ft_step-1,y
+    bne @add                    ; a long ramp goes on
+    sta f_frac
+    beq @add
+@same:
+    lda ft_step,y
+    beq filter_done
+@add:
+    clc
+    lda f_frac
+    adc ft_step,y
+    sta f_frac
+    lda f_lo
+    adc ft_lo,y
+    sta f_lo
+    lda f_hi
+    adc ft_hi,y
+    sta f_hi
+cutoff:
+    lda f_lo
+    lsr
+    lsr
+    lsr
+    lsr
+    lsr
+    sta sh_cut
+filter_done:
+    rts
+
+voice_bit:
+    .byte 1, 2, 4
+.endif
+
 ; ============================================================================
 ; Master volume, by bars
 ; ============================================================================
@@ -1194,5 +1375,5 @@ volume_time:                    ; ticks of this bar; it starts on its first whol
 
 .segment "RODATA"
 ; PAL frequencies of all notes from C-0 (16 Hz), and one more to calculate between them
-f_lo:   .lobytes FREQUENCIES
-f_hi:   .hibytes FREQUENCIES
+fq_lo:  .lobytes FREQUENCIES
+fq_hi:  .hibytes FREQUENCIES

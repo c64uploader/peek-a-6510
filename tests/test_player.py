@@ -18,8 +18,10 @@ needs_cl65 = pytest.mark.skipif(shutil.which("cl65") is None, reason="cl65 not f
 SMALL = """# Small test
 tempo 2.5
 bar 16
+filter wah low 480 380>200*9 res 8
+filter wobble band+high loop 180>7ff*11 300*2 res f voices 1 3
 ins sweep pulse 5-8 step 40 every 2 start 600 adsr 09 a8 vib 7 .3 after 4 rise 9
-ins table pulse 700*3 a00 300 adsr 0a 89 wave 81 41*4 40 pitch +12 +7*2 -0.5 hr 1
+ins table pulse 700*3 a00 300 filter wah adsr 0a 89 wave 81 41*4 40 pitch +12 +7*2 -0.5 hr 1
 ins loops pulse 300 loop 200>a00*30 a00>200*9 adsr 0a 89 wave 81 loop 41 40 pitch +2 loop +0 +4>-3*5
 ins falls pulse 9-c step 18 every 2 start b00 reset adsr 0a 89 pitch =4400>=0800*9 +2>+0*150 vib 9 1
 ins drum noise adsr 08 00 pitch =4400 =2000*2 =0800 wave 81 11 80
@@ -34,8 +36,8 @@ v7 | > | @drum C3:1 C3:1 .6 @table B6:8 | ~C3:8 .8
 B = A v-3
 B.2 | @wide C0:16 | = | =
 C:
-| @high A7:3 ~B7:13 | @loops C4:9 ~E4:7 | @falls C3:3 C3:13
-| > | > | >
+| @high A7:3 ~B7:13 | @loops C4:9 ~E4:7 | @falls C3:3 C3:13 | .2 wobble:14
+| > | > | > | >
 | @falls G3:16 | > | C5:16
 """
 
@@ -108,6 +110,12 @@ def test_examples_play_the_same_and_stay_small(name: str, tmp_path: Path) -> Non
     assert compare(t, tmp_path / "x.sid") == []
     labels = player.build(t, tmp_path / "y.sid")
     assert labels["tune_data_end"] - labels["tune_data"] <= len(t.text.encode())
+
+
+@needs_cl65
+def test_a_tie_into_a_loop_is_in_range(tmp_path: Path) -> None:
+    line = "tempo 5\nbar 16\nins z tri adsr 09 a8 pitch +36 loop +0 +4\n"
+    assert compare(tune.parse(line + "| @z C4:4 ~A6:12 | . | ."), tmp_path / "x.sid") == []
 
 
 @needs_cl65

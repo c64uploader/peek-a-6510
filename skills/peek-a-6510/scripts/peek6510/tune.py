@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import math
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache, cached_property
 from pathlib import Path
@@ -111,6 +111,17 @@ class Sweep:
 
 
 @dataclass(frozen=True)
+class Filter:
+    """The one filter of the SID: its type, cutoff and resonance."""
+
+    name: str
+    mode: int  # bits 4 to 7 of $D418
+    cutoff: Table  # 11 bits
+    res: int = 0
+    voices: int = 7  # bits, for a filter that plays on its own
+
+
+@dataclass(frozen=True)
 class Instrument:
     """The registers of one voice, tick by tick from the start of a note."""
 
@@ -122,6 +133,7 @@ class Instrument:
     pitch: Table  # in 1/256 semitones; or FIXED + frequency register
     vibrato: tuple[int, float, int, int] | None = None  # period, depth, after, rise
     hard_restart: int = 3  # ticks of hard restart before the next note
+    filter: Filter | None = None  # its notes start it
 
     @property
     def is_drum(self) -> bool:
@@ -227,12 +239,54 @@ def _reset(sweep: Sweep) -> Table:
     return Table((*first, glide(top, low), glide(low, top)), len(first))
 
 
-def _parse_instrument(name: str, words: Sequence[str]) -> Instrument:
+_MODES = {"low": 0x10, "band": 0x20, "high": 0x40}
+
+
+def _parse_filter(name: str, words: Sequence[str]) -> Filter:
+    modes = words[0].split("+")
+    if not set(modes) <= set(_MODES):
+        raise ValueError("a filter starts with low, band or high, or some of them: `low+high`")
+    options: dict[str, list[str]] = {"cutoff": []}
+    target = options["cutoff"]
+    for word in words[1:]:
+        if word in ("res", "voices", "mute3"):
+            target = options[word] = []
+        else:
+            target.append(word)
+    if not options["cutoff"]:
+        raise ValueError("the cutoff is missing: `low 480`, from 000 to 7ff")
+    res = options.get("res", ["0"])
+    if len(res) != 1 or not re.fullmatch(r"[0-9a-f]", res[0]):
+        raise ValueError("`res` needs one digit, 0 to f")
+    voices = options.get("voices", ["1", "2", "3"])
+    if not voices or not set(voices) <= {"1", "2", "3"}:
+        raise ValueError("`voices` needs some of 1 2 3")
+    if options.get("mute3"):
+        raise ValueError("`mute3` takes no value")
+    mode = sum(_MODES[word] for word in set(modes)) | (0x80 if "mute3" in options else 0)
+    cutoff = _table("cutoff", options["cutoff"], 0x7FF)
+    return Filter(name, mode, cutoff, int(res[0], 16), sum(1 << int(v) - 1 for v in set(voices)))
+
+
+def _parse_instrument(
+    name: str, words: Sequence[str], filters: Mapping[str, Filter] | None = None
+) -> Instrument:
     if not words or words[0] not in WAVES:
         raise ValueError(f"an instrument starts with {', '.join(WAVES)}")
     wave, shape, options = WAVES[words[0]], [], {}
     target = shape
-    for word in words[1:]:
+    words = list(words[1:])
+    chosen = None
+    if "filter" in words:
+        at = words.index("filter")
+        known = filters or {}
+        if words[at + 1 : at + 2] == [] or words[at + 1] not in known:
+            raise ValueError(
+                f"`filter` needs the name of a filter: {', '.join(known) or 'none yet'}"
+            )
+        chosen = known[words[at + 1]]
+        del words[at : at + 2]
+    for word in words:
         if word in _OPTIONS:
             if word in options:
                 raise ValueError(f"`{word}` is there twice")
@@ -297,9 +351,8 @@ def _parse_instrument(name: str, words: Sequence[str]) -> Instrument:
         vibrato = int(period), float(depth), after, rise
         if vibrato[0] < 2:
             raise ValueError("a vibrato swing takes 2 ticks or more")
-    return Instrument(
-        name, control, ad, sr, width, pitch, vibrato, int(options.get("hr", ["3"])[0])
-    )
+    restart = int(options.get("hr", ["3"])[0])
+    return Instrument(name, control, ad, sr, width, pitch, vibrato, restart, chosen)
 
 
 # 2. The tune ----------------------------------------------------------------------------------
@@ -322,6 +375,15 @@ class Note:
 
 
 @dataclass(frozen=True)
+class Play:
+    """A filter in the fourth column of the bars."""
+
+    row: int
+    rows: int
+    filter: Filter
+
+
+@dataclass(frozen=True)
 class Bar:
     label: str  # "Hymn.3": section and bar, as in the text
     volume: int
@@ -337,6 +399,7 @@ class Tune:
     notes: list[Note]
     tick: int = FRAME  # cycles from one tick to the next; shorter in a multispeed tune
     text: str = field(default=Text(), compare=False)
+    plays: list[Play] = field(default_factory=list)
 
     def __repr__(self) -> str:
         places = ", ".join(f"{name} {n}" for name, n in self.sections.items())
@@ -347,14 +410,16 @@ class Tune:
         )
 
     def show(self, *names: str) -> Text:
-        """The lines of these sections, instruments, chords or arpeggio patterns."""
+        """The lines of these sections, instruments, filters, chords or arpeggio patterns."""
         lines, wanted = self.text.splitlines(), set()
         for name in names:
             found = {b.line for b in self.bars if b.label.rsplit(".", 1)[0] == name}
             found |= {
                 n
                 for n, line in enumerate(lines, 1)
-                if re.match(rf"(ins|chord|arp)\s+{re.escape(name)}\s|{re.escape(name)}:\s*$", line)
+                if re.match(
+                    rf"(ins|chord|arp|filter)\s+{re.escape(name)}\s|{re.escape(name)}:\s*$", line
+                )
             }
             if not found:
                 raise ValueError(f"nothing is called `{name}`")
@@ -469,7 +534,52 @@ class Tune:
                     part[start + j] = q & 255, q >> 8, w & 255, w >> 8, control, ad, sr
                 part[stop:following] = part[stop - 1]
                 part[stop:following, 4] &= 0xFE
+        self._filter(table)
         return table
+
+    @property
+    def first_filtered(self) -> int:
+        """Bits of the voices whose first note has a filter."""
+        first = {note.voice: note for note in reversed(self.notes)}
+        return sum(1 << voice for voice, note in first.items() if note.instrument.filter)
+
+    def _filter(self, table: np.ndarray) -> None:
+        """The filter registers of every tick.
+
+        A filter in the fourth column decides alone. Otherwise the newest note with a filter
+        moves the cutoff, and each voice is filtered if its last note has a filter."""
+        starts: dict[int, list[Note]] = {}
+        for note in sorted(self.notes, key=lambda note: -note.voice):  # voice 1 comes last
+            starts.setdefault(self.at(note.row), []).append(note)
+        plays = {self.at(play.row): play.filter for play in self.plays}
+        ends = {self.at(play.row + play.rows) for play in self.plays}
+        firsts = [(f, 0, x) for f, x in plays.items()] + [
+            (f, 1, note.instrument.filter)
+            for f, notes in starts.items()
+            for note in notes
+            if note.instrument.filter
+        ]
+        if not firsts:
+            return
+        # type, resonance and voices before the first note: a change of them can click
+        now = min(reversed(firsts), key=lambda item: item[:2])[2]
+        began, voices, alone = None, self.first_filtered, False
+        for f in range(len(table)):
+            alone = alone and f not in ends
+            for note in starts.get(f, []):
+                bit = 1 << note.voice
+                voices = voices | bit if note.instrument.filter else voices & ~bit
+                if note.instrument.filter and not alone and f not in plays:
+                    now, began = note.instrument.filter, f
+            if f in plays:
+                now, began, alone = plays[f], f, True
+            cutoff = now.cutoff[0 if began is None else f - began]
+            table[f, 21:24] = (
+                cutoff & 7,
+                cutoff >> 3,
+                now.res << 4 | (now.voices if alone else voices),
+            )
+            table[f, 24] |= now.mode
 
     def log(self, first: int = 1, last: int | None = None) -> Log:
         """Register writes of bars `first` to `last`, for everything in `peek6510.sound`."""
@@ -543,9 +653,7 @@ def load(path: str | Path) -> Tune:
 
 # 3. The text ----------------------------------------------------------------------------------
 
-Event = tuple[
-    str, int, int, "Instrument | None"
-]  # (kind, midi, rows, instrument); kinds: note tied > .
+Event = tuple[str, int, int, Instrument | Filter | None]  # note, tied, filter, > or .; pitch; rows
 Cell = list[Event]
 
 
@@ -558,7 +666,8 @@ class _Line:
 
 
 _ZERO = Table(((0, 1, 0),))
-UNKNOWN = Instrument("", _ZERO, 0, 0, _ZERO, _ZERO)  # stands in for an instrument with a mistake
+UNKNOWN = Instrument("", _ZERO, 0, 0, _ZERO, _ZERO)
+_NO_FILTER = Filter("", 0, _ZERO)  # stands in for an instrument with a mistake
 
 
 class _Parser:
@@ -566,6 +675,7 @@ class _Parser:
         self.tempo, self.bar, self.unit, self.tick = 3.0, 32, 1, FRAME
         self.instruments: dict[str, Instrument] = {}
         self.chords: dict[str, list[int]] = {}
+        self.filters: dict[str, Filter] = {}
         self.arps: dict[str, tuple[Instrument | None, list[tuple[int | None, float]]]] = {}
         self.sections: dict[str, list[_Line]] = {}
         self.section = ""
@@ -587,7 +697,11 @@ class _Parser:
         elif head == "ins" and len(words) > 2:
             name = self.new(words[1], self.instruments)
             self.instruments[name] = UNKNOWN  # so that a mistake here is reported only here
-            self.instruments[name] = _parse_instrument(name, words[2:])
+            self.instruments[name] = _parse_instrument(name, words[2:], self.filters)
+        elif head == "filter" and len(words) > 2:
+            name = self.new(words[1], self.filters)
+            self.filters[name] = _NO_FILTER
+            self.filters[name] = _parse_filter(name, words[2:])
         elif head == "chord" and len(words) > 2:
             self.chords[self.new(words[1], self.chords)] = [midi(word) for word in words[2:]]
         elif head == "arp" and len(words) > 2:
@@ -661,8 +775,11 @@ class _Parser:
             else:
                 raise ValueError(f"cannot read `{word}`; before the first | comes `v0` to `v15`")
         fields = [cell.strip() for cell in rest.split("|")]
-        if len(fields) != 3:
-            raise ValueError(f"a bar has three voices, `one | two | three`; found {len(fields)}")
+        if len(fields) not in (3, 4):
+            raise ValueError(
+                f"a bar has three voices and can have filters, `one | two | three | filter`; "
+                f"found {len(fields)}"
+            )
         old = None
         if target:
             name, index = target.split(".")
@@ -675,11 +792,11 @@ class _Parser:
                 self.sections["A"] = []
             self.volume = self.volume if volume is None else volume
             lines = self.sections[self.section]
-            silent: list[Cell] = [[(".", 0, self.bar, None)]] * 3  # stays if there is a mistake
+            silent: list[Cell] = [[(".", 0, self.bar, None)]] * 4  # stays if there is a mistake
             label = f"{self.section}.{len(lines) + 1}"
             lines.append(_Line(self.volume, silent, label, number))
         cells: list[Cell] = []
-        for voice, cell in enumerate(fields):
+        for voice, cell in enumerate(fields[:3]):
             if cell == "=":
                 if not old:
                     raise ValueError("`=` only works when you change a bar of a section")
@@ -689,6 +806,13 @@ class _Parser:
                 cells.append(self.cell(cell, voice))
             except ValueError as e:
                 raise ValueError(f"voice {voice + 1}: {e}") from None
+        if len(fields) == 4 and fields[3] != "=":
+            try:
+                cells.append(self.filter_cell(fields[3]))
+            except ValueError as e:
+                raise ValueError(f"filter: {e}") from None
+        else:
+            cells.append(old.cells[3] if old else [(".", 0, self.bar, None)])
         if old:
             old.cells, old.line = cells, number
             old.volume = old.volume if volume is None else volume
@@ -743,11 +867,35 @@ class _Parser:
                     kind = "tied" if name[0] == "~" else "note"
                     pitch = midi(name.removeprefix("~"))
                     out.append(self.note(kind, pitch, beats, self.current[voice]))
-        total = sum(event[2] for event in out)
+        return self.full(out)
+
+    def full(self, cell: Cell) -> Cell:
+        total = sum(event[2] for event in cell)
         if total != self.bar:
             have, want = total / self.unit, self.bar / self.unit
             raise ValueError(f"{have:g} long, but a bar is {want:g}")
-        return out
+        return cell
+
+    def filter_cell(self, text: str) -> Cell:
+        """The fourth column of one bar: `choir:16 .8 >:8`."""
+        if text in ("", ".", ">"):
+            return [(text or ".", 0, self.bar, None)]
+        out: Cell = []
+        for word in text.split():
+            m = re.fullmatch(rf"(\.)({_LENGTH})|(>|\w+):({_LENGTH})", word)
+            name = m and (m[1] or m[3])
+            if not m or not (name in (".", ">") or name in self.filters):
+                raise ValueError(
+                    f"cannot read `{word}`; use `NAME:8`, `.8` or `>:8`; "
+                    f"filters: {', '.join(self.filters) or 'none'}"
+                )
+            rows = self.rows(float(m[2] or m[4]))
+            out.append(
+                (name, 0, rows, None)
+                if name in (".", ">")
+                else ("filter", 0, rows, self.filters[name])
+            )
+        return self.full(out)
 
     def note(self, kind: str, pitch: int, beats: float, which: Instrument | None) -> Event:
         if which is None:
@@ -779,7 +927,7 @@ def parse(text: str) -> Tune:
             for kind, pitch, rows, which in line.cells[voice]:
                 if kind == ".":
                     last = None
-                elif kind == "note" and which:
+                elif kind == "note" and isinstance(which, Instrument):
                     last = Note(voice, row, rows, pitch, which)
                     notes.append(last)
                 elif last is None:
@@ -790,6 +938,18 @@ def parse(text: str) -> Tune:
                         last.ties.append((row - last.row, pitch))
                     last.rows += rows
                 row += rows
+    plays: list[Play] = []
+    row, sounds = 0, False
+    for line in lines:
+        for kind, _, rows, which in line.cells[3]:
+            if isinstance(which, Filter):
+                plays.append(Play(row, rows, which))
+            elif kind == ">" and sounds:
+                plays[-1] = Play(plays[-1].row, plays[-1].rows + rows, plays[-1].filter)
+            elif kind == ">":
+                problems.append(f"line {line.line}: filter: no filter to hold on to")
+            sounds = kind != "."
+            row += rows
     if problems:
         raise TuneError(problems)
     return Tune(
@@ -800,4 +960,5 @@ def parse(text: str) -> Tune:
         sorted(notes, key=lambda note: (note.row, note.voice)),
         parser.tick,
         Text(text),
+        plays,
     )

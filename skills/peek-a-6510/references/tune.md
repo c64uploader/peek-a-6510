@@ -41,7 +41,7 @@ pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav"
 | Call | For |
 |---|---|
 | `t` | length, tempo, sections with their first bar, instruments |
-| `t.show("Hymn", "horn")` | the lines of these sections, instruments, chords or arps, instead of the whole file |
+| `t.show("Hymn", "horn")` | the lines of these sections, instruments, filters, chords or arps, instead of the whole file |
 | `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
 | `t.save(path)` | `.tune` text, `.wav` sound or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 6 |
 | `review.review(t, 5, 12)` | measure only these bars, 1 to 2 s. Compare it with a review of the same bars |
@@ -143,7 +143,25 @@ v8 | D5:4 .4 | up Dm | D2:8
 
 `A>B*12` starts at A and reaches B after 12 ticks, where the next value takes over. So give the next ramp the same B, and there is no step between them. At the end of a table B stays. A tied note does not start the tables again.
 
-**Not in the language yet:** the filter, tempo changes inside a tune, and slides from one note to the next.
+### Filter
+
+```
+filter wah   low 480 380 280 200  res 8
+filter choir band 180>240*60  res f  voices 1 2
+ins bass saw adsr 0a a8 filter wah
+
+| @bass C2:8 E2:8 | . | . |                  # each note of the bass starts `wah`
+| @lead C4:16 | @low C2:16 | . | choir:16    # `choir` plays on its own
+```
+
+The SID has one filter for all voices. Its type is `low`, `band`, `high` or a sum such as `low+high`. The cutoff goes from `000` to `7ff`, with loops and ramps; `res` from `0` to `f`. `mute3` silences voice 3.
+
+- **In an instrument:** its notes are filtered and start the cutoff again. The newest note of all voices moves it, voice 1 if two start together. A tied note does not.
+- **In the fourth column,** which can be left out: `NAME:8`, `.8`, `>:8`, as in a voice. It alone decides the cutoff, and which `voices` are filtered (default: all).
+- **Clicks:** on a 6581 a voice jumps when it goes into the filter or out of it. If its first note has a filter, that happens before the music. In the middle of a tune do it while something loud plays.
+- The default 6581 lets nothing through below about `020`, an 8580 still does: check both.
+
+**Not in the language yet:** tempo changes inside a tune, and slides from one note to the next.
 
 ## 4. Read a tune
 
@@ -156,6 +174,7 @@ v8 | D5:4 .4 | up Dm | D2:8
 | `note starts` | an attack within one tick |
 | `pitch` | within half a semitone, so vibrato and detune do not count |
 | `waveform`, `envelope` | the same register values |
+| `filter` | the same voices, and the cutoff within `$40`. Low if the filter moves on its own: that is not read |
 | `pulse width` | within `$80`. Can be low for a sweep that goes on from note to note: it moves the same way, but not in phase |
 
 In 120 random tunes, 45 s of each, half had 100% of the note starts, waveforms and pulse widths right, 99% of the envelopes, and 94% of the pitch or more. The mean of the pitch is lower, 90%: slides from note to note are not read yet.
@@ -222,7 +241,7 @@ irq:
 ```
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
-- **Memory:** the player has 2.5 KB. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Memory:** the player has 2.5 KB, 2.8 KB if the tune uses the filter. Northern Water, 2 minutes, has 1.4 KB of data. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
 - **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70.
-- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` and all `pitch` tables each, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 volume changes. `save` says which one a tune breaks.
+- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave`, all `pitch` and all cutoff tables each, 96 filters, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 volume changes. `save` says which one a tune breaks.
 - **End:** the last notes fade, then it stays silent. `tune_init` starts it again.
