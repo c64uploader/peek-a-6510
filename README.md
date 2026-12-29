@@ -17,6 +17,8 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
   - `peek6510.image` turns images into C64 bitmaps.
 - [`references/`](skills/peek-a-6510/references/): guides to the package and the C64 hardware.
 
+If you use [BotDepot](https://github.com/tsaarni/botdepot): [`contrib/botdepot`](contrib/botdepot/) shows a tune, or two versions of it, on a page where you can listen, compare and comment.
+
 ## Examples
 
 You need [cc65](https://cc65.github.io/) to build and [VICE](https://vice-emu.sourceforge.io/) to run them (macOS: `brew install cc65 vice`).
