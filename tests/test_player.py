@@ -19,25 +19,25 @@ needs_cl65 = pytest.mark.skipif(shutil.which("cl65") is None, reason="cl65 not f
 SMALL = """# Small test
 tempo 2.5
 bar 16
-filter wah low 480 380>200*9 res 8
-filter wobble band+high loop 180>7ff*11 300*2 res f voices 1 3
-ins sweep pulse 5-8 step 40 every 2 start 600 adsr 09 a8 vib 7 .3 after 4 rise 9
-ins table pulse 700*3 a00 300 filter wah adsr 0a 89 wave 81 41*4 40 pitch +12 +7*2 -0.5 hr 1
-ins loops pulse 300 loop 200>a00*30 a00>200*9 adsr 0a 89 wave 81 loop 41 40 pitch +2 loop +0 +4>-3*5
-ins falls pulse 9-c step 18 every 2 start b00 reset adsr 0a 89 pitch =4400>=0800*9 +2>+0*150 vib 9 1
-ins drum noise adsr 08 00 pitch =4400 =2000*2 =0800 wave 81 11 80
+filter wah low 480 380 /200:9 res 8
+filter wobble band+high loop 180 /7ff:11 300:2 res f voices 1 3
+ins sweep pulse 5ff-800 step 40 every 2 start 600 adsr 09 a8 vib 7 .3 after 4 rise 9
+ins table pulse 700:3 a00 300 filter wah adsr 0a 89 wave 81 41:4 40 pitch +12 +7:2 -0.5 hr 1
+ins loops pulse 300 200 loop /a00:30 /200:9 adsr 0a 89 wave 81 loop 41 40 pitch +2 loop +0 +4 /-3:5
+ins falls = sweep pulse 9ff-c00 step 18 start b00 reset pitch =4400 /=0800:9 +2 /+0:150 vib 9 1
+ins drum wave 81 11 80 adsr 08 00 pitch =4400 =2000:2 =0800
 ins high saw adsr 0a a8 vib 7 .2 rise 5
-ins wide tri adsr 2d 58 vib 50 3 rise 40 gateoff 9 hr 5
+ins wide = high tri adsr 2d 58 vib 50 3 rise 40 gateoff 9 hr 5
 chord Dm D3 F3 A3
-arp up @table 1:1 2:1 3:2 .4
+arp up @table 1:1 2:1 3:2 .:4
 
 A:
-v12 | @sweep C4:3 ~G4:2 .1 C5:10 | up Dm up Dm | @wide A2:16
-v7 | > | @drum C3:1 C3:1 .6 @table B6:8 | ~C3:8 .8
+v12 | @sweep C4:3 ~G4:2 .:1 C5:10 | up Dm up Dm | @wide A2:16
+v7 | > | @drum C3:1 C3:1 .:6 @table B6:8 | ~C3:8 .:8
 B = A v-3
 B.2 | @wide C0:16 | = | =
 C:
-| @high A7:3 ~B7:13 | @loops C4:9 ~E4:7 | @falls C3:3 C3:13 | .2 wobble:14
+| @high A7:3 ~B7:13 | @loops C4:9 ~E4:7 | @falls C3:3 C3:13 | .:2 wobble:14
 | > | > | > | >
 | @falls G3:16 | > | C5:16
 """
@@ -96,20 +96,20 @@ def test_tempos_that_are_the_same_for_the_player(last: str, tmp_path: Path) -> N
 
 
 GLIDING = """tempo 4\nbar 16
-filter grain low+band 190>020*90 res f voices 1 2 mute3 fm 70
-filter other low 7ff>100*20 res 4 fm ff
+filter grain low+band 190 /020:90 res f voices 1 2 mute3 fm 70
+filter other low 7ff /100:20 res 4 fm ff
 filter plain low 400 res 4
 ins a saw adsr 09 a8 glide 2
-ins b pulse 5-8 step 40 adsr 09 a8 glide 7 vib 7 .3 after 4 rise 9 hr 0
-ins c tri adsr 09 a8 pitch =4400*2 +12 +0 glide 1
+ins b pulse 5ff-800 step 40 adsr 09 a8 glide 7 vib 7 .3 after 4 rise 9 hr 0
+ins c tri adsr 09 a8 pitch =4400:2 +12 +0 glide 1
 ins d tri adsr 09 a8 filter other
-ins e tri adsr 09 a8 pitch +11*2 +11>-12*9 glide 5
+ins e tri adsr 09 a8 pitch +11:3 /-12:9 glide 5
 ins f saw adsr 09 a8 glide 2 now
-ins g tri adsr 09 a8 pitch =4400*2 +12 +0 glide 1 now vib 7 .3 after 4
-| @a C4:4 G4:4 ~C5:4 ~C5:1 /A3:3 | @b C1:2 B7:6 C0:8 | @c C4:4 .4 E4:4 @d E2:4 | grain:8 plain:8
-| @d C4:2 @a C3:6 .2 C6:6 | > | @c C2:8 ~C7:8 | .
+ins g tri adsr 09 a8 pitch =4400:2 +12 +0 glide 1 now vib 7 .3 after 4
+| @a C4:4 G4:4 ~C5:4 ~C5:1 /A3:3 | @b C1:2 B7:6 C0:8 | @c C4:4 .:4 E4:4 @d E2:4 | grain:8 plain:8
+| @d C4:2 @a C3:6 .:2 C6:6 | > | @c C2:8 ~C7:8 | .
 | @e C7:8 C1:8 | @e C1:4 C7:6 C1:6 | . | .
-| @f C4:2 C4:2 C7:4 ~C1:4 /E1:4 | @g C1:4 B6:4 @f C1:4 @a C5:4 | @f .4 E4:4 @g F4:2 G4:6 | ."""
+| @f C4:2 C4:2 C7:4 ~C1:4 /E1:4 | @g C1:4 B6:4 @f C1:4 @a C5:4 | @f .:4 E4:4 @g F4:2 G4:6 | ."""
 
 
 @needs_cl65
@@ -119,11 +119,41 @@ def test_glides_and_filter_fm(speed: str, tmp_path: Path) -> None:
     assert compare(tune.parse(text), tmp_path / "x.sid") == []
 
 
+REAL = """tempo 3.3
+bar 16
+tuning +35
+hr 2 0f 00
+skip row
+ins lead pulse 380-c80 step 40 start 800 adsr 2a c9 vib 8 =c after 9
+ins soft = lead adsr 0a 89 vib 10 .3 after 3 rise 9 skip none
+ins odd = lead vib 6 =123 after 0 every 2 hr 3 ff f3 pitch +0:9 =2000:3 loop +0 +4 +7
+ins kick wave 81 11 adsr 09 09 pitch =1b60 +12 +5 +0
+ins slow pulse 200 loop /a00:30 /200:20 adsr 4a ca glide 2 vib 9 .5 after 2
+ins again = lead pulse 380-c80 reset vib 2 =5 hr 4
+filter f low 600 /180:20 180:30 /400:40 res a
+
+A:
+| @lead A4:4 C5:4 ~E5:8 | @kick C2:2 @soft A3:14 | @slow A2:16 | COLUMN
+| >:6 @odd C3:10 | @slow C4:3 E4:13 | @again C4:5 ~G4:5 /C5:6 | .
+tempo 2
+v9 | @lead C1:16 | @lead C6:15 .:1 | @odd A3:9 >:3 C1:4 | .
+tempo 1
+| @lead C4:16 | @again C3:3 C3:13 | @slow C5:16 | ."""
+
+
+@needs_cl65
+@pytest.mark.parametrize("speed", ["", "tick 4914\n"])
+@pytest.mark.parametrize("column", [".", "f:8 .:8"])
+def test_what_real_players_do(column: str, speed: str, tmp_path: Path) -> None:
+    text = speed + REAL.replace("COLUMN", column)
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
 @needs_cl65
 @pytest.mark.parametrize("bar, turn, tail", [(8, 8, "tempo 2\n| >:8 | . | .\n"), (16, 49, "")])
 def test_a_held_note_does_not_glide_again(bar: int, turn: int, tail: str, tmp_path: Path) -> None:
     """The player cuts it at a new tempo and after 255 rows, where its table can move."""
-    text = f"tempo 1\nbar {bar}\nins a saw adsr 09 a8 pitch +0*{turn} +12*8 glide 3\n"
+    text = f"tempo 1\nbar {bar}\nins a saw adsr 09 a8 pitch +0:{turn} +12:8 glide 3\n"
     text += f"| @a C4:{bar} | . | .\n" + (tail or "| > | . | .\n" * 18)
     assert compare(tune.parse(text), tmp_path / "x.sid") == []
 
@@ -152,20 +182,20 @@ def test_the_interrupt_of_filter_fm(tmp_path: Path) -> None:
 
 @needs_cl65
 def test_a_filter_does_not_touch_the_slides(tmp_path: Path) -> None:
-    text = """tempo 5\nbar 16\nfilter pad band 180>240*60 res f\nins a saw adsr 09 a8
-| @a C4:1 /C6:15 | @a C3:1 /C5:15 | @a C5:1 /C2:15 | .1 pad:3 pad:12"""
+    text = """tempo 5\nbar 16\nfilter pad band 180 /240:60 res f\nins a saw adsr 09 a8
+| @a C4:1 /C6:15 | @a C3:1 /C5:15 | @a C5:1 /C2:15 | .:1 pad:3 pad:12"""
     assert compare(tune.parse(text), tmp_path / "x.sid") == []
 
 
 @needs_cl65
 def test_long_notes_and_many_instruments(tmp_path: Path) -> None:
     head = "tempo 1\nbar 64\nins a saw adsr 09 a8 hr 3\n"
-    for tail in ("| >:1 .63 | . | .", "| >:62 .2 | . | .\n| D4:64 | . | ."):
+    for tail in ("| >:1 .:63 | . | .", "| >:62 .:2 | . | .\n| D4:64 | . | ."):
         long = head + "| @a C4:64 | . | .\n" + "| > | . | .\n" * 3 + tail
         assert compare(tune.parse(long), tmp_path / "x.sid") == []
     names = range(256)
     many = "tempo 2\nbar 4\n" + "".join(
-        f"ins i{n} pulse 5-8 step 4 start 6{n:02x} adsr 09 a8\n" for n in names
+        f"ins i{n} pulse 5ff-800 step 4 start 6{n:02x} adsr 09 a8\n" for n in names
     )
     many += "".join(f"| @i{n} C4:4 | . | .\n" for n in names)
     assert compare(tune.parse(many), tmp_path / "x.sid") == []
@@ -246,7 +276,7 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
     ("line", "message"),
     [
         ("ins z tri adsr 09 a8\n| @z C8:16 | . | .", "only C0 to B7"),
-        ("ins z tri adsr 09 a8 pitch +0*2 +12\n| @z C4:8 ~B7:8 | . | .", "@z B7 with `pitch .12`"),
+        ("ins z tri adsr 09 a8 pitch +0:2 +12\n| @z C4:8 ~B7:8 | . | .", "@z B7 with `pitch .12`"),
         ("ins z tri adsr 09 a8 pitch +0.999\n| @z B7:16 | . | .", "only C0 to B7"),
         ("| . | . | .", "no notes"),
         ("tempo 260\nins z tri adsr 09 a8\n| @z C4:16 | . | .", "tempo below 256"),

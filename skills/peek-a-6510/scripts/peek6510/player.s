@@ -49,7 +49,7 @@ E_TEMPO = $65                   ; the number of a tempo follows
 E_END   = $7f                   ; end of the bar
                                 ; $80-$bf: length 1-64, $c0-$ff: instrument 0-63
 JUMP    = 127                   ; ticks of a table row: go to the row in its value
-STREAMS = 3 + FILTER_COLUMN      ; three voices, and the filters of the fourth column
+STREAMS = 3 + FILTER_COLUMN + SKIPS ; three voices, the filters of the fourth column, the rows
 K_NOTE  = 0
 K_TIE   = 1
 K_REST  = 2                     ; also after the end of the voice
@@ -81,7 +81,7 @@ wide_hi: .res 3
 fixed:  .res 3                  ; no vibrato: a frequency register from the table
 moved:  .res 3                  ; a new note or row of the pitch table
 dirty:  .res 3                  ; `wide` must be calculated
-todo:   .res 3                  ; a table runs, or `moved` or `unset` is set
+todo:   .res 3                  ; a table runs, or `moved` is set
 c_pos:  .res 3                  ; rows of the tables, and ticks left in them
 c_left: .res 3
 p_pos:  .res 3
@@ -94,11 +94,7 @@ w_left: .res 3
 w_frac: .res 3                  ; the same for the pulse width: the rest is in sh_plo, sh_phi
 w_wait: .res 3                  ; pulse sweep: ticks to the next step
 w_down: .res 3
-clk_lo: .res 3                  ; vibrato: ticks in which the voice sounded
-clk_hi: .res 3
-period: .res 3
-phase:  .res 3                  ; clk mod period
-unset:  .res 3                  ; the phase is not calculated yet
+phase:  .res 3                  ; of the vibrato, in ticks
 delay:  .res 3
 grow_lo: .res 3
 grow_hi: .res 3
@@ -154,6 +150,13 @@ g_new:  .res 3                  ; a tie starts a glide
 .endif
 .if TEMPOS > 1
 s_tempo: .res STREAMS
+.endif
+.if VIB_STEPS
+b_lo:   .res 3                  ; what a vibrato of constant steps adds now
+b_hi:   .res 3
+.endif
+.if SKIPS
+row_tick: .res 1                ; 1 on the first tick of a row
 .endif
 .if SLIDES
 n_slide: .res STREAMS                 ; the next event slides
@@ -248,6 +251,27 @@ prepare:
 :   stx turn
     lda #0
     sta busy
+.if SKIPS                       ; the last stream has one event in each row
+    ldx #STREAMS - 1
+    lda left_lo,x
+    ora left_hi,x
+    bne @in_row
+    lda pending,x
+    beq :+
+    jsr read_all
+:   lda n_lo,x
+    sta left_lo,x
+    lda n_hi,x
+    sta left_hi,x
+    lda #1
+    sta pending,x
+    bne @row                    ; always
+@in_row:
+    lda #0
+@row:
+    sta row_tick
+    jsr count
+.endif
     ldx #2                      ; voices share pulse sweeps: the order matters
     jsr voice
     dex
@@ -623,12 +647,6 @@ voice:
 .endif
     lda i_period,y
     beq @tables
-    cmp period,x
-    beq @vibrato
-    sta period,x                ; another swing: `later` finds its phase
-    lda #1
-    sta unset,x
-@vibrato:
     lda i_after,y
     sta delay,x
 .if !GLIDES
@@ -650,6 +668,11 @@ voice:
     sta grow_hi,x
     sta wide_lo,x
     sta wide_hi,x
+    sta phase,x
+.if VIB_STEPS
+    sta b_lo,x
+    sta b_hi,x
+.endif
 @tables:
     lda i_width,y
     sta w_pos,x
@@ -689,54 +712,9 @@ voice:
 
 ; ---- the ticks after it
 later:
-    inc clk_lo,x
-    bne :+
-    inc clk_hi,x
-:   lda period,x
-    beq @control
-    inc phase,x
-    cmp phase,x
-    bne @control
-    lda #0
-    sta phase,x
-@control:
     lda todo,x
-    bne :+
-    jmp @steady
-:   lda unset,x
-    beq @table
-    lda delay,x
-    beq @divide_now
-    lda busy
     bne @table
-@divide_now:                    ; phase = clk mod period
-    inc busy
-    lda #0
-    sta unset,x
-    lda period,x
-    sta mb
-    lda clk_lo,x
-    sta mlo
-    lda clk_hi,x                ; small: subtract, then divide only the low byte
-@high:
-    cmp mb
-    bcc @low
-    sbc mb
-    bcs @high
-@low:
-    ldy #8
-@divide:
-    asl mlo
-    rol
-    bcs @take
-    cmp mb
-    bcc @bit
-@take:
-    sbc mb
-@bit:
-    dey
-    bne @divide
-    sta phase,x
+    jmp @steady
 @table:
     lda c_left,x
     beq @pitch
@@ -848,7 +826,6 @@ later:
     jsr frequency
 :   lda c_left,x
     ora p_left,x
-    ora unset,x
 .if GLIDES
     ora g_lo,x
     ora g_hi,x
@@ -867,6 +844,48 @@ later:
 @to_width:
     jmp @width
 @grow:
+.if SKIPS
+    lda i_skip,y
+    and row_tick
+    beq :+
+    jmp @grown
+:
+.endif
+    inc phase,x
+    lda phase,x
+    cmp i_period,y
+    bne :+
+    lda #0
+    sta phase,x
+:
+.if VIB_STEPS
+    lda i_vib_hi,y
+    ora i_vib_lo,y
+    beq @triangle
+    lda phase,x                 ; a quarter up, a half down, a quarter up
+    cmp i_top,y
+    bcc @rise
+    cmp i_bottom,y
+    bcs @rise
+    sec
+    lda b_lo,x
+    sbc i_vib_lo,y
+    sta b_lo,x
+    lda b_hi,x
+    sbc i_vib_hi,y
+    sta b_hi,x
+    jmp @grown
+@rise:
+    clc
+    lda b_lo,x
+    adc i_vib_lo,y
+    sta b_lo,x
+    lda b_hi,x
+    adc i_vib_hi,y
+    sta b_hi,x
+    jmp @grown
+@triangle:
+.endif
     lda grow_hi,x
     cmp i_full,y
     beq @grown
@@ -888,6 +907,23 @@ later:
     lda #1
     sta dirty,x
 @grown:
+.if VIB_STEPS
+    lda i_vib_hi,y
+    ora i_vib_lo,y
+    beq @scaled
+    lda fixed,x
+    beq :+
+    jmp @width
+:   clc
+    lda base_lo,x
+    adc b_lo,x
+    sta sh_flo,x
+    lda base_hi,x
+    adc b_hi,x
+    sta sh_fhi,x
+    jmp @width
+@scaled:
+.endif
     lda dirty,x
     beq @swing
     cpx turn
@@ -920,17 +956,18 @@ later:
     sta wide_lo,x
 @swing:
     lda fixed,x
-    bne @to_width
-    lda wide_lo,x
+    beq :+
+    jmp @width
+:   lda wide_lo,x
     sta ptr
     lda wide_hi,x
     sta ptr+1
     ldy ins,x
-    lda i_sine,y
+    lda i_shape,y
     clc
     adc phase,x
     tay
-    lda sines,y
+    lda shapes,y
     jsr scale
     sta mhi
     ldy ins,x
@@ -953,6 +990,16 @@ later:
     sta sh_fhi,x
 
 @width:
+.if SKIPS
+    ldy ins,x
+    lda i_skip,y
+    and row_tick
+    beq :+
+    lda w_pos,x
+    bne @held
+    jmp @swept
+:
+.endif
     lda w_pos,x
     beq @sweep
     lda w_left,x
@@ -1078,9 +1125,16 @@ later:
 @hard:
     lda i_off,y                 ; last value of the control table, gate off
     sta sh_ctl,x
+.if RESTARTS
+    lda i_hr_ad,y
+    sta sh_ad,x
+    lda i_hr_sr,y
+    sta sh_sr,x
+.else
     lda #0
     sta sh_ad,x
     sta sh_sr,x
+.endif
 
 count:
     lda left_lo,x

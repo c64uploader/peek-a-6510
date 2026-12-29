@@ -21,11 +21,11 @@ EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 HEAD = """
 tempo 5
 bar 8
-ins a pulse 5-8 step 40 start 600 adsr 09 a8
+ins a pulse 5ff-800 step 40 start 600 adsr 09 a8
 ins b tri adsr 0a 89
 ins c saw adsr 0a 68 wave 81 21 hr 2
 chord Dm D3 F3 A3
-arp up @b 1:2 2:2 3:2 .2
+arp up @b 1:2 2:2 3:2 .:2
 """
 
 
@@ -47,7 +47,7 @@ def problems(body: str) -> str:
 
 
 def test_notes_rests_holds_and_lengths() -> None:
-    t = make("| @a C4:2 .2 :2 E4 G4 | . | .\n| >:4 A4:4 | . | .")
+    t = make("| @a C4:2 .:2 :2 E4 G4 | . | .\n| >:4 A4:4 | . | .")
     assert pitches(t) == [(0, 2, "C4"), (4, 2, "E4"), (6, 6, "G4"), (12, 4, "A4")]
 
 
@@ -81,7 +81,7 @@ def test_all_mistakes_are_reported_with_their_lines() -> None:
 
 
 def test_a_mistake_is_reported_once() -> None:
-    bad = "ins z pulse 5-8 start 200 adsr 09 a8\n"
+    bad = "ins z pulse 800-500 start 200 adsr 09 a8\n"
     assert len(problems(bad + "A:\n| @z C4:8 | . | .\n| D4:8 | . | .\nB = A 2").splitlines()) == 1
     assert len(problems("| C4:8 | . | .\n| D4:8 | . | .\nA.2 | = | = | =").splitlines()) == 1
 
@@ -89,7 +89,7 @@ def test_a_mistake_is_reported_once() -> None:
 @pytest.mark.parametrize(
     ("line", "message"),
     [
-        ("| > | . | .", "no note to hold on to"),
+        ("| @a .:4 ~C4:4 | . | .", "no note to go on from"),
         ("| C4:8 | . | .", "no instrument chosen"),
         ("ins z pulse", "`adsr` is missing"),
         ("ins z pulse adsr 09", "`adsr` needs 2"),
@@ -103,23 +103,102 @@ def test_a_mistake_is_reported_once() -> None:
         ("ins z tri adsr 09 a8 filter wah", "needs the name of a filter"),
         ("| @a C4:8 | . | . | wah:8", "filter: cannot read `wah:8`"),
         ("filter z low 200\n| @a C4:8 | . | . | z:7", "7 long, but a bar is 8"),
-        ("| @a C4:8 | . | . | >", "no filter to hold on to"),
         ("| @a C4:8 | . | . | . | .", "found 5"),
         ("ins z pulse 800 reset adsr 09 a8", "`reset` needs a sweep"),
-        ("ins z pulse 5-8 reset 3 adsr 09 a8", "`reset` takes no value"),
-        ("ins z pulse 20>90 adsr 09 a8", "a ramp needs its ticks"),
-        ("ins z tri adsr 09 a8 wave 11>41*4", "`wave` has no ramps"),
+        ("ins z pulse 5ff-800 reset 3 adsr 09 a8", "`reset` takes no value"),
+        ("ins z pulse 20 /90 adsr 09 a8", "a ramp needs its ticks"),
+        ("ins z tri adsr 09 a8 wave 11 /41:4", "`wave` has no ramps"),
         ("ins z tri adsr 09 a8 pitch +0 loop", "needs values after it"),
         ("ins z tri adsr 09 a8 pitch loop +0 loop +1", "two loops"),
-        ("ins z tri adsr 09 a8 pitch +12>=1000*4", "both ends need `=`"),
-        ("ins z pulse 800*0 adsr 09 a8", "1 to 65535 ticks"),
+        ("ins z tri adsr 09 a8 pitch +12 /=1000:4", "both ends of a ramp need `=`"),
+        ("ins z pulse 800:0 adsr 09 a8", "1 to 65535 ticks"),
         ("ins z tri adsr 09 1a8", "from 0 to ff"),
+        ("ins z tri adsr 09 A8", "hex is written `a8`"),
+        ("ins z pulse 380-c80 step 0x40 adsr 09 a8", "hex is written `40`"),
+        ("ins z tri adsr 09 a8 wave 81*3 11", "use `81:3`"),
+        ("ins z tri adsr 09 a8 pitch +12>+0*4", "use `+12 /+0:4`"),
+        ("ins z pulse 5-8 adsr 09 a8", "limits of three digits"),
+        ("ins z pulse /800:4 adsr 09 a8", "a value to start from"),
+        ("ins z tri 800 adsr 09 a8", "only `pulse` has a width"),
+        ("ins z adsr 09 a8", "starts with tri, saw, pulse, noise, `wave` or `= NAME`"),
+        ("ins z = y adsr 09 a8", "unknown instrument `@y`"),
+        ("ins z = z", "needs another instrument"),
+        ("ins z = a reset pulse 800", "write `pulse` first"),
+        ("ins z tri adsr 09 a8 hr 2 0f00", "`hr 2 0f 00`"),
+        ("ins z tri adsr 09 a8 vib 7 =c", "even number of ticks"),
+        ("ins z tri adsr 09 a8 vib 8 =c rise 4", "`rise` needs a depth"),
+        ("ins z tri adsr 09 a8 skip 2", "write `skip row`"),
+        ("hr 2", "before the first `ins`"),
+        ("pitch +1", "`pitch` belongs in an instrument"),
+        ("tuning 35", "such as `tuning +35`"),
+        ("| @a C4:4 .4 | . | .", "write `.:4` instead of `.4`"),
         ("B = Q", "no section Q"),
         ("", "no music"),
     ],
 )
 def test_mistakes(line: str, message: str) -> None:
     assert message in problems(line)
+
+
+def test_a_rest_goes_on() -> None:
+    assert pitches(make("| > | . | .\n| @a C4:4 .:2 >:2 | . | .")) == [(8, 4, "C4")]
+
+
+def test_options_for_all_instruments_and_from_another_one() -> None:
+    t = tune.parse("""tempo 5
+bar 8
+hr 2 0f 00
+skip row
+glide 2 now
+vib 8 .1 rise 5
+filter f low 400
+ins a pulse 380-c80 step 40 start 800 adsr 2a c9 filter f
+ins b = a adsr 0a 89 gateoff 12
+ins c = b hr 3 glide 0 vib 0 gateoff 0 skip none filter none
+ins d = c tri
+ins e wave 81 11 adsr 09 09
+ins f = e saw
+ins g = b vib 8 =c
+| @a C4:8 | . | .""").instruments
+    a, b, c, d, e, f, g = t.values()
+    assert (a.hard_restart, a.restart_ad, a.skip_row, a.glide, a.glide_now) == (
+        2,
+        15,
+        True,
+        2,
+        True,
+    )
+    assert a.vibrato == (8, 0.1, 20, 5) and a.width == b.width == c.width == g.width
+    assert (b.ad, b.control.values[11:], b.filter) == (0x0A, [0x41, 0x40], a.filter)
+    assert (c.hard_restart, c.restart_ad, c.skip_row, c.glide) == (3, 0, False, 0)
+    assert (c.vibrato, c.filter, c.control.values) == (None, None, [0x41])
+    assert isinstance(d.width, tune.Table)
+    assert (d.control.values, d.width.values) == ([0x11], [0x800])
+    assert (e.control.values, f.control.values) == ([0x81, 0x11], [0x21])
+    assert (g.vibrato, g.vibrato_step) == ((8, 0.0, 20, 0), 12)
+
+
+def test_gateoff_works_with_a_wave_table() -> None:
+    t = make("ins z wave 81:2 13 adsr 0a 89 gateoff 6\n| @z C4:8 | . | .")
+    assert t.instruments["z"].control.values == [0x81] * 2 + [0x13] * 4 + [0x12]
+
+
+@pytest.mark.parametrize(
+    ("words", "values"),
+    [
+        ("5 /9:4", [5, 6, 7, 8, 9, 9]),
+        ("5:3 /9:4 9:2 1", [5, 5, 5, 6, 7, 8, 9, 9, 9, 1, 1]),
+        ("5 loop /9:4 /5:4", [5, 6, 7, 8, 9, 8, 7, 6, 5, 6, 7]),
+        ("5 /7:2 loop /9:2 7:2", [5, 6, 7, 8, 9, 7, 7, 8, 9, 7, 7, 8]),
+        ("5 loop /9:4 1", [5, 6, 7, 8, 9, 1, 3, 5, 7, 9, 1, 3]),
+        ("3 loop 5 /9:4", [3, 5, 6, 7, 8, 9, 5, 6]),
+    ],
+)
+def test_tables(words: str, values: list[int]) -> None:
+    made = tune._table("pulse", words.split(), 0xFFF)
+    assert [made[j] for j in range(len(values))] == pytest.approx(values, abs=1)
+    steady = [j for j, v in enumerate(values) if words.startswith("5:3") and v in (5, 9, 1)]
+    assert all(made[j] == values[j] for j in steady)
 
 
 def test_the_example_in_the_guide_is_valid() -> None:
@@ -132,7 +211,7 @@ def test_the_example_in_the_guide_is_valid() -> None:
 
 
 def test_a_note_in_registers() -> None:
-    table = make("v7 | @c A4:4 .4 | . | .").registers(ring=0)
+    table = make("v7 | @c A4:4 .:4 | . | .").registers(ring=0)
     assert table[0].tolist()[:7] == [0x45, 0x1D, 0, 8, 0x81, 0x0A, 0x68]
     assert table[:21, 4].tolist() == [0x81] + [0x21] * 17 + [0x20] * 3
     assert table[17:20, 5].tolist() == [0x0A, 0, 0]  # hard restart: hr 2
@@ -152,7 +231,7 @@ def test_a_loop_repeats_until_the_note_ends() -> None:
 
 
 def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
-    line = "ins z pulse loop 200>a00*100 a00>200*100 adsr 0a 89\n"
+    line = "ins z pulse 200 loop /a00:100 /200:100 adsr 0a 89\n"
     t = make(line + "| @z C4:8 | . | .\n" + "| > | . | .\n" * 14)
     width = widths(t.registers(ring=0))[:590]
     assert (min(width), width[0], width[200]) == (512, 512, 512) and max(width) in (2559, 2560)
@@ -161,7 +240,7 @@ def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
 
 
 def test_ramps_that_follow_each_other_take_one_row_each() -> None:
-    head = "ins z tri adsr 09 a8\nfilter f low 000>7ff*900 7ff>400*7 400>420*50\n"
+    head = "ins z tri adsr 09 a8\nfilter f low 000 /7ff:900 /400:7 /420:50\n"
     t = make(head + "| @z C4:8 | . | . | f:8")
     cutoff = t.plays[0].filter.cutoff
     assert [row[0] for row in cutoff.rows] == [0, None, None, 0x420]
@@ -176,29 +255,33 @@ def test_a_sweep_between_exact_widths() -> None:
     width = widths(t.registers(ring=0))[:300]
     assert (min(width), max(width)) == (0x380, 0xC80)
     assert width[64] == 0xC80 and width[192] == 0x380 and width[256] == 0x800
-    for wrong in ("pulse 010-c80 step 40", "pulse 380-ff0 step 20", "pulse 380-c80 start 300"):
+    for wrong in (
+        "pulse 010-c80 step 40",
+        "pulse 380-ff0 step 20",
+        "pulse 380-c80 step 40 start 03e",
+    ):
         assert "step" in problems(f"ins z {wrong} adsr 09 a8\n| @z C4:8 | . | .")
 
 
 def test_the_end_of_a_ramp_stays() -> None:
-    table = make("ins z pulse 20>90*12 adsr 0a 89\n| @z C4:8 | . | .").registers(ring=0)
+    table = make("ins z pulse 20 /90:12 adsr 0a 89\n| @z C4:8 | . | .").registers(ring=0)
     width = widths(table)
     assert width[0] == 0x20 and width[11] < 0x90 and set(width[12:37]) == {0x90}
     assert width == sorted(width)
 
 
 def test_reset_starts_a_sweep_again_but_not_on_a_tied_note() -> None:
-    line = "ins z pulse 5-8 step 4 start 600 reset adsr 0a 89\n"
+    line = "ins z pulse 5ff-800 step 4 start 600 reset adsr 0a 89\n"
     width = widths(make(line + "| @z C4:2 ~D4:2 E4:4 | . | .").registers(ring=0))
     assert width[:20] == list(range(0x600, 0x650, 4))
     assert width[20:25] == [0x600, 0x604, 0x608, 0x60C, 0x610]
-    chord = make(line + "| @z C4:8 | .2 @z E4:6 | .").registers(ring=0)  # a sweep for each voice
+    chord = make(line + "| @z C4:8 | .:2 @z E4:6 | .").registers(ring=0)  # a sweep for each voice
     assert widths(chord)[10] == 0x628 and widths(chord, 1)[10] == 0x600
 
 
 FILTERS = """
 filter wah low 480 380 280 200 res 8
-filter pad band+high 100>140*4 res f voices 1 2
+filter pad band+high 100 /140:4 res f voices 1 2
 ins f saw adsr 0a a8 filter wah
 ins g tri adsr 0a a8 filter pad
 """
@@ -218,7 +301,7 @@ def test_notes_start_the_filter_of_their_instrument() -> None:
 
 
 def test_the_newest_note_moves_the_cutoff() -> None:
-    got = filters("| @f C2:8 | .2 @g C3:6 | @b C4:8")
+    got = filters("| @f C2:8 | .:2 @g C3:6 | @b C4:8")
     assert got[9] == (0x200, 0x83, 0x10)  # voice 2 is ready too
     assert got[10] == (0x100, 0xF3, 0x60) and got[14] == (0x140, 0xF3, 0x60)
     together = filters("| @f C2:8 | @g C3:8 | .")
@@ -226,7 +309,7 @@ def test_the_newest_note_moves_the_cutoff() -> None:
 
 
 def test_a_filter_in_the_fourth_column_decides_alone() -> None:
-    got = filters("| @b C4:8 | @b C3:8 | @f C2:2 C2:6 | .1 pad:4 .3\n| @b C4:8 | . | . | wah:8")
+    got = filters("| @b C4:8 | @b C3:8 | @f C2:2 C2:6 | .:1 pad:4 .:3\n| @b C4:8 | . | . | wah:8")
     assert got[5] == (0x100, 0xF3, 0x60) and got[10] == (0x140, 0xF3, 0x60)
     assert got[25][1] == 0xF4  # after it, the voices of the instruments
     assert got[40] == (0x480, 0x87, 0x10)
@@ -282,8 +365,8 @@ def test_a_slide_starts_from_the_note_before() -> None:
     assert (t.registers(ring=0)[:37, 4] == 0x11).all()  # no attack
     line = semitones(t)
     assert abs(line[19] - 64) < 0.02 and abs(line[20] - 64 - 3 / 20) < 0.03
-    assert "no note to hold on to" in problems("| @b .8 | . | .\n| /G4:8 | . | .")
-    assert "no note to hold on to" in problems("| @b C4:4 .2 /G4:2 | . | .")
+    assert "no note to go on from" in problems("| @b .:8 | . | .\n| /G4:8 | . | .")
+    assert "no note to go on from" in problems("| @b C4:4 .:2 /G4:2 | . | .")
     for word in ("~/G4", "/~G4", "//G4"):
         assert "cannot read the note" in problems(f"| @b C4:4 {word}:4 | . | .")
 
@@ -323,7 +406,7 @@ def test_a_slide_and_a_held_note_over_a_tempo_change() -> None:
 
 def test_some_bars_after_a_tempo_change() -> None:
     pytest.importorskip("pyresidfp")
-    t = make("| @c C4:8 | . | .\ntempo 2\n| .8 | . | .\n| .8 | . | .\n| C4:8 | . | .")
+    t = make("| @c C4:8 | . | .\ntempo 2\n| .:8 | . | .\n| .:8 | . | .\n| C4:8 | . | .")
     assert t.log(4, 4)[-1][0] // t.tick < 16 + 40  # the bar and the rest of its release
     # From tick 40; the first bar has the click of the volume register
     got = review.review(t, 2, 4, every=1).loudness
@@ -338,6 +421,24 @@ def test_pulse_sweep_turns_and_goes_on_in_the_next_note() -> None:
     assert width[20] == width[19]  # not back to the start
 
 
+def test_a_vibrato_of_constant_steps_starts_with_each_note() -> None:
+    t = make("ins z tri adsr 0a 89 vib 8 =c after 3\n| @z C4:4 C4:4 | . | .")
+    line = (t.registers(ring=0)[:, :2] @ [1, 256] - tune.frequency(60)).tolist()
+    swing = [0, 0, 0, 0, 12, 24, 12, 0, -12, -24, -12, 0, 12, 24]
+    assert line[:14] == line[20:34] == swing
+
+
+def test_skip_row_and_restart_and_tuning() -> None:
+    head = "tuning +35\nhr 2 0f 01\nskip row\n"
+    ins = "ins z pulse 5ff-800 step 1 start 600 adsr 0a 89 vib 4 =1 after 0\n"
+    t = tune.parse(f"tempo 5\nbar 8\n{head}{ins}| @z C4:4 C4:4 | . | .")
+    table = t.registers(ring=0)
+    assert widths(table)[:12] == [0x600 + n for n in (0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 9)]
+    line = (table[:12, :2] @ [1, 256] - tune.frequency(60.35)).tolist()
+    assert line == [0, 1, 0, -1, 0, 0, 1, 0, -1, 0, 0, 1]
+    assert table[17:20, 5:7].tolist() == [[0x0A, 0x89], [0x0F, 0x01], [0x0F, 0x01]]
+
+
 def test_part_of_a_tune_starts_with_all_registers() -> None:
     t = make("v9 | @a C4:8 | . | .\nv5 | D4:8 | . | .")
     log = t.log(2, 2)
@@ -350,16 +451,18 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
 @pytest.mark.parametrize(
     ("path", "digest"),
     [
-        (EXAMPLES / "northern-water.tune", "5cc5927e0931"),
-        (EXAMPLES / "slow-waltz.tune", "5b95a47f04bf"),
-        (EXAMPLES / "clockwork.tune", "3ee6ba3f5284"),
-        (Path(__file__).parent / "clockwork-4x.tune", "2d1fc40d6c9c"),
+        (EXAMPLES / "northern-water.tune", "9e73f1aba38e"),
+        (EXAMPLES / "slow-waltz.tune", "598dc8145e61"),
+        (EXAMPLES / "clockwork.tune", "76cb01d98890"),
+        (Path(__file__).parent / "clockwork-4x.tune", "bc4980728b98"),
     ],
 )
 def test_examples_keep_their_registers(path: Path, digest: str) -> None:
     """The first two were checked against older recordings: pitch within 2.6 cents, the rest the
     same. Clockwork SID was compared by ear with its first engine, at one and at four ticks per
-    frame, and the version with four also with a recording of that engine's registers."""
+    frame, and the version with four also with a recording of that engine's registers.
+
+    Since then only the vibrato changed on purpose: a triangle that starts with each note."""
     table = tune.load(path).registers()
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
@@ -396,25 +499,63 @@ def test_reading_finds_slides() -> None:
 
 def test_reading_finds_loops_and_ramps() -> None:
     lines = (
-        "ins z pulse 5-8 step 4 start 600 reset adsr 0a 89 pitch loop +0 +4 +7\n"
-        "ins y saw adsr 0a 68 wave 81 loop 21*4 11*4\nins x tri adsr 0a 79 pitch +12>+0*12\n"
+        "ins z pulse 5ff-800 step 4 start 600 reset adsr 0a 89 pitch loop +0 +4 +7\n"
+        "ins y saw adsr 0a 68 wave 81 loop 21:4 11:4\nins x tri adsr 0a 79 pitch +12 /+0:12\n"
     )
     t = make(lines + "| @z C4:16 | @y A2:16 | @x C3:4 C3:4 C3:4 C3:4\n" * 6, bar=16)
     reading = transcribe.read(t.log(), bar=16)
     assert min(reading.match.values()) > 97
     assert "loop +0 +4 +7" in reading.text or "loop +4 +7 +0" in reading.text
-    assert "wave 81 loop 21*4 11*4" in reading.text
-    assert "pitch +12>+0*12" in reading.text and " pulse 600>" in reading.text
+    assert "wave 81 loop 21:4 11:4" in reading.text
+    assert "pitch +12 /+0:12" in reading.text and " pulse 600 /" in reading.text
 
 
 def test_reading_finds_the_filter() -> None:
-    body = "| @f C2:4 E2:4 | @b C4:8 | @c C3:2 .6\n| @f G2:8 | @b E4:4 D4:4 | @c C3:2 .6\n" * 4
+    body = "| @f C2:4 E2:4 | @b C4:8 | @c C3:2 .:6\n| @f G2:8 | @b E4:4 D4:4 | @c C3:2 .:6\n" * 4
     reading = transcribe.read(make(FILTERS + body).log(), bar=8)
     found = {ins.filter for ins in reading.tune.instruments.values() if ins.filter}
     assert [(x.mode, x.res, x.cutoff.values[:4]) for x in found] == [
         (0x10, 8, [0x480, 0x380, 0x280, 0x200])
     ]
     assert reading.match["filter"] == 100 and reading.warnings == []
+
+
+def test_reading_writes_the_short_form() -> None:
+    assert transcribe._gate_off("41:9 40") == ("41", ["gateoff 9"])
+    assert transcribe._gate_off("81 11:3 10") == ("81 11", ["gateoff 4"])
+    assert transcribe._gate_off("81 loop 41 40") == ("81 loop 41 40", [])
+    long = [
+        "filter low1 low 400 res 0",
+        "ins a pulse 380-c80 step 40 start 800 adsr 2a c9 vib 8 .1 after 4 hr 2 filter low1",
+        "ins b pulse 380-c80 step 40 start 800 adsr 0a 89 vib 8 .1 after 4 hr 2",
+        "ins c saw adsr 0a 89",
+    ]
+    short = transcribe._compact(long)
+    assert short == [
+        "hr 2",
+        long[0],
+        long[1].replace(" hr 2", ""),
+        "ins b = a adsr 0a 89 filter none",
+        "ins c saw adsr 0a 89 hr 3",
+    ]
+    made = [tune.parse("\n".join([*x, "| @a C4:32 | . | ."])) for x in (long, short)]
+    assert made[0].instruments == made[1].instruments
+
+
+@pytest.mark.parametrize(
+    ("pieces", "words"),
+    [
+        ("5 5 9 9", "005:2 009"),
+        ("005>009*4 009", "005 /009:4"),
+        ("005>009*4 001", "005 /008:3 001"),
+        ("loop 005>009*4 009>005*4", "005 loop /009:4 /005:4"),
+        ("003 loop 005>009*4", "003 loop 005 /008:3"),
+    ],
+)
+def test_reading_writes_ramps(pieces: str, words: str) -> None:
+    pieces = re.sub(r"\b\d\b(?!\*)", lambda m: f"00{m[0]}", pieces)
+    end = "loop" not in pieces
+    assert transcribe._short(pieces.split(), end=end) == words
 
 
 def test_reading_keeps_the_speed_of_other_players() -> None:
@@ -488,12 +629,14 @@ def test_everything_prints_short() -> None:
 
 def test_show_and_edit() -> None:
     t = make("A:\nv9 | @a C4:8 | up Dm | .\nB = A\nB.1 | D4:8 | = | =\nC:\n| E4:8 | . | .")
-    assert t.show("a", "C") == "ins a pulse 5-8 step 40 start 600 adsr 09 a8\nC:\n| E4:8 | . | ."
+    assert (
+        t.show("a", "C") == "ins a pulse 5ff-800 step 40 start 600 adsr 09 a8\nC:\n| E4:8 | . | ."
+    )
     assert t.show("B") == "B.1 | D4:8 | = | ="
     assert t.show("Dm", "up").startswith("chord Dm")
     again = t.edit("| E4:8", "| G4:8")
-    both = t.edit("start 600", "start 300", "pulse 5-8", "pulse 2-4")  # each alone is a mistake
-    assert both.instruments["a"].width == tune.Sweep(0x2FF, 0x400, 0x40, 1, 0x300)
+    both = t.edit("start 600", "start 0ff", "step 40", "step 20")  # each alone is a mistake
+    assert both.instruments["a"].width == tune.Sweep(0x5FF, 0x800, 0x20, 1, 0xFF)
     assert (t.notes[-1].pitch, again.notes[-1].pitch) == (64, 67)
     with pytest.raises(ValueError, match="not once"):
         t.edit(":8", "")
@@ -588,7 +731,6 @@ def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
 @pytest.mark.parametrize(
     "line, message",
     [
-        ("ins a saw adsr 09 a8 glide 0", "`glide` goes from 1"),
         ("ins a saw adsr 09 a8 glide 8", "`glide` goes from 1"),
         ("ins a saw adsr 09 a8 glide 1 2", "only `now`"),
         ("ins a saw adsr 09 a8 glide now", "`glide` goes from 1"),

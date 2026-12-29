@@ -112,6 +112,9 @@ def data(tune: Tune) -> str:
             for play in tune.plays
         ]
         orders.append([chunks.setdefault(x, len(chunks)) for x in _events(tune, plays, {})])
+    skips = any(ins.skip_row for ins in used)
+    if skips:  # a voice of rests, one in each row, is the clock of the rows
+        orders.append([chunks.setdefault(x, len(chunks)) for x in _row_clock(tune)])
     out = [
         "; made by peek6510.player from a .tune",
         f"TICK = {tune.tick}  ; cycles",
@@ -121,13 +124,17 @@ def data(tune: Tune) -> str:
         f"TEMPOS = {len(tempos)}",
         f"SLIDES = {int(any(note.slides for note in tune.notes))}",
         f"INSTRUMENTS = {len(used)}",
-        ".define FREQUENCIES " + ", ".join(str(language.frequency(n + LOWEST)) for n in range(97)),
+        ".define FREQUENCIES "
+        + ", ".join(str(language.frequency(n + LOWEST, tune.tuning)) for n in range(97)),
         '.segment "RODATA"',
         "tune_data:",
         f"FILTERS = {len(filters)}",
         f"FM = {len({item.fm for item in filters if item.fm})}",
         f"GLIDES = {int(any(ins.glide for ins in used))}",
         f"FILTER_COLUMN = {int(bool(tune.plays))}",
+        f"SKIPS = {int(skips)}",
+        f"VIB_STEPS = {int(any(ins.vibrato_step for ins in used))}",
+        f"RESTARTS = {int(any(ins.restart_ad or ins.restart_sr for ins in used))}",
         *_instruments(used, filters),
         *(_filters(tune, filters) if filters else []),
     ]
@@ -234,6 +241,12 @@ def _events(tune: Tune, notes: list[Note], numbers: dict[str, int]) -> list[tupl
         row = note.end
     if row:  # nothing to write for a voice that never plays
         events += _rest(row, end, bar)
+    return _bars(tune, events, marks)
+
+
+def _bars(tune: Tune, events: list[Event], marks: dict[int, int]) -> list[tuple[int, ...]]:
+    """`marks`: rows that choose an instrument."""
+    bar = tune.rows_per_bar
     tempos = list(dict.fromkeys(bar.row_time for bar in tune.bars))
     changes = {r: tempos.index(tune.bars[r // bar].row_time) for r in tune.tempo_changes}
     out: list[tuple[int, ...]] = []
@@ -257,6 +270,11 @@ def _events(tune: Tune, notes: list[Note], numbers: dict[str, int]) -> list[tupl
                 raise ValueError(f"the player has no note {language.note_name(pitch)}")
             chunk.append(pitch - LOWEST)
     return [*out, tuple(chunk)] if chunk else out
+
+
+def _row_clock(tune: Tune) -> list[tuple[int, ...]]:
+    rows = range(len(tune.bars) * tune.rows_per_bar)
+    return _bars(tune, [(row, 1, None, (REST,)) for row in rows], {})
 
 
 def _cut(events: list[Event], rows: list[int]) -> list[Event]:
@@ -373,7 +391,7 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
     fields: dict[str, list[int]] = {}
     control, width, pitch = _Table("control"), _Table("pulse"), _Table("pitch")
     width.rows.append((0, 0, 0))  # row 0 means a sweep
-    sines: list[int] = []
+    shapes: list[int] = []
     places: dict[int, int] = {}
     for ins in used:
 
@@ -389,6 +407,11 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
         put("ad", ins.ad)
         put("sr", ins.sr)
         put("restart", ins.hard_restart)
+        if any(other.restart_ad or other.restart_sr for other in used):
+            put("hr_ad", ins.restart_ad)
+            put("hr_sr", ins.restart_sr)
+        if any(other.skip_row for other in used):
+            put("skip", int(ins.skip_row))
         put("off", ins.control.values[-1] & 0xFE)
         put("control", control.add(ins.control))
         put("pitch", pitch.add(ins.pitch))
@@ -405,22 +428,27 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
             put(f"{name}_hi", value >> 8)
         period, _, after, _ = ins.vibrato or (0, 0.0, 0, 0)
         full, shift, growth = ins.swing
-        if period and period not in places:
-            places[period] = len(sines)
-            sines += language.sine(period)
+        if period and period not in places and not ins.vibrato_step:
+            places[period] = len(shapes)
+            shapes += language.triangle(period)
         put("period", period)
         put("half", (period + 1) // 2)
-        put("sine", places.get(period, 0))
+        put("shape", places.get(period, 0))
+        if any(other.vibrato_step for other in used):
+            put("vib_lo", ins.vibrato_step & 255)
+            put("vib_hi", ins.vibrato_step >> 8)
+            put("top", period // 4 + 1)
+            put("bottom", period // 4 + period // 2 + 1)
         put("after", after)
         put("full", full)
         put("shift", shift, 4)
         growth = min(growth, 0xFFFF)
         put("grow_lo", growth & 255)
         put("grow_hi", growth >> 8)
-    if len(sines) > 256:
+    if len(shapes) > 256:
         raise ValueError("too many vibrato lengths for the player: together 256 ticks or fewer")
     out = [line for name, values in fields.items() for line in _bytes(f"i_{name}", values)]
-    out += _bytes("sines", sines or [0])
+    out += _bytes("shapes", shapes or [0])
     out += _bytes("ct_ticks", [n for n, _, _ in control.rows])
     out += _bytes("ct_value", [value for _, value, _ in control.rows])
     return out + _rows("wt", width) + _rows("pt", pitch)

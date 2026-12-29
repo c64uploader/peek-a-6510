@@ -8,6 +8,7 @@ Guide and limits: references/tune.md.
 from __future__ import annotations
 
 import math
+import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -115,7 +116,7 @@ def read(
     head = [f"# {title}"] if title.strip(", ") else []
     head += [f"tempo {tempo:.6g}", f"bar {bar}"]
     head += [f"tick {tick}"] if tick != tune.FRAME else []
-    body = "\n".join(head + instruments + _music(hits, bar, volumes)) + "\n"
+    body = "\n".join(head + _compact(instruments) + _music(hits, bar, volumes)) + "\n"
     match = _match(tune.parse(body), states, round(first), hits, total)
     notes = [f"# {name}: {value:.0f}% right" for name, value in match.items()]
     notes += [f"# warning: {text}" for text in warnings]
@@ -307,18 +308,76 @@ def _majority(rows: list[list], count: int) -> tuple[list, float]:
     return out, hit / max(1, total)
 
 
-def _short(values: list[str], end: bool = True) -> str:
-    """Drop repeats at the end, and write repeats inside as `40*3`."""
-    values = list(values)
-    while end and len(values) > 1 and values[-1] == values[-2] and "*" not in values[-1]:
-        values.pop()
-    out: list[list] = []
-    for value in values:
-        if out and out[-1][0] == value and "*" not in value:  # a ramp has its ticks
-            out[-1][1] += 1
+def _short(pieces: list[str], end: bool = True) -> str:
+    """Pieces of a table as text. `a>b*n` is a ramp: n ticks from a, and b comes after them.
+
+    In the text the last tick of a ramp is already b. `end`: the last value stays."""
+    pieces = list(pieces)
+    while end and len(pieces) > 1 and pieces[-1] == pieces[-2] and ">" not in pieces[-1]:
+        pieces.pop()
+    out: list[tuple[str, int]] = []  # value, or ramp to it, and ticks
+    reached = ""  # by a ramp, for one tick
+    closing = ""  # value that the last ramp of the loop gives to its first one
+
+    def leave() -> None:
+        """What follows is not the end of the last ramp: stop it one tick before."""
+        value, ticks = out.pop()
+        if ticks > 1:
+            before = next(word for word, _ in reversed(out) if word != "loop")
+            start = _number(before.removeprefix("/"))
+            size = (_number(value[1:]) - start) * (ticks - 1) / ticks
+            out.append(("/" + _like(value[1:], start + size), ticks - 1))
+
+    for n, piece in enumerate(pieces):
+        if piece == "loop":
+            first, last = pieces[n + 1], pieces[-1]
+            start = first.split(">")[0]
+            closes = ">" in first and ">" in last and last.split(">")[1].split("*")[0] == start
+            if reached and not (closes and reached == start):
+                leave()
+                reached = ""
+            if closes:
+                if not reached:
+                    out.append((start, 1))
+                reached = closing = start
+            out.append(("loop", 1))
+        elif ">" in piece:
+            a, b, ticks = re.split(r"[>*]", piece)
+            if reached != a:
+                if reached:
+                    leave()
+                out.append((a, 1))
+            out.append(("/" + b, int(ticks)))
+            reached = b
+        elif reached == piece:
+            reached = ""
         else:
-            out.append([value, 1])
-    return " ".join(value + (f"*{n}" if n > 1 else "") for value, n in out)
+            if reached:
+                leave()
+                reached = ""
+            out.append((piece, 1))
+    if reached and not end and reached != closing:
+        leave()
+    words: list[tuple[str, int]] = []
+    for value, ticks in out:
+        if words and words[-1][0] == value and value[0] != "/":
+            words[-1] = value, words[-1][1] + ticks
+        else:
+            words.append((value, ticks))
+    return " ".join(f"{v}:{n}" if n > 1 or v[0] == "/" else v for v, n in words)
+
+
+def _number(word: str) -> float:
+    if word[0] in "+-":
+        return float(word)
+    return int(word.removeprefix("="), 16)
+
+
+def _like(word: str, value: float) -> str:
+    """This value, written like `word`."""
+    if word[0] in "+-":
+        return f"{round(value, 2) + 0.0:+g}"
+    return f"={round(value):04x}" if word[0] == "=" else f"{round(value):03x}"
 
 
 def _loop(values: list, near: int = 0) -> tuple[int, int] | None:
@@ -344,9 +403,8 @@ def _steps(values: list[str]) -> str:
     """The values of a table, with a loop if they repeat."""
     if found := _loop(values):
         start, size = found
-        before = _short(_slides(values[:start]), end=False)
-        again = _short(_slides(values[start : start + size]), end=False)
-        return f"{before} loop {again}".strip()
+        again = _slides(values[start : start + size])
+        return _short([*_slides(values[:start]), "loop", *again], end=False)
     return _short(_slides(values[:HEAD], stay=True))
 
 
@@ -443,13 +501,18 @@ def _describe(
         kind = "pulse" if wave & 0x40 else "tri"
     drum = noise > 2 or control[0] & 0x80 and wave & 0x80
     words = [kind]
+    waves = _steps([f"{value:02x}" for value in control])
     if any(value & 0x40 for value in control):
         words[0] = kind = "pulse"
         words.append(_width(group, states))
-    words.append(f"adsr {envelope[0]:02x} {envelope[1]:02x}")
-    waves = _steps([f"{value:02x}" for value in control])
+    waves, off = _gate_off(waves)
     if waves != f"{tune.WAVES[kind]:x}":
+        words = words if kind == "pulse" else []  # the table says it
         words.append(f"wave {waves}")
+        words.append(f"adsr {envelope[0]:02x} {envelope[1]:02x}")
+    else:
+        words.append(f"adsr {envelope[0]:02x} {envelope[1]:02x}")
+    words += off
     words += _bend(group, pitches, states)
     if restart != 3:
         words.append(f"hr {restart}")
@@ -459,6 +522,18 @@ def _describe(
             hit.rows = max(1, min(hit.rows, math.ceil((hit.off - hit.start) / per_row)))
             hit.ties = [tie for tie in hit.ties if tie[0] < hit.rows]
     return "drum" if drum else kind, " ".join(words)
+
+
+def _gate_off(waves: str) -> tuple[str, list[str]]:
+    """`41:9 40` is `41` with `gateoff 9`."""
+    words = [word.partition(":") for word in waves.split()]
+    if len(words) < 2 or "loop" in waves or int(words[-1][0], 16) != int(words[-2][0], 16) & 0xFE:
+        return waves, []
+    *before, last, _ = words
+    if not int(last[0], 16) & 1 or any(not int(word[0], 16) & 1 for word in before):
+        return waves, []
+    ticks = sum(int(n or 1) for _, _, n in [*before, last])
+    return " ".join(["".join(word) for word in before] + [last[0]]), [f"gateoff {ticks}"]
 
 
 def _bend(group: list[_Hit], pitches: list[np.ndarray], states: np.ndarray) -> list[str]:
@@ -551,10 +626,10 @@ def _width(group: list[_Hit], states: np.ndarray) -> str:
         still = sum(a == b for row in rows for a, b in zip(row, row[1:], strict=False))
         every = max(1, round(1 + still / sum(steps.values())))
         values = np.array([value for row in rows for value in row])
-        low, high = int(values.min()) >> 8, int(values.max()) >> 8
-        if low < high and 0 < step <= 0x100:
+        low, high, start = int(values.min()) >> 8, int(values.max()) >> 8, rows[0][0]
+        if low < high and 0 < step <= 0x100 and step - 1 <= start <= 0x1000 - step:
             pace = f" every {every}" if every > 1 else ""
-            sweep = f"{low:x}-{high:x} step {step:x}{pace} start {rows[0][0]:03x}"
+            sweep = f"{low:x}ff-{high:x}00 step {step:x}{pace} start {start:03x}"
             # In a tune other instruments turn a sweep too, so alone it can look wrong
             # A long table is rather a sweep that began at many places
             if near - len(words) / 1000 < max(0.5, _near(sweep, group, rows) - 0.05):
@@ -654,7 +729,7 @@ def _moves(rows: list[list[int]]) -> str:
 
 def _near(words: str, group: list[_Hit], rows: list[list[int]]) -> float:
     """Share of the ticks in which these pulse widths are near the ones in `rows`."""
-    ins = tune._parse_instrument("x", ["pulse", *words.split(), "adsr", "0", "0"])
+    ins = tune._parse_instrument("x", tune._options(["pulse", *words.split(), "adsr", "0", "0"]))
     spans = [(hit.start, hit.stop, tune.Note(hit.voice, 0, 1, 60, ins)) for hit in group]
     made = tune._widths(spans)
     good = [
@@ -663,6 +738,44 @@ def _near(words: str, group: list[_Hit], rows: list[list[int]]) -> float:
         for j, value in enumerate(row)
     ]
     return sum(good) / max(1, len(good))
+
+
+def _compact(lines: list[str]) -> list[str]:
+    """The same instruments, shorter: the usual `hr` for all, and one made from another."""
+    made = [line.split() for line in lines]
+    every = [tune._options(words[2:]) for words in made if words[0] == "ins"]
+    restarts = Counter(options.setdefault("hr", ["3"])[0] for options in every)
+    usual = restarts.most_common(1)[0][0] if restarts else "3"
+    out = [f"hr {usual}"] if usual != "3" else []
+    done: dict[str, tune.Options] = {}
+    for line, words in zip(lines, made, strict=True):
+        if words[0] != "ins":
+            out.append(line)
+            continue
+        options = every[len(done)]
+        choices = [(_write(options, {"hr": [usual]}), "")]
+        for name, base in done.items():
+            off = " filter none" if "filter" in base and "filter" not in options else ""
+            base = {o: values for o, values in base.items() if o != "filter" or not off}
+            text = _write(options, base)
+            if set(base) <= set(options) and base.get("") == options.get(""):
+                again = tune._over(base, tune._options(text.split()))
+                choices += [(text + off, f"= {name} ")] if again == options else []
+        text, start = min(choices, key=lambda choice: len(choice[0]) + 2 * len(choice[1]))
+        out.append(f"ins {words[1]} {start}{text}".rstrip())
+        done[words[1]] = options
+    return out
+
+
+def _write(options: tune.Options, known: tune.Options) -> str:
+    """The options that are not `known`."""
+    new = {option: values for option, values in options.items() if known.get(option) != values}
+    if "vib" in new:
+        new |= {option: options[option] for option in ("after", "rise") if option in options}
+    order = ["", *(option for option in new if option)]
+    return " ".join(
+        word for option in order if option in new for word in (option, *new[option]) if word
+    )
 
 
 # 3. Notes to text -----------------------------------------------------------------------------
@@ -704,9 +817,9 @@ def _music(hits: list[_Hit], bar: int, volumes: list[int], part: int = 4) -> lis
 
 def _shorten(words: list[str], bar: int) -> str:
     """`C4:3 D4:3 E4:3` -> `:3 C4 D4 E4`"""
-    if words in ([f".{bar}"], [f">:{bar}"]):
+    if words in ([f".:{bar}"], [f">:{bar}"]):
         return words[0][0]
-    lengths = Counter(word.split(":")[1] for word in words if ":" in word)
+    lengths = Counter(word.split(":")[1] for word in words if word[0] != "@")
     for length, n in lengths.most_common(1):
         if n > 2:
             return " ".join([f":{length}"] + [word.removesuffix(f":{length}") for word in words])
@@ -727,7 +840,7 @@ def _cell_events(hits: list[_Hit], voice: int, bar: int, n: int) -> list[tuple[s
             if start >= stop:
                 continue
             if start > row:
-                out.append(("", f".{start - row}"))
+                out.append(("", f".:{start - row}"))
             if hit.row + x < a:
                 out.append(("", f">:{stop - start}"))
             else:
@@ -738,7 +851,7 @@ def _cell_events(hits: list[_Hit], voice: int, bar: int, n: int) -> list[tuple[s
                     out.append(("", f">:{stop - start - size}"))
             row = stop
     if row < b:
-        out.append(("", f".{b - row}"))
+        out.append(("", f".:{b - row}"))
     return out
 
 
