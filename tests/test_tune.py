@@ -348,17 +348,19 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "digest"),
+    ("path", "digest"),
     [
-        ("northern-water", "5cc5927e0931"),
-        ("slow-waltz", "5b95a47f04bf"),
-        ("clockwork", "2d1fc40d6c9c"),
+        (EXAMPLES / "northern-water.tune", "5cc5927e0931"),
+        (EXAMPLES / "slow-waltz.tune", "5b95a47f04bf"),
+        (EXAMPLES / "clockwork.tune", "3ee6ba3f5284"),
+        (Path(__file__).parent / "clockwork-4x.tune", "2d1fc40d6c9c"),
     ],
 )
-def test_examples_keep_their_registers(name: str, digest: str) -> None:
+def test_examples_keep_their_registers(path: Path, digest: str) -> None:
     """The first two were checked against older recordings: pitch within 2.6 cents, the rest the
-    same. Clockwork SID was compared with the recording of its first engine."""
-    table = tune.load(EXAMPLES / f"{name}.tune").registers()
+    same. Clockwork SID was compared by ear with its first engine, at one and at four ticks per
+    frame, and the version with four also with a recording of that engine's registers."""
+    table = tune.load(path).registers()
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
 
@@ -572,11 +574,26 @@ def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
         assert len(set(values)) == 2
 
 
+def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
+    def way_left(option: str) -> list[float]:
+        t = tune.parse(f"tempo 4\nbar 8\nins a saw adsr 09 a8 {option}\n| @a C4:4 C5:4 | . | .")
+        r = t.registers()[:, 0] + 256 * t.registers()[:, 1]
+        low, high = int(r[15]), int(r[31])
+        return [round((high - int(x)) / (high - low), 2) for x in r[16:20]]
+
+    assert way_left("glide 1") == [1, 0.5, 0.25, 0.13]
+    assert way_left("glide 1 now") == [0.5, 0.25, 0.13, 0.06]
+
+
 @pytest.mark.parametrize(
     "line, message",
     [
         ("ins a saw adsr 09 a8 glide 0", "`glide` goes from 1"),
         ("ins a saw adsr 09 a8 glide 8", "`glide` goes from 1"),
+        ("ins a saw adsr 09 a8 glide 1 2", "only `now`"),
+        ("ins a saw adsr 09 a8 glide now", "`glide` goes from 1"),
+        ("ins a saw adsr 09 a8 glide 1 now now", "`glide` needs"),
+        ("ins a saw adsr 09 a8 pitch now", "unknown option `now`"),
         ("filter a low 400 fm 0", "`fm` needs its depth"),
         ("filter a low 400 fm 100", "`fm` needs its depth"),
         ("filter a low 400 fm", "`fm` needs its depth"),

@@ -15,7 +15,7 @@ One short text language for SID music, in both directions. No VICE needed. A tun
 | [review.py](../scripts/peek6510/review.py) | loudness, attacks, clicks and lost notes as numbers |
 | [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | text to C64 data, and the player for it |
 
-Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune). For wild sounds: [clockwork.tune](../examples/tunes/clockwork.tune), with moving filters, ring-modulated bells, drums, table arpeggios, long falls and eight tempos, at four ticks per frame.
+Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune). For wild sounds: [clockwork.tune](../examples/tunes/clockwork.tune), with moving filters, ring-modulated bells, drums, table arpeggios, long falls and eight tempos.
 
 ## 1. Use
 
@@ -135,7 +135,7 @@ v8 | D5:4 .4 | up Dm | D2:8
 | `vib 11 .1 after 40 rise 30` | a swing of 11 ticks and 0.1 semitones, starts after 40 ticks, full 30 ticks later |
 | `pitch +12 +7 +0`, `pitch =4400 =2000` | semitones from the note, or fixed frequency registers, such as for drums |
 | `hr 3` | ticks of hard restart (gate off, `ADSR` 0) before the next note; 3 is the default. With `hr 0` this note rings on into the next one: use it before a slow attack, which else starts from silence |
-| `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. `/G4:8` slides evenly instead, over a length you choose |
+| `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too. Use `now` at one tick per frame, where that tick is long enough to hear as a wrong note. `/G4:8` slides evenly instead, over a length you choose |
 
 **Loops and ramps** work in `pitch` and `pulse`; `wave` has loops only:
 
@@ -246,8 +246,8 @@ irq:
 ```
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
-- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.6 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.2 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`) and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
 - **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `save` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
-- **Time:** the longest call takes about 25 raster lines in the example tunes, 16 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
+- **Time:** the longest call takes about 25 raster lines in Northern Water, 16 on average, and 54 in Clockwork SID, 24 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
 - **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave`, all `pitch` and all cutoff tables each, 96 filters, 255 in all `pulse` tables, and 256 ticks in all different `vib` lengths together, a tempo below 256, and 254 bars that change the volume or the tempo. `save` says which one a tune breaks.
 - **End:** the last notes fade, then it stays silent. `tune_init` starts it again.

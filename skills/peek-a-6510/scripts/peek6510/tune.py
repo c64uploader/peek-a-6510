@@ -29,7 +29,7 @@ _LENGTH = r"(?:\d+\.?\d*|\.\d+)"
 _OPTIONS = {  # option -> smallest and largest number of values
     "adsr": (2, 2), "step": (1, 1), "every": (1, 1), "start": (1, 1), "vib": (2, 2),
     "after": (1, 1), "rise": (1, 1), "gateoff": (1, 1), "pitch": (1, 999), "wave": (1, 999),
-    "hr": (1, 1), "reset": (0, 0), "glide": (1, 1),
+    "hr": (1, 1), "reset": (0, 0), "glide": (1, 2),
 }  # fmt: skip
 
 
@@ -172,6 +172,7 @@ class Instrument:
     hard_restart: int = 3  # ticks of hard restart before the next note
     filter: Filter | None = None  # its notes start it
     glide: int = 0  # a new pitch goes 1/2**glide of the way that is left in each tick
+    glide_now: bool = False  # a new note moves on its first tick, not after it
 
     @property
     def is_drum(self) -> bool:
@@ -337,6 +338,8 @@ def _parse_instrument(
             if word in options:
                 raise ValueError(f"`{word}` is there twice")
             target = options[word] = []
+        elif word == "now" and target is options.get("glide"):
+            target.append(word)
         elif word[0].isalpha() and not re.fullmatch(
             r"loop|[0-9a-f]+([->][0-9a-f]+)?(\*\d+)?", word
         ):
@@ -403,10 +406,14 @@ def _parse_instrument(
         if vibrato[0] < 2:
             raise ValueError("a vibrato swing takes 2 ticks or more")
     restart = int(options.get("hr", ["3"])[0])
-    glide = options.get("glide", ["0"])[0]
+    glide, *now = options.get("glide", ["0"])
     if "glide" in options and not re.fullmatch("[1-7]", glide):
         raise ValueError("`glide` goes from 1, fast, to 7, slow")
-    return Instrument(name, control, ad, sr, width, pitch, vibrato, restart, chosen, int(glide))
+    if now not in ([], ["now"]):
+        raise ValueError("after its speed, `glide` takes only `now`: `glide 1 now`")
+    return Instrument(
+        name, control, ad, sr, width, pitch, vibrato, restart, chosen, int(glide), bool(now)
+    )
 
 
 # 2. The tune ----------------------------------------------------------------------------------
@@ -635,7 +642,7 @@ class Tune:
                     q, step = s.frequency(pitch >> 8, j)
                     if s.glide and was and (j == 0 or jumps):
                         left = max(-0x8000, min(0x7FFF, q - was))
-                    if j == 0:
+                    if j == 0 and not s.glide_now:
                         q = was if left else q
                     elif left:
                         left -= left >> s.glide or 1

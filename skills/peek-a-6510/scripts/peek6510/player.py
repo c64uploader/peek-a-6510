@@ -385,7 +385,7 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
         if filters:
             put("filter", filters.index(ins.filter) + 1 if ins.filter else 0)
         if any(other.glide for other in used):
-            put("glide", ins.glide)
+            put("glide", ins.glide | 0x80 * ins.glide_now)
         put("ad", ins.ad)
         put("sr", ins.sr)
         put("restart", ins.hard_restart)

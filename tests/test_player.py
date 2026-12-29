@@ -104,9 +104,12 @@ ins b pulse 5-8 step 40 adsr 09 a8 glide 7 vib 7 .3 after 4 rise 9 hr 0
 ins c tri adsr 09 a8 pitch =4400*2 +12 +0 glide 1
 ins d tri adsr 09 a8 filter other
 ins e tri adsr 09 a8 pitch +11*2 +11>-12*9 glide 5
+ins f saw adsr 09 a8 glide 2 now
+ins g tri adsr 09 a8 pitch =4400*2 +12 +0 glide 1 now vib 7 .3 after 4
 | @a C4:4 G4:4 ~C5:4 ~C5:1 /A3:3 | @b C1:2 B7:6 C0:8 | @c C4:4 .4 E4:4 @d E2:4 | grain:8 plain:8
 | @d C4:2 @a C3:6 .2 C6:6 | > | @c C2:8 ~C7:8 | .
-| @e C7:8 C1:8 | @e C1:4 C7:6 C1:6 | . | ."""
+| @e C7:8 C1:8 | @e C1:4 C7:6 C1:6 | . | .
+| @f C4:2 C4:2 C7:4 ~C1:4 /E1:4 | @g C1:4 B6:4 @f C1:4 @a C5:4 | @f .4 E4:4 @g F4:2 G4:6 | ."""
 
 
 @needs_cl65
@@ -192,9 +195,18 @@ def test_the_comparison_notices_a_wrong_player(
 
 
 @needs_cl65
-@pytest.mark.parametrize("name", ["northern-water", "slow-waltz", "clockwork"])
-def test_examples_play_the_same_and_stay_small(name: str, tmp_path: Path) -> None:
-    t = tune.load(ROOT / f"examples/tunes/{name}.tune")
+@pytest.mark.parametrize(
+    "path",
+    [
+        ROOT / "examples/tunes/northern-water.tune",
+        ROOT / "examples/tunes/slow-waltz.tune",
+        ROOT / "examples/tunes/clockwork.tune",
+        Path(__file__).parent / "clockwork-4x.tune",
+    ],
+    ids=lambda path: path.stem,
+)
+def test_examples_play_the_same_and_stay_small(path: Path, tmp_path: Path) -> None:
+    t = tune.load(path)
     assert compare(t, tmp_path / "x.sid") == []
     labels = player.build(t, tmp_path / "y.sid")
     assert labels["tune_data_end"] - labels["tune_data"] <= len(t.text.encode())

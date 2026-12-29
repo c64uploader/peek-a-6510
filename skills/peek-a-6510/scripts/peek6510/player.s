@@ -566,13 +566,29 @@ voice:
     tay
 .if GLIDES
     lda i_glide,y
+    and #$7f
     sta g_by,x
     beq @from_here
     lda base_lo,x
     ora base_hi,x
     beq @from_here              ; the voice had no frequency yet
     jsr glide_left
-    lda base_lo,x               ; still where it was
+    lda i_glide,y
+    bpl @still                  ; `now`: one step on this tick
+    lda g_lo,x
+    ora g_hi,x
+    beq @still
+    jsr glide_step
+    sec
+    lda n_flo,x
+    sbc g_lo,x
+    sta base_lo,x
+    lda n_fhi,x
+    sbc g_hi,x
+    sta base_hi,x
+    ldy ins,x
+@still:
+    lda base_lo,x
     sta sh_flo,x
     lda base_hi,x
     sta sh_fhi,x
@@ -1139,6 +1155,27 @@ frequency:
 :   lda g_lo,x
     ora g_hi,x
     beq @arrived
+    jsr glide_step
+    sec
+    lda fq
+    sbc g_lo,x
+    sta fq
+    lda fq+1
+    sbc g_hi,x
+    sta fq+1
+@arrived:
+.endif
+    lda fq
+    sta base_lo,x
+    sta sh_flo,x
+    lda fq+1
+    sta base_hi,x
+    sta sh_fhi,x
+    rts
+
+.if GLIDES
+; One tick of the glide of voice X.
+glide_step:
     lda g_lo,x
     sta mlo
     ldy g_by,x
@@ -1160,24 +1197,8 @@ frequency:
     lda g_hi,x
     sbc mhi
     sta g_hi,x
-    sec
-    lda fq
-    sbc g_lo,x
-    sta fq
-    lda fq+1
-    sbc g_hi,x
-    sta fq+1
-@arrived:
-.endif
-    lda fq
-    sta base_lo,x
-    sta sh_flo,x
-    lda fq+1
-    sta base_hi,x
-    sta sh_fhi,x
     rts
 
-.if GLIDES
 ; The way of voice X from its frequency to n_flo and n_fhi, -$8000 to $7fff. Keeps Y.
 glide_left:
     sec
