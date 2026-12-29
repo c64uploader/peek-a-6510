@@ -69,15 +69,21 @@ FIXED = 1 << 16  # marks a frequency register among the values of `pitch`
 class Table:
     """Values tick by tick. The last one stays, or the table goes back to row `loop`.
 
-    Each row: value, ticks, and how much the value rises in a tick, times 256."""
+    Each row: value, ticks, and how much the value rises in a tick, times 256. A ramp without a
+    value goes on where the ramp before it ended."""
 
-    rows: tuple[tuple[int, int, int], ...]
+    rows: tuple[tuple[int | None, int, int], ...]
     loop: int | None = None
 
     @cached_property
     def values(self) -> list[int]:
         """Each value once, without the repeats of the loop."""
-        return [value + (step * j >> 8) for value, ticks, step in self.rows for j in range(ticks)]
+        out, now = [], 0
+        for value, ticks, step in self.rows:
+            now = now if value is None else value << 8
+            out += [now + step * j >> 8 for j in range(ticks)]
+            now += step * ticks
+        return out
 
     def __getitem__(self, j: int) -> int:
         size = len(self.values)
@@ -89,19 +95,44 @@ class Table:
         return self.values[back + (j - back) % (size - back)]
 
 
-def ramp(a: int, b: int, ticks: int) -> tuple[int, int, int]:
-    """A row of a table from `a` to `b`, which comes after it.
+def ramp(a: int, b: int, ticks: int) -> int:
+    """The step of a ramp from `a` to `b`, which comes after it.
 
     The step is odd, or 0: that is how player.s knows a ramp."""
     step = (b - a) * 256 // ticks | 1
     if abs(step * (ticks - 1) >> 8) > abs(b - a) or step * (b - a) <= 0:
         step -= 2 if step > 0 else -2
-    return a, ticks, step if step * (b - a) > 0 else 0
+    return step if step * (b - a) > 0 else 0
+
+
+def table(parts: Sequence[tuple[int, int, int]], loop: int | None = None) -> Table:
+    """A table of parts: first value, value after it, ticks. A part of one value has it twice.
+
+    A ramp from where the ramp before it ended has no value of its own, which saves a row in
+    player.s. It aims from the exact place where that one ended, so nothing adds up."""
+    rows: list[tuple[int | None, int, int]] = []
+    now = None  # times 256, after a ramp that the next one can go on from
+    for n, (a, b, ticks) in enumerate(parts):
+        follower = parts[n + 1] if n + 1 < len(parts) and n + 1 != loop else (0, 0, 0)
+        follows = a != b and b == follower[0] != follower[1]
+        start = a << 8 if now is None else now
+        if a != b and (follows or now is not None):  # its end is heard: never past `b`
+            way = (b << 8) - start
+            size = abs(way) // ticks
+            size = max(0, size - (size % 2 == 0))
+            step = size if way > 0 else -size
+        else:
+            step = ramp(a, b, ticks)
+        rows.append((a if now is None or not step else None, ticks, step))
+        now = start + step * ticks if follows and step else None
+    return Table(tuple(rows), loop)
 
 
 @dataclass(frozen=True)
 class Sweep:
-    """Pulse width that moves between two high nibbles, and goes on from note to note."""
+    """Pulse width that moves between two limits, and goes on from note to note.
+
+    It turns when it is at a limit or past it."""
 
     low: int
     high: int
@@ -187,13 +218,13 @@ def _bend(word: str) -> int:
 
 def _table(option: str, words: Sequence[str], limit: int = 0) -> Table:
     """`41 40*3 loop 200>a00*100`: values, ramps, and where to go back to."""
-    rows: list[tuple[int, int, int]] = []
+    parts: list[tuple[int, int, int]] = []
     loop = end = None
     for word in words:
         if word == "loop":
             if loop is not None:
                 raise ValueError(f"`{option}` has two loops")
-            loop = len(rows)
+            loop = len(parts)
             continue
         value = _HEX if limit else _BEND
         found = re.fullmatch(rf"({value})(?:>({value}))?(?:\*(\d+))?", word)
@@ -209,7 +240,7 @@ def _table(option: str, words: Sequence[str], limit: int = 0) -> Table:
         if not 0 < ticks < 0x10000:
             raise ValueError(f"`{word}`: a value takes 1 to 65535 ticks")
         if b is None:
-            rows.append((a, ticks, 0))
+            parts.append((a, a, ticks))
         elif option == "wave":
             raise ValueError("`wave` has no ramps: its values are switches")
         elif not count:
@@ -217,26 +248,26 @@ def _table(option: str, words: Sequence[str], limit: int = 0) -> Table:
         elif (a >= FIXED) != (b >= FIXED):
             raise ValueError(f"`{word}`: both ends need `=`, or none")
         else:
-            rows.append(ramp(a, b, ticks))
+            parts.append((a, b, ticks))
         end = b
-    if loop == len(rows):
+    if loop == len(parts):
         raise ValueError(f"`loop` in `{option}` needs values after it")
     if loop is None and end is not None:
-        rows.append((end, 1, 0))
-    return Table(tuple(rows), loop)
+        parts.append((end, end, 1))
+    return table(parts, loop)
 
 
 def _reset(sweep: Sweep) -> Table:
     """The sweep as a table, which starts again with each note."""
 
     def glide(a: int, b: int) -> tuple[int, int, int]:
-        return ramp(a, b, max(1, round(abs(b - a) * sweep.every / sweep.step)))
+        return a, b, max(1, round(abs(b - a) * sweep.every / sweep.step))
 
-    top, low = sweep.high << 8, sweep.low << 8 | 0xFF
+    top, low = sweep.high, sweep.low
     if sweep.start > top:
-        return Table((glide(sweep.start, low), glide(low, top), glide(top, low)), 1)
+        return table([glide(sweep.start, low), glide(low, top), glide(top, low)], 1)
     first = (glide(sweep.start, top),) if sweep.start < top else ()
-    return Table((*first, glide(top, low), glide(low, top)), len(first))
+    return table([*first, glide(top, low), glide(low, top)], len(first))
 
 
 _MODES = {"low": 0x10, "band": 0x20, "high": 0x40}
@@ -326,19 +357,24 @@ def _parse_instrument(
     if "gateoff" in options:
         control = _table("wave", [f"{wave:x}*{options['gateoff'][0]}", f"{wave & 0xFE:x}"], 0xFF)
     width: Table | Sweep
-    if shape and (sweep := re.fullmatch(r"([0-9a-f])-([0-9a-f])", shape[0])):
-        low, high = int(sweep[1], 16), int(sweep[2], 16)
+    limit = "([0-9a-f]|[0-9a-f]{3})"
+    if shape and (sweep := re.fullmatch(f"{limit}-{limit}", shape[0])):
+        low, high = (int(x if len(x) == 3 else f"{x}00", 16) for x in sweep.groups())
         if low >= high:
-            raise ValueError("a sweep goes from a low to a high digit, such as `5-8`")
+            raise ValueError("a sweep goes from a low to a high width: `5-8` or `380-c80`")
+        first, last = low, high | (0xFF if len(sweep[2]) == 1 else 0)
+        low |= 0xFF if len(sweep[1]) == 1 else 0  # `5` is all of 500 to 5ff
         width = Sweep(
             low,
             high,
             step=int(options.get("step", ["4"])[0], 16),
             every=int(options.get("every", ["1"])[0]),
-            start=int(options.get("start", [f"{low:x}00"])[0], 16),
+            start=int(options.get("start", [f"{first:x}"])[0], 16),
         )
-        if not 0 < width.step <= 0x100 or width.every < 1 or not low <= width.start >> 8 <= high:
+        if not 0 < width.step <= 0x100 or width.every < 1 or not first <= width.start <= last:
             raise ValueError("a sweep needs step 1-100, every 1 or more, start inside its range")
+        if low - width.step < -1 or high + width.step > 0x1000:
+            raise ValueError("this step can go past 000 or fff: use a smaller step or range")
         if "reset" in options:
             width = _reset(width)
     else:
@@ -689,9 +725,9 @@ def _widths(spans: Sequence[tuple[int, int, Note]]) -> dict[tuple[int, int], int
                 else:
                     wait[voice] = sweep.every - 1
                     now = (now + direction[voice] * sweep.step) & 0xFFF
-                    if direction[voice] > 0 and now >> 8 == sweep.high:
+                    if direction[voice] > 0 and now >= sweep.high:
                         direction[voice] = -1
-                    elif direction[voice] < 0 and now >> 8 == sweep.low:
+                    elif direction[voice] < 0 and now <= sweep.low:
                         direction[voice] = 1
                     value[name] = now
             out[f, voice] = now

@@ -21,6 +21,7 @@ LOWEST = 12  # MIDI number of note 0
 LAST = LOWEST + 96
 REST, TIE, LONG, OTHER, SLIDE, TEMPO, END = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x7F
 JUMP = 127  # ticks of a table row: go to the row in `value`
+NO_SWEEP = (("low", 0), ("high", 0))
 
 STUB = """
 .segment "CODE"
@@ -332,7 +333,10 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
     table = _Table("cutoff")
     starts = []
     for item in filters:
-        rows = tuple((value << 5, ticks, step << 5) for value, ticks, step in item.cutoff.rows)
+        rows = tuple(
+            (None if value is None else value << 5, ticks, step << 5)
+            for value, ticks, step in item.cutoff.rows
+        )
         starts.append(table.add(language.Table(rows, item.cutoff.loop)))
     early = [(play.row, 0, 0, play.filter) for play in tune.plays]
     early += [(n.row, 1, n.voice, n.instrument.filter) for n in tune.notes if n.instrument.filter]
@@ -381,8 +385,9 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
         put("step_lo", step & 255)
         put("step_hi", step >> 8)
         put("every", sweep.every - 1 if sweep else 0)
-        put("low", sweep.low if sweep else 0)
-        put("high", sweep.high if sweep else 0)
+        for name, value in (("low", sweep.low), ("high", sweep.high)) if sweep else NO_SWEEP:
+            put(f"{name}_lo", value & 255)
+            put(f"{name}_hi", value >> 8)
         period, _, after, _ = ins.vibrato or (0, 0.0, 0, 0)
         full, shift, growth = ins.swing
         if period and period not in places:
@@ -424,9 +429,15 @@ class _Table:
             return self.loops[table]
         rows: list[tuple[int, int, int]] = []
         target = None
+        fixed = 0
         for n, (value, ticks, step) in enumerate(table.rows):
             if n == table.loop:
                 target = len(rows)
+            on = n + 1 < len(table.rows) and table.rows[n + 1][0] is None  # the next goes on
+            if value is None:
+                step &= 0xFFFFFF
+                rows += [(fixed | k, step >> 8, step & 255) for k in _parts(ticks - 1 + on)]
+                continue
             fixed = 0x80 if value >= language.FIXED else 0
             value &= 0xFFFF
             plain = 1 if step else ticks
@@ -438,7 +449,7 @@ class _Table:
             rows += [(fixed | k, value, 0) for k in _parts(plain)]
             if step:
                 step &= 0xFFFFFF
-                rows += [(fixed | k, step >> 8, step & 255) for k in _parts(ticks - 1)]
+                rows += [(fixed | k, step >> 8, step & 255) for k in _parts(ticks - 1 + on)]
         if target is not None and len({(row[0] & 0x80, *row[1:]) for row in rows[target:]}) == 1:
             target = None  # one value: it stays
         if target is None:

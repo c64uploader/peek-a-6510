@@ -844,8 +844,11 @@ later:
     and #$0f
     sta pw_hi,y
     sta sh_phi,x
-    cmp i_high,y
-    bne @restart
+    lda pw_lo,y
+    cmp i_high_lo,y
+    lda pw_hi,y
+    sbc i_high_hi,y
+    bcc @restart
     inc w_down,x
     bne @restart
 @down:
@@ -859,8 +862,11 @@ later:
     and #$0f
     sta pw_hi,y
     sta sh_phi,x
-    cmp i_low,y
-    bne @restart
+    lda i_low_lo,y
+    cmp pw_lo,y
+    lda i_low_hi,y
+    sbc pw_hi,y
+    bcc @restart
     dec w_down,x
     jmp @restart
 @swept:                         ; another voice can have moved it

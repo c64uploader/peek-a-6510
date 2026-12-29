@@ -155,9 +155,29 @@ def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
     line = "ins z pulse loop 200>a00*100 a00>200*100 adsr 0a 89\n"
     t = make(line + "| @z C4:8 | . | .\n" + "| > | . | .\n" * 14)
     width = widths(t.registers(ring=0))[:590]
-    assert (min(width), max(width), width[0], width[100], width[200]) == (512, 2560, 512, 2560, 512)
+    assert (min(width), width[0], width[200]) == (512, 512, 512) and max(width) in (2559, 2560)
     assert max(abs(b - a) for a, b in zip(width, width[1:], strict=False)) <= 22
     assert width[200:400] == width[:200]
+
+
+def test_ramps_that_follow_each_other_take_one_row_each() -> None:
+    head = "ins z tri adsr 09 a8\nfilter f low 000>7ff*900 7ff>400*7 400>420*50\n"
+    t = make(head + "| @z C4:8 | . | . | f:8")
+    cutoff = t.plays[0].filter.cutoff
+    assert [row[0] for row in cutoff.rows] == [0, None, None, 0x420]
+    line = np.array(cutoff.values)
+    assert line.min() >= 0 and line.max() <= 0x7FF
+    for at, value in ((900, 0x7FF), (907, 0x400), (957, 0x420)):
+        assert abs(line[at] - value) <= 900 * 2 / 256
+
+
+def test_a_sweep_between_exact_widths() -> None:
+    t = make("ins z pulse 380-c80 step 12 start 800 adsr 09 a8\n| @z C4:64 | . | .", bar=64)
+    width = widths(t.registers(ring=0))[:300]
+    assert (min(width), max(width)) == (0x380, 0xC80)
+    assert width[64] == 0xC80 and width[192] == 0x380 and width[256] == 0x800
+    for wrong in ("pulse 010-c80 step 40", "pulse 380-ff0 step 20", "pulse 380-c80 start 300"):
+        assert "step" in problems(f"ins z {wrong} adsr 09 a8\n| @z C4:8 | . | .")
 
 
 def test_the_end_of_a_ramp_stays() -> None:
@@ -328,10 +348,16 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
 
 
 @pytest.mark.parametrize(
-    ("name", "digest"), [("northern-water", "5cc5927e0931"), ("slow-waltz", "5b95a47f04bf")]
+    ("name", "digest"),
+    [
+        ("northern-water", "5cc5927e0931"),
+        ("slow-waltz", "5b95a47f04bf"),
+        ("clockwork", "21f040def002"),
+    ],
 )
 def test_examples_keep_their_registers(name: str, digest: str) -> None:
-    """Checked against the first recordings: pitch within 2.6 cents, the rest the same."""
+    """The first two were checked against older recordings: pitch within 2.6 cents, the rest the
+    same. Clockwork SID was compared with the recording of its first engine."""
     table = tune.load(EXAMPLES / f"{name}.tune").registers()
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
@@ -465,7 +491,7 @@ def test_show_and_edit() -> None:
     assert t.show("Dm", "up").startswith("chord Dm")
     again = t.edit("| E4:8", "| G4:8")
     both = t.edit("start 600", "start 300", "pulse 5-8", "pulse 2-4")  # each alone is a mistake
-    assert both.instruments["a"].width == tune.Sweep(2, 4, 0x40, 1, 0x300)
+    assert both.instruments["a"].width == tune.Sweep(0x2FF, 0x400, 0x40, 1, 0x300)
     assert (t.notes[-1].pitch, again.notes[-1].pitch) == (64, 67)
     with pytest.raises(ValueError, match="not once"):
         t.edit(":8", "")

@@ -138,7 +138,7 @@ def test_the_comparison_notices_a_wrong_player(
 
 
 @needs_cl65
-@pytest.mark.parametrize("name", ["northern-water", "slow-waltz"])
+@pytest.mark.parametrize("name", ["northern-water", "slow-waltz", "clockwork"])
 def test_examples_play_the_same_and_stay_small(name: str, tmp_path: Path) -> None:
     t = tune.load(ROOT / f"examples/tunes/{name}.tune")
     assert compare(t, tmp_path / "x.sid") == []
