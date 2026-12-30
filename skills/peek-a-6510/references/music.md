@@ -4,7 +4,7 @@ The user names one or more songs and asks for a new tune. Transcribe these refer
 
 ```python
 from peek6510 import music
-print(music.transcribe("reference.sid"))
+music.transcribe("reference.sid").export("reference.txt")
 t = music.load("new.tune")
 t.check()
 t.export("new.sid", "new.prg", "new.mp3")
@@ -25,22 +25,22 @@ Without references, start at step 2.
 Use one session for the whole work: the references, the new tune, its checks and the export. In the same turn, read [music-score.md](./music-score.md), the language of the score that you will write.
 
 ```bash
-PYSESS_MAX_OUTPUT=0 pysess new -n tune -t 90 <<'EOF'
+pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
 from peek6510 import music
-a = music.transcribe("/music/a.sid")
-b = music.transcribe("/music/b.sid")
-print(a, b, sep="\n\n")
+a = music.transcribe("/music/a.sid").export("/tmp/a.txt")
+b = music.transcribe("/music/b.sid").export("/tmp/b.txt")
 EOF
 ```
 
-This one call prints all transcripts. Each has an overview, the sounds and the music, 9,000 to 25,000 characters; `PYSESS_MAX_OUTPUT=0` turns off the 16 KB limit of pysess. If your shell tool cuts the output, write files in the same step, `a.export("/tmp/a.txt")`, and read those.
+Then read all the files, in the same turn. Each has an overview, the sounds and the music, 9,000 to 25,000 characters. Do not print a transcript in the session: pysess cuts long output.
 
 A `.sid` takes about 3 s, one after another. A program recorded in VICE takes about 30 s: record several at the same time, also in this one call:
 
 ```python
 f, g = (pysess.bg(music.transcribe, p) for p in ("/music/a.prg", "/music/b.prg"))
-a, b = f.result(), g.result()
+a = f.result().export("/tmp/a.txt")
+b = g.result().export("/tmp/b.txt")
 ```
 
 | Call | For |
@@ -52,7 +52,7 @@ a, b = f.result(), g.result()
 | `a` | the overview: length, tempo, waveforms of each voice, volume and cutoff bar by bar |
 | `a.sounds(1)`, `a.music(1)` | only voice 1. Notes that start alike are one sound: `S1`, `S2` |
 | `a.notes(9, 10)` | every note of bars 9 and 10: length, ticks with the gate on, waveforms, pitch |
-| `a.export("a.txt", "a.dump", "a.mp3")` | the printed text, the register writes, the sound |
+| `a.export("a.txt", "a.dump", "a.mp3")` | the transcript, the register writes, the sound |
 | `music.transcribe(t)` | your own tune, seen the same way |
 
 `transcribe` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines.
