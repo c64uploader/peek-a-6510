@@ -11,7 +11,7 @@ t.export("new.sid", "new.prg", "new.mp3")
 ```
 
 ```
-.sid .prg .d64 .dump .tune --transcribe--> Transcript --print--> text to read
+.sid .prg .d64 .dump .tune --transcribe--> Transcript --export--> text to read
                                                    +--export---> .txt .dump .wav .mp3
 new score, .tune --load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
 ```
