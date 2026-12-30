@@ -20,7 +20,6 @@ import numpy as np
 from peek6510 import sound, transcribe, tune
 
 TEMPLATE = Path(__file__).with_name("timeline.html")
-KINDS = ["Wrong", "Erratic", "Harsh", "Good"]
 MAX_BYTES = 10_000_000  # the most that BotDepot shows
 
 
@@ -153,7 +152,6 @@ def make(
         "lanes": ["Voice 1", "Voice 2", "Voice 3"],
         "versions": versions,
         "bars": sources[-1].bars or sources[0].bars,
-        "kinds": KINDS,
     }
     rate = 72 if max(s.seconds for s in sources) > 80 else 128
     page = fill(data, [s.mp3(rate) for s in sources])

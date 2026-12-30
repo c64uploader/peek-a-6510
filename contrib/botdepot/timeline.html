@@ -26,9 +26,8 @@ Do not edit anything below the line "END OF WHAT YOU FILL IN". One subject for e
                "name" is for things a person would call by name, such as jobs. It is written on the bar.
                In Compare, named bars stand in a row for each version, and their height says nothing.
                Leave names out for many small events, such as notes.
-    kinds      Optional. Words to choose from for a comment. Take 3 to 5 that you can act on.
     bars       Optional. Seconds where a vertical line helps, such as bars or phases.
-    unit       Optional. The unit of `value`, such as "GB". The pointer on an event shows its times and value.
+    unit       Optional. The unit of `value`, such as "GB". The pointer on an event with a name shows its times and value.
     oneScale   Optional. true: heights mean the same in all lanes. Default: each lane uses its full height.
     clockFrom  Optional. The time of day at second 0, in seconds: 3600 shows the start as 1:00:00.
     same       Optional, for two versions: { "value": 0.5, "time": 0.02 } is the default.
@@ -56,8 +55,8 @@ Fill it in with a script, never by hand. In Python, with NAME, DATA and MP3S (a 
 
 The file may have at most 10 MB. To check it, submit it and look at it once, about 520 pixels wide; without
 BotDepot it opens too, but its buttons and colors are not right.
-What comes back, one line for each comment:  Example After 0:03.2-0:04.8 Lane B: wrong, too early
-Marks without a kind or a comment are left out. BotDepot shows the comments below the page, and the user adds
+What comes back, one line for each comment:  Example After 0:03.2-0:04.8 Lane B: this is too early
+Marks without a comment are left out. BotDepot shows the comments below the page, and the user adds
 them to the prompt.
 Submitting a page again under the same id deletes the comments in the open one: ask first, or use a new id.
 -->
@@ -78,7 +77,6 @@ Submitting a page again under the same id deletes the comments in the open one: 
       [[0, 1.8, 4, "draft"], [2, 1.5, 6, "check"], [3.6, 2, 9, "build"], [6, 3, 4, "publish"]],
       [[0, 0.2, null], [1, 2, 3], [3.8, 1.0, 5], [6, 0.2, null], [7, 4, 2], [11.3, 0.5, 6]] ] }
   ],
-  "kinds": ["Wrong", "Unclear", "Good"],
   "bars": [0, 4, 8]
 }
 </script>
@@ -90,7 +88,7 @@ Submitting a page again under the same id deletes the comments in the open one: 
 
 <script src="botdepot.js"></script>
 <style>
-  /* Layout only: BotDepot's kit draws every button, list and text field */
+  /* BotDepot's kit draws the buttons; those in the comments look like its small icon buttons */
   body { max-width: 1100px; margin: 0 auto; }
   h1 { font-size: 18px; margin: 0 0 12px; }
   [hidden] { display: none !important; }
@@ -108,29 +106,38 @@ Submitting a page again under the same id deletes the comments in the open one: 
   .peek #other { opacity: 1; }
   .still * { transition: none !important; }
   #ruler { position: absolute; inset: 0 0 auto; height: 22px; touch-action: none; }
+  #follow { position: absolute; top: 0; right: 0; width: 28px; min-height: 21px; padding: 0; border: 0; border-radius: 0; background: var(--bd-surface); color: var(--bd-text-muted); }
+  #follow[aria-pressed=true] { color: var(--bd-accent); }
+  #follow svg { width: 14px; height: 14px; }
   .lane { position: absolute; left: 8px; font-size: 11px; color: var(--bd-text-muted); pointer-events: none; }
   .line { position: absolute; left: 0; top: 0; width: 2px; height: 100%; background: var(--bd-text); opacity: 0.75; pointer-events: none; will-change: transform; }
 
-  .place { position: absolute; background: color-mix(in srgb, var(--bd-accent) 24%, transparent); border-radius: 4px; pointer-events: none; }
+  .place { position: absolute; background: color-mix(in srgb, var(--bd-accent) 10%, transparent); border-top: 2px solid color-mix(in srgb, var(--bd-accent) 55%, transparent); pointer-events: none; }
+  .place.on { background: color-mix(in srgb, var(--bd-accent) 22%, transparent); border-color: var(--bd-accent); }
   .edge { position: absolute; top: 0; width: 10px; height: 100%; cursor: ew-resize; pointer-events: auto; touch-action: none; }
   .edge:first-child { left: -5px; }
   .edge:last-child { right: -5px; }
 
   #strip { position: relative; height: 34px; margin: 8px 0 12px; border-radius: 6px; overflow: hidden; background: var(--bd-surface); cursor: pointer; }
   #map { position: absolute; inset: 0; width: 100%; height: 100%; }
-  #strip .place { background: var(--bd-accent); opacity: 0.6; top: 0; height: 100%; min-width: 3px; border-radius: 0; }
+  #strip .place { top: 0; height: 0; min-width: 3px; }
   #window { position: absolute; top: 0; height: 100%; background: var(--bd-text); opacity: 0.12; pointer-events: none; }
 
   .hint { color: var(--bd-text-muted); font-size: 12px; min-height: 18px; margin: 0 0 12px; }
   .legend { margin-right: 16px; white-space: nowrap; }
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
-  .note { border-top: 1px solid var(--bd-border); padding: 8px 0; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-  .note b { font-weight: 500; }
-  .note input { flex: 1 1 70px; min-width: 0; }
-  @media (max-width: 700px) {
-    .note input { order: 1; flex-basis: 100%; }
-    .note button:last-child { margin-left: auto; }
-  }
+  /* Comments are lines of text, and you type in the line itself: nothing moves when one is chosen */
+  #notes { display: grid; grid-template-columns: max-content max-content fit-content(130px) minmax(0, 1fr) max-content; column-gap: 12px; }
+  #notes .hint { grid-column: 1 / -1; }
+  .note { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
+  .note.on { background: var(--bd-surface); }
+  .note button { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--bd-text-muted); }
+  .note button:hover { color: var(--bd-text); }
+  .note svg { width: 14px; height: 14px; }
+  .when { font-variant-numeric: tabular-nums; }
+  .when, .lanes { color: var(--bd-text-muted); }
+  .words { align-self: stretch; align-content: center; overflow-wrap: anywhere; outline: none; cursor: text; }
+  .words:empty::before { content: "Your comment"; color: var(--bd-text-muted); opacity: 0.7; }
 </style>
 
 <h1 id="name"></h1>
@@ -142,7 +149,7 @@ Submitting a page again under the same id deletes the comments in the open one: 
   <div id="view"><div id="roll">
     <div id="tiles"></div><div id="other"></div><div id="ruler"></div><div id="places"></div><div id="head" class="line"></div>
   </div></div>
-  <div id="names"></div>
+  <div id="names"></div><button id="follow"></button>
 </div>
 <div id="strip"><canvas id="map"></canvas><div id="window"></div><div id="pins"></div><div id="head2" class="line"></div></div>
 <p class="hint" id="hint"></p>
@@ -151,13 +158,13 @@ Submitting a page again under the same id deletes the comments in the open one: 
 <script>
 const $ = (id) => document.getElementById(id);
 const DATA = JSON.parse($("data").textContent), { lanes, versions } = DATA;
-const PPS = DATA.scale ?? 90, SKIP = DATA.skip ?? 2, KINDS = DATA.kinds ?? ["Wrong", "Unclear", "Good"];
+const PPS = DATA.scale ?? 90, SKIP = DATA.skip ?? 2;
 const TWO = versions.length === 2, SOUND = versions.every((v) => v.audio), LENGTH = Math.max(...versions.map((v) => v.seconds));
 const RULER = 22, TOP = RULER + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
 
-let ver = 0, peek = null, compare = false, marks = [], colors; // `peek`: the version looked at for a moment
-let now = 0, playing = false, until = null, ctx, sound, nodes = [], startedAt = 0, timer, turn = 0;
-let left = 0, wide = 0, stick = true, drag = null, tap = null; // `stick`: the view follows the sound
+let ver = 0, peek = null, compare = false, marks = [], chosen = null, colors; // `peek`: the version looked at for a moment
+let now = 0, playing = false, part = null, ctx, sound, nodes = [], startedAt = 0, timer, turn = 0;
+let left = 0, wide = 0, stick = true, parted = false, drag = null, tap = null; // `stick`: the view follows the sound; `parted`: the user turned that off with the button
 
 const two = (n) => String(n).padStart(2, "0");
 const clock = (at) => { const t = at + (DATA.clockFrom ?? 0); return (LENGTH + (DATA.clockFrom ?? 0) >= 3600 ? `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}` : Math.floor(t / 60)) + `:${two(Math.floor(t % 60))}`; };
@@ -171,6 +178,7 @@ const ICONS = {
   back: '<path d="m11 19-9-7 9-7zM22 19l-9-7 9-7z"/>',
   ahead: '<path d="m13 19 9-7-9-7zM2 19l9-7-9-7z"/>',
   layers: '<path d="m12 3 9 5-9 5-9-5zM3 13l9 5 9-5"/>',
+  follow: '<path d="M2 12h3M19 12h3M12 2v3M12 19v3"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="3"/>',
   close: '<path d="M18 6 6 18M6 6l12 12"/>',
 };
 const icon = (n) => `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
@@ -182,25 +190,27 @@ const face = (n) => dress($("play"), n, n === "pause" ? "Pause (space)" : "Play 
 const bytes = (id) => Uint8Array.from(atob($(id).textContent.trim()), (c) => c.charCodeAt(0)).buffer;
 function silence() { for (const { node } of nodes) { node.stop(); node.disconnect(); } nodes = []; }
 function hearOnly(n) { nodes.forEach((x, i) => x.gain.gain.setTargetAtTime(+(i === n), ctx.currentTime, 0.03)); }
-async function play() {
+async function play(only = null) { // `only`: a mark, to play just that
   if (!SOUND) return;
   ctx ??= new AudioContext(); const mine = ++turn; face("wait"); await ctx.resume();
   sound ??= Promise.all(versions.map((v) => ctx.decodeAudioData(bytes(v.audio))));
   const list = await sound; if (mine !== turn) return;
+  part = only;
   if (now > LENGTH - 0.3) now = 0;
-  const at = ctx.currentTime + 0.03; stick = true;
+  const at = ctx.currentTime + 0.03; attach(true);
   nodes = list.map((buffer, n) => {
     const node = ctx.createBufferSource(), gain = ctx.createGain(); node.buffer = buffer; gain.gain.value = +(n === (peek ?? ver));
     node.connect(gain).connect(ctx.destination); node.start(at, Math.min(now, buffer.duration)); return { node, gain };
   });
   startedAt = at - now; playing = true; face("pause"); timer = setInterval(follow, 50);
 }
-function stop() { turn++; now = Math.min(where(), LENGTH); playing = false; until = null; clearInterval(timer); silence(); face("play"); follow(); }
-function go(t) { const on = playing; if (on) stop(); now = Math.min(Math.max(0, t), LENGTH); stick = true; follow(); if (on) play(); }
+function stop() { turn++; now = Math.min(where(), LENGTH); playing = false; part = null; clearInterval(timer); silence(); face("play"); follow(); }
+function go(t) { const on = playing; if (on) stop(); now = Math.min(Math.max(0, t), LENGTH); attach(true); follow(); if (on) play(); }
+function attach(on, byHand = false) { stick = on; parted = byHand && !on; $("follow").setAttribute("aria-pressed", on); }
 function follow() {
   let t = where();
-  if (playing && t >= LENGTH) { stop(); now = t = 0; stick = true; } else if (playing && until !== null && t >= until) { stop(); t = now; }
-  const x = t * PPS;
+  if (playing && t >= LENGTH) { stop(); now = t = 0; attach(true); } else if (playing && part && t >= part.b + 0.2) { const { a } = part; stop(); now = t = a; }
+  const x = t * PPS; if (playing && !stick && !parted && x >= left && x <= left + wide) attach(true); // the line came into view
   if (!drag && stick && (x < left || x > left + wide - 2)) { $("view").scrollLeft = Math.max(0, x - 30); scrolled(); }
   $("head").style.transform = `translateX(${x}px)`; $("head2").style.transform = `translateX(${(t / LENGTH) * $("strip").clientWidth}px)`;
   if ($("time").textContent !== clock(t)) $("time").textContent = clock(t);
@@ -288,12 +298,12 @@ function draw() { wide = $("view").clientWidth; $("roll").style.cssText = `width
 // ---- Versions
 function choices() {
   $("versions").hidden = $("compare").hidden = $("hint").hidden = !TWO; if (!TWO) return;
-  $("versions").replaceChildren(...versions.map((v, n) => { const b = document.createElement("button"); b.textContent = v.name; b.setAttribute("aria-pressed", n === ver); b.onclick = () => choose(n); return b; }));
+  $("versions").replaceChildren(...versions.map((v, n) => { const b = document.createElement("button"); b.textContent = v.name; b.setAttribute("aria-pressed", n === ver); b.onclick = () => { show(n); if (chosen && chosen.ver !== n) choose(null); }; return b; }));
   $("compare").setAttribute("aria-pressed", compare);
   const key = (color, words) => { const s = document.createElement("span"), d = document.createElement("span"); s.className = "legend"; d.className = "dot"; d.style.background = color; s.append(d, words); return s; };
   $("hint").replaceChildren(...(compare ? [key(colors.version[0], `only in ${versions[0].name}`), key(colors.version[1], `only in ${versions[1].name}`), key(colors.text, "the same in both")] : []));
 }
-function choose(n) { clearTimeout(hover); clearTimeout(gone); ver = n; peek = null; $("roll").className = "still"; hearOnly(n); choices(); draw(); $("roll").offsetWidth; $("roll").className = ""; }
+function show(n) { clearTimeout(hover); clearTimeout(gone); ver = n; peek = null; $("roll").className = "still"; hearOnly(n); choices(); draw(); $("roll").offsetWidth; $("roll").className = ""; }
 let hover, gone;
 function look(n) { // the other version while the pointer is on its button; null goes back
   clearTimeout(hover); if (n === peek) return; clearTimeout(gone);
@@ -306,34 +316,50 @@ $("compare").onclick = () => { compare = !compare; choices(); draw(); };
 
 // ---- Marks and comments
 const laneWords = (m) => (m.from === m.to ? lanes[m.from] : m.to - m.from === lanes.length - 1 ? "all lanes" : `${lanes[m.from]} to ${lanes[m.to]}`);
-function title(m, exact) { const f = (t) => clock(t) + (exact ? `.${Math.floor((t % 1) * 10)}` : ""), a = f(m.a), b = f(m.b); return `${TWO ? versions[m.ver].name + " " : ""}${a}${a === b ? "" : "-" + b} ${laneWords(m)}`; }
+const times = (m, f, dash) => { const a = f(m.a), b = f(m.b); return a === b ? a : a + dash + b; };
+const title = (m) => `${TWO ? versions[m.ver].name + " " : ""}${times(m, (t) => `${clock(t)}.${Math.floor((t % 1) * 10)}`, "-")} ${laneWords(m)}`;
+const said = (m) => Boolean(m.text);
 function overlay() {
   const mine = marks.filter((m) => m.ver === ver), fresh = drag?.moved && !marks.includes(drag.m) ? [drag.m] : [];
-  const box = (css) => { const d = document.createElement("div"); d.className = "place"; Object.assign(d.style, css); return d; };
+  const box = (m, css) => { const d = document.createElement("div"); d.className = m === chosen ? "place on" : "place"; Object.assign(d.style, css); return d; };
   $("places").replaceChildren(...[...mine, ...fresh].map((m) => {
-    const all = m.to - m.from === lanes.length - 1, d = box({ left: `${m.a * PPS}px`, width: `${Math.max(3, (m.b - m.a) * PPS)}px`, top: `${all ? 0 : TOP + m.from * LANE}px`, height: `${all ? H : (m.to - m.from + 1) * LANE}px` });
-    for (const other of ["b", "a"]) { const e = document.createElement("div"); e.className = "edge"; e.onpointerdown = (ev) => { ev.stopPropagation(); grab(ev, { m, fixed: m[other], moved: true }); }; d.append(e); }
+    const all = m.to - m.from === lanes.length - 1, d = box(m, { left: `${m.a * PPS}px`, width: `${Math.max(3, (m.b - m.a) * PPS)}px`, top: `${all ? 0 : TOP + m.from * LANE}px`, height: `${all ? H : (m.to - m.from + 1) * LANE}px` });
+    if (m === chosen) for (const other of ["b", "a"]) { const e = document.createElement("div"); e.className = "edge"; e.onpointerdown = (ev) => { ev.stopPropagation(); grab(ev, { m, fixed: m[other], moved: true }); }; d.append(e); }
     return d;
   }));
-  $("pins").replaceChildren(...mine.map((m) => box({ left: `${(m.a / LENGTH) * 100}%`, width: `${((m.b - m.a) / LENGTH) * 100}%` })));
+  $("pins").replaceChildren(...mine.map((m) => box(m, { left: `${(m.a / LENGTH) * 100}%`, width: `${((m.b - m.a) / LENGTH) * 100}%` })));
 }
+// One mark is chosen at a time; its line is tinted and its edges can be dragged. A mark left without words is forgotten.
+// A line stays the same element as long as its mark is there, so that choosing never disturbs the typing.
+function choose(m) {
+  chosen = m; marks = marks.filter((x) => x === m || said(x)).sort((a, b) => a.a - b.a || a.from - b.from);
+  if (m && m.ver !== ver) show(m.ver);
+  const typing = document.activeElement; if ($("notes").contains(typing) && typing !== m?.words) typing.blur();
+  rows(); overlay();
+}
+function type(m) { m.words.focus({ preventScroll: true }); getSelection().selectAllChildren(m.words); getSelection().collapseToEnd(); }
+function line(m) {
+  const part = (name) => { const e = document.createElement("span"); e.className = name; return e; }, row = document.createElement("div");
+  m.row = row; m.when = part("when"); m.lanes = part("lanes"); m.words = part("words");
+  m.words.contentEditable = "plaintext-only"; m.words.setAttribute("role", "textbox"); m.words.setAttribute("aria-label", "Your comment"); m.words.textContent = m.text;
+  m.words.oninput = () => { m.text = m.words.textContent.replace(/\s+/g, " ").trim(); if (!m.text) m.words.replaceChildren(); send(); };
+  m.words.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); choose(null); } };
+  m.words.onfocus = () => { if (m !== chosen) choose(m); };
+  // A press on another line shows its place, but does not disturb what is playing
+  row.onpointerdown = (e) => { if (m !== chosen && !playing && !e.target.closest("button")) go(m.a); };
+  row.onclick = (e) => { if (e.target.closest("button")) return; if (m !== chosen) choose(m); if (!m.words.contains(e.target)) type(m); };
+  row.append(iconButton("play", SOUND ? "Hear it" : "Go there", () => { choose(m); hear(m); }), m.when, m.lanes, m.words, iconButton("close", "Remove", () => { marks = marks.filter((x) => x !== m); choose(chosen === m ? null : chosen); }));
+}
+function hear(m) { if (playing) stop(); now = m.a; attach(true); follow(); play(m); } // to its end, and back to its start
 function rows() {
-  if (!marks.length) { $("notes").innerHTML = '<p class="hint">Drag over the lanes to mark a part, or along the time line above them to mark all lanes. Drag the edge of a mark to correct it.</p>'; send(); return; }
-  $("notes").replaceChildren(...marks.map((m) => {
-    const row = document.createElement("div"), name = document.createElement("b"), kind = document.createElement("select"), words = document.createElement("input");
-    row.className = "note"; name.textContent = title(m);
-    kind.setAttribute("aria-label", "Kind"); kind.append(new Option("Comment", ""), ...KINDS.map((k) => new Option(k))); kind.value = m.kind; kind.onchange = () => { m.kind = kind.value; send(); };
-    words.placeholder = "Your comment"; words.value = m.text; words.oninput = () => { m.text = words.value; send(); };
-    const show = iconButton("play", SOUND ? "Hear it" : "Go there", () => { if (playing) stop(); if (m.ver !== ver) choose(m.ver); now = Math.max(0, m.a - (SOUND ? 0.3 : 0)); stick = true; follow(); play().then(() => { until = m.b + 0.3; }); });
-    row.append(name, show, kind, words, iconButton("close", "Remove", () => { marks = marks.filter((x) => x !== m); rows(); overlay(); })); return row;
-  }));
+  const list = $("notes"), shown = marks.map((m) => { if (!m.row) line(m); return m.row; });
+  for (const e of [...list.children]) if (!shown.includes(e)) e.remove();
+  shown.forEach((e, i) => { if (list.children[i] !== e) list.insertBefore(e, list.children[i] ?? null); });
+  for (const m of marks) { m.row.className = m === chosen ? "note on" : "note"; m.when.textContent = times(m, clock, "–"); m.lanes.textContent = (TWO ? versions[m.ver].name + ", " : "") + laneWords(m); }
+  if (!marks.length) { const e = document.createElement("span"); e.className = "hint"; e.textContent = "Drag over the lanes to mark a part, or along the time line above them to mark all lanes."; list.append(e); }
   send();
 }
-function send() {
-  const line = (m) => { const said = [m.kind.toLowerCase(), m.text.trim()].filter(Boolean).join(", "); return `${DATA.name} ${title(m, true)}${said ? ": " + said : ""}`; };
-  const said = marks.filter((m) => m.kind || m.text.trim());
-  window.botdepot?.updateModelContext(said.sort((a, b) => a.a - b.a).map(line).join("\n"));
-}
+function send() { window.botdepot?.updateModelContext(marks.filter(said).sort((a, b) => a.a - b.a).map((m) => `${DATA.name} ${title(m)}: ${m.text}`).join("\n")); }
 const R = $("roll"), second = (x) => Math.min(LENGTH, Math.max(0, (x - $("view").getBoundingClientRect().left + $("view").scrollLeft) / PPS));
 const laneAt = (y) => Math.min(lanes.length - 1, Math.max(0, Math.floor((y - R.getBoundingClientRect().top - TOP) / LANE)));
 function grab(e, d) {
@@ -346,30 +372,39 @@ function stretch() {
   const d = drag, t = second(d.x); d.m.a = Math.min(t, d.fixed); d.m.b = Math.max(t, d.fixed, d.m.a + 4 / PPS);
   if (d.lane !== undefined) { const l = laneAt(d.y); d.m.from = Math.min(l, d.lane); d.m.to = Math.max(l, d.lane); } overlay();
 }
+function press(t, l) { go(t); choose(marks.find((m) => m.ver === ver && m.a <= t && m.b >= t && m.from <= l && m.to >= l) ?? null); }
 function release(keep) {
   const d = drag; drag = null; if (!d) return; clearInterval(d.edge);
-  if (d.moved && (keep || marks.includes(d.m))) { if (!marks.includes(d.m)) marks.unshift(d.m); rows(); } else if (keep) go(d.fixed); overlay();
+  if (d.moved && (keep || marks.includes(d.m))) { const fresh = !marks.includes(d.m); if (fresh) marks.push(d.m); choose(d.m); if (fresh) type(d.m); return; }
+  if (keep) press(d.fixed, laneAt(d.y)); else overlay();
 }
 R.onpointerdown = (e) => {
   if (e.button) return; const all = e.target === $("ruler"); if (e.pointerType === "touch" && !all) { tap = e.clientX; return; } // a finger over the lanes scrolls
   const t = second(e.clientX), l = laneAt(e.clientY);
-  grab(e, { m: { ver, kind: "", text: "", a: t, b: t, from: all ? 0 : l, to: all ? lanes.length - 1 : l }, fixed: t, startX: e.clientX, ...(all ? {} : { lane: l }) });
+  grab(e, { m: { ver, text: "", a: t, b: t, from: all ? 0 : l, to: all ? lanes.length - 1 : l }, fixed: t, startX: e.clientX, ...(all ? {} : { lane: l }) });
 };
 function under(e) { // its name, times and value as the tooltip
-  const t = second(e.clientX), l = laneAt(e.clientY), near = 3 / PPS, hits = versions[ver].events[l].filter(([s, n]) => t >= s - near && t <= s + n + near).slice(0, 3);
-  const words = hits.map(([s, n, v, name]) => `${name ? name + ", " : ""}${clock(s)} to ${clock(s + n)}${v === null ? "" : `, ${Math.round(v * 100) / 100}${DATA.unit ? " " + DATA.unit : ""}`}`).join("\n"); if (R.title !== words) R.title = words;
+  const t = second(e.clientX), l = laneAt(e.clientY), near = 3 / PPS, hits = versions[ver].events[l].filter(([s, n, , name]) => name && t >= s - near && t <= s + n + near).slice(0, 3);
+  const words = hits.map(([s, n, v, name]) => `${name}, ${clock(s)} to ${clock(s + n)}${v === null ? "" : `, ${Math.round(v * 100) / 100}${DATA.unit ? " " + DATA.unit : ""}`}`).join("\n"); if (R.title !== words) R.title = words;
 }
 R.onpointermove = (e) => { if (!drag) { under(e); return; } drag.x = e.clientX; drag.y = e.clientY; if (!drag.moved && Math.abs(e.clientX - drag.startX) < 5) return; drag.moved = true; stretch(); };
-R.onpointerup = () => { if (tap !== null) { go(second(tap)); tap = null; } release(true); };
+R.onpointerup = (e) => { if (tap !== null) { press(second(tap), laneAt(e.clientY)); tap = null; } release(true); };
+// A press outside finishes the comment, like Enter. The lanes do it themselves, and the player's buttons leave it open
+document.onpointerdown = (e) => { if (chosen && !e.target.closest(".note, #stage, button")) choose(null); };
+document.onmousedown = (e) => { // else the browser puts the cursor into the nearest line, or takes it out of the one you type in
+  if (e.target.closest(".note") && !e.target.closest("button")) return;
+  e.preventDefault(); window.focus(); // the browser would also have given the page the keyboard
+};
 R.onpointercancel = () => { tap = null; release(false); };
 
 // ---- The rest of the controls
-$("view").onscroll = () => { scrolled(); const x = where() * PPS; stick = x >= left - 1 && x <= left + wide + 1; };
+$("view").onscroll = () => { scrolled(); const x = where() * PPS; if (!parted) attach(x >= left - 1 && x <= left + wide + 1); };
+$("follow").onclick = () => { attach(!stick, true); follow(); };
 $("strip").onclick = (e) => { const r = $("strip").getBoundingClientRect(); go(((e.clientX - r.left) / r.width) * LENGTH); };
 $("play").onclick = () => (playing ? stop() : play());
 $("back").onclick = () => go(where() - SKIP);
 $("ahead").onclick = () => go(where() + SKIP);
-const free = (e) => !e.target.matches("input, select") && !e.metaKey && !e.altKey && !e.ctrlKey;
+const free = (e) => !e.target.isContentEditable && !e.metaKey && !e.altKey && !e.ctrlKey;
 onkeydown = (e) => {
   if (!free(e)) return; const by = { ArrowLeft: -SKIP, ArrowRight: SKIP }[e.key];
   if (by) { e.preventDefault(); go(where() + by); } else if (e.key === " ") { e.preventDefault(); if (!e.repeat) $("play").click(); }
@@ -378,7 +413,7 @@ onkeyup = (e) => { if (e.key === " " && free(e)) e.preventDefault(); }; // else 
 onclick = (e) => { if (e.detail) e.target.closest("button")?.blur(); };
 let resize; onresize = () => { clearTimeout(resize); resize = setTimeout(draw, 200); };
 
-$("name").textContent = DATA.name; $("play").hidden = !SOUND; $("compare").innerHTML = `${icon("layers")} Compare`;
+$("name").textContent = DATA.name; $("play").hidden = $("follow").hidden = !SOUND; dress($("follow"), "follow", "Follow the playback"); attach(true); $("compare").innerHTML = `${icon("layers")} Compare`;
 dress($("back"), "back", `Back ${SKIP} seconds (left arrow)`); dress($("ahead"), "ahead", `Forward ${SKIP} seconds (right arrow)`); face("play");
 $("names").replaceChildren(...lanes.map((name, l) => { const s = document.createElement("span"); s.className = "lane"; s.style.top = `${TOP + l * LANE + 1}px`; s.textContent = name; return s; }));
 paint(); choices(); rows(); draw();
