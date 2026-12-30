@@ -1,30 +1,30 @@
-# Pages for BotDepot
+# BotDepot pages
 
-Extras for people who use the skill in [BotDepot](https://github.com/tsaarni/botdepot), a web UI for coding agents. The skill does not need them, and they are of no use without BotDepot.
+A script and an HTML template that create interactive pages for [BotDepot](https://github.com/tsaarni/botdepot), a web UI for coding agents. A page shows the notes of a SID tune on a timeline, plays the tune, and lets the user comment on it. The skill works without them.
 
-A page shows what happens over time in lanes, such as the three voices of a tune. In it you can:
+Features:
 
-- play, scroll, and skip with the arrow keys
-- switch between two versions at the same moment, or hold the pointer on the other version's button to see and hear it for a moment
-- mute (**M**) or solo (**S**) a voice as in a tracker, and see how loud each voice is
-- see the names of the sections above the notes
-- press **Compare** to lay both over each other: what is the same turns grey
-- drag over notes, or along the time line for all voices, to select a part, then press Enter to write a comment that goes back to the agent
+- playback, horizontal scrolling, skipping with the arrow keys
+- section names above the notes
+- mute (**M**), solo (**S**) and a level meter for each voice
+- two versions of a tune on one timeline: switch between them during playback, or hold the pointer on a version's button to preview it
+- **Compare**: shows both versions together, with equal notes in grey
+- comments: drag over notes to select a part of one or more voices, or along the timeline to select all voices, then press Enter. BotDepot shows the comments below the page, and the user adds them to the prompt
 
-| File | Use |
+| File | Description |
 |---|---|
-| [`tune_page.py`](tune_page.py) | Makes the page of a `.tune` or `.sid` file, or of two versions |
-| [`timeline.html`](timeline.html) | The template, for anything else with lanes over time: a build, a trace, a schedule |
+| [`tune_page.py`](tune_page.py) | Creates a page from one or two `.tune` or `.sid` files |
+| [`timeline.html`](timeline.html) | Page template. Also usable for other timeline data, such as builds, traces and schedules |
 
 ## Requirements
 
-| Program | For |
+| Program | Purpose |
 |---|---|
-| BotDepot | Shows the page and gives your comments to the agent |
-| [uv](https://docs.astral.sh/uv/) | Runs `tune_page.py` and installs its Python packages the first time |
-| [ffmpeg](https://ffmpeg.org/) with MP3 support | Makes the MP3s (macOS: `brew install ffmpeg`) |
+| BotDepot | Displays the page and the comments |
+| [uv](https://docs.astral.sh/uv/) | Runs `tune_page.py` and installs its Python packages |
+| [ffmpeg](https://ffmpeg.org/) with MP3 support | Encodes the audio (macOS: `brew install ffmpeg`) |
 
-The Python packages are `numpy`, `pyresidfp` (the SID chip in software) and, for `.sid` files, `py65` (the CPU of the C64 in software). VICE, cc65 and a C64 are not needed. `timeline.html` alone needs only BotDepot.
+Python packages: `numpy`, `pyresidfp` (SID emulator) and, for `.sid` files, `py65` (6502 emulator). VICE and cc65 are not required. `timeline.html` requires only BotDepot.
 
 ## Pipeline
 
@@ -35,12 +35,13 @@ x.sid --- runs in py65 ------+                    |                             
                                                   +--> notes --------------------------+
 ```
 
-1. The script finds out what the tune writes to the registers of the SID chip, and when.
-2. `pyresidfp` turns that into sound as an 8580 chip would: once with all voices, and once for each voice alone.
-3. `ffmpeg` makes an MP3 of each. The notes come from the registers, the level meters from the sound of each voice.
-4. All of it goes into one HTML file, since a page in BotDepot cannot load other files. It may have 10 MB: enough for two versions of a two-minute tune.
+1. The script calculates the SID register writes of the tune. For a `.sid` file it runs the player code in `py65`.
+2. `pyresidfp` emulates an 8580 SID and renders four audio tracks: the full mix and each voice separately.
+3. `ffmpeg` encodes the tracks as MP3.
+4. The script extracts the notes from the register writes and the levels from the voice tracks.
+5. The script writes the notes, levels and MP3s into one HTML file.
 
-The page only plays the MP3s. It has no SID player in it, so a changed tune needs a new page.
+The page plays the MP3s and does not contain a SID emulator. Create the page again after changing the tune. BotDepot accepts files up to 10 MB, enough for two versions of a two-minute tune.
 
 ## Example prompts
 
@@ -57,16 +58,17 @@ uv run --all-extras contrib/botdepot/tune_page.py page.html my.tune
 uv run --all-extras contrib/botdepot/tune_page.py page.html original.sid read.tune --seconds 60 --labels Original Read
 ```
 
-With two, put the reference first. They must be versions of the same tune: the script makes them start together, but a changed tempo moves everything after it. Then submit the page with BotDepot's `submit_file` and link it in your reply.
+When comparing two files, give the reference first. Both must be versions of the same tune with the same tempo. The script aligns their start. Submit the page with BotDepot's `submit_file` tool and link it in the reply.
 
 ## Usage: other data
 
-Read the comment at the top of `timeline.html`. It explains every field and has the few lines of Python that fill in a copy. Everything below its line "END OF WHAT YOU FILL IN" stays as it is.
+The comment at the top of `timeline.html` documents the data format and contains Python code for filling in the template. Do not change anything below the line "END OF WHAT YOU FILL IN".
 
 ## Notes
 
-- Make one page for each subject.
-- Submitting a page again under the same id deletes the comments in the open one. Ask first, or use a new id.
-- A comment comes back as `my Original 0:17.7-0:20.4 Voice 2: too high`. The times count from the start of the page.
-- Marks without a comment are left out. BotDepot shows the comments below the page, and the user adds them to the prompt.
-- In a tune, noise has no height, and pitches are the same up to half a semitone. Compare does not show other differences, such as filter, pulse width or loudness: listen for those.
+- Create a separate page for each tune.
+- Submitting a page with an existing id deletes the comments on the open page. Use a new id, or ask the user first.
+- Comment format: `my Original 0:17.7-0:20.4 Voice 2: too high`. Times are relative to the start of the page.
+- Selections without a comment are not sent.
+- Noise has no pitch and is drawn at the bottom of the lane.
+- Compare only checks notes. It ignores pitch differences up to half a semitone, and does not show differences in filter, pulse width or loudness.
