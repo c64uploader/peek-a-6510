@@ -16,7 +16,28 @@ t.export("new.sid", "new.prg", "new.mp3")
 new score, .tune --load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
 ```
 
-The end of a name decides the format. `export` takes several names and returns its object, so calls can be chained: `music.transcribe("a.sid").export("a.dump", "a.mp3")`.
+`export` writes files. The ending of each file name decides what is written, and one call can name several files. It returns its object, so `a = music.transcribe("a.sid").export("a.txt")` keeps the transcript in `a`.
+
+A transcript (`a`, from `music.transcribe`) writes:
+
+| File | Contains |
+|---|---|
+| `.txt` | the transcript as text: overview, sounds and notes |
+| `.dump` | the SID dump: each register write with its time |
+| `.wav` `.mp3` | the sound |
+
+A tune (`t`, from `music.load`) writes:
+
+| File | Contains |
+|---|---|
+| `.tune` | the SID score |
+| `.sid` | the tune for SID players |
+| `.prg` | a C64 program that plays the tune |
+| `.inc` | the tune data for your own C64 program |
+| `.dump` | the SID dump |
+| `.wav` `.mp3` | the sound |
+
+`.mp3` needs `ffmpeg`; `.sid` and `.prg` need `cl65` (cc65).
 
 Without references, start at step 2.
 
