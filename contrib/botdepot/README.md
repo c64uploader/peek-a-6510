@@ -16,7 +16,7 @@ A page shows what happens over time in lanes, such as the three voices of a tune
 | [`tune_page.py`](tune_page.py) | Makes the page of a `.tune` or `.sid` file, or of two versions |
 | [`timeline.html`](timeline.html) | The template, for anything else with lanes over time: a build, a trace, a schedule |
 
-## What you need
+## Requirements
 
 | Program | For |
 |---|---|
@@ -26,7 +26,7 @@ A page shows what happens over time in lanes, such as the three voices of a tune
 
 The Python packages are `numpy`, `pyresidfp` (the SID chip in software) and, for `.sid` files, `py65` (the CPU of the C64 in software). VICE, cc65 and a C64 are not needed. `timeline.html` alone needs only BotDepot.
 
-## How a tune becomes a page
+## Pipeline
 
 ```text
 x.tune -- read as text ------+
@@ -42,13 +42,13 @@ x.sid --- runs in py65 ------+                    |                             
 
 The page only plays the MP3s. It has no SID player in it, so a changed tune needs a new page.
 
-## Ask your agent
+## Example prompts
 
 > Read `contrib/botdepot/README.md` and show me `my.tune` as a page, so that I can comment on it.
 
 > Show me `my.tune` before and after your change on one page.
 
-## For the agent: a tune
+## Usage: tunes
 
 From the root of the repository:
 
@@ -59,11 +59,11 @@ uv run --all-extras contrib/botdepot/tune_page.py page.html original.sid read.tu
 
 With two, put the reference first. They must be versions of the same tune: the script makes them start together, but a changed tempo moves everything after it. Then submit the page with BotDepot's `submit_file` and link it in your reply.
 
-## For the agent: anything else
+## Usage: other data
 
 Read the comment at the top of `timeline.html`. It explains every field and has the few lines of Python that fill in a copy. Everything below its line "END OF WHAT YOU FILL IN" stays as it is.
 
-## Good to know
+## Notes
 
 - Make one page for each subject.
 - Submitting a page again under the same id deletes the comments in the open one. Ask first, or use a new id.
