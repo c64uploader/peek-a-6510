@@ -123,7 +123,7 @@ v8 | @echo D5:16 ~A4:16 | up Dm | D2:32
 | `B = A`, `B = A 3-6 v-2` | copy a section, or some of its bars, louder or softer. Bars that follow are added to it |
 | `B.2 \| ... \| = \| =` | replace a bar of a section; `=` keeps that voice |
 | `tempo 4` | on a line between two bars: the tempo from the next bar on. A copy keeps the changes inside it, and what follows goes on in the last tempo |
-| `end ring` | a line at the top: notes that last to the end of the tune ring on with their release. Without it they stop there at once |
+| `end fade` | a line at the top: notes that last to the end of the tune fade with their release. Without it, or with `end cut`, they stop there at once |
 | `tick 9828` | cycles between two ticks, for multispeed tunes. Default: 19656, one tick per PAL frame |
 
 **Numbers:** what goes into a SID register as it is, is hex, in small letters: `adsr`, `wave`, widths, cutoffs, `res`, `step`, and all after `=`. What you count is decimal: ticks, rows, semitones, cents, volume.
@@ -226,4 +226,4 @@ irq:
 - **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `save` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
 - **Time:** the longest call takes about 24 raster lines in Northern Water, 15 on average, and 52 in Clockwork SID, 22 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
 - **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` tables together, 256 in each single `pitch`, `pulse` or cutoff table, 96 filters, 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `t.size` and `save` say which one a tune breaks.
-- **End:** the last notes stop, or ring on with `end ring`. Then it stays silent. `tune_init` starts it again.
+- **End:** the last notes stop, or fade with `end fade`. Then it stays silent. `tune_init` starts it again.

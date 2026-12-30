@@ -135,7 +135,7 @@ def data(tune: Tune) -> str:
         f"GLIDES = {int(any(ins.glide for ins in used))}",
         f"FILTER_COLUMN = {int(bool(tune.plays))}",
         f"SKIPS = {int(skips)}",
-        f"RING = {int(tune.ring)}",
+        f"FADE = {int(tune.fade)}",
         f"VIB_STEPS = {int(any(ins.vibrato_step for ins in used))}",
         f"RESTARTS = {int(any(ins.restart_ad or ins.restart_sr for ins in used))}",
         *_instruments(used, filters),

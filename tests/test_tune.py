@@ -726,8 +726,8 @@ def test_wrong_glide_and_fm(line: str, message: str) -> None:
         tune.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")
 
 
-def test_the_last_notes_ring() -> None:
-    text = "tempo 5\nbar 16\nend ring\nins a tri adsr 09 a9\n"
+def test_the_last_notes_fade() -> None:
+    text = "tempo 5\nbar 16\nend fade\nins a tri adsr 09 a9\n"
     t = tune.parse(text + "| @a C4:8 E4:8 | @a C3:8 .:8 | .")
     table = t.registers()
     end = t.at(16)
@@ -742,7 +742,7 @@ def test_the_last_notes_ring() -> None:
     assert len(x) == pytest.approx(sound.fade_end(log) / sound.PAL * sound.RATE, abs=100)
     after = round(end * tune.FRAME / sound.PAL * sound.RATE)
     assert sound.level(x[after : after + 4800]) > sound.level(x[-4800:]) + 12
-    stops = tune.parse(t.text.replace("end ring\n", ""))
+    stops = tune.parse(t.text.replace("end fade", "end cut"))
     assert stops.registers()[end - 3, 6] == 0
     assert len(stops.render()) == pytest.approx(stops.seconds * sound.RATE, abs=1500)
     # a part of the tune ends with its last bar

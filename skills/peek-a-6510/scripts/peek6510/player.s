@@ -1212,9 +1212,9 @@ later:
 :   lda n_kind,x
     cmp #K_TIE
     beq count
-.if RING
+.if FADE
     cmp #K_END
-    beq @ring
+    beq @fade
 .endif
     lda i_restart,y
     cmp left_lo,x
@@ -1224,8 +1224,8 @@ later:
     and #$fe
     sta sh_ctl,x
     jmp count
-.if RING
-@ring:                          ; no note follows: this one keeps its release
+.if FADE
+@fade:                          ; no note follows: this one keeps its release
     lda left_lo,x
     cmp #1
     beq @off

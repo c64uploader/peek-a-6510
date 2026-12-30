@@ -322,12 +322,12 @@ def test_a_tie_into_a_loop_is_in_range(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "end", ["@z C4:16", "@z C4:15 D4:1", "@z C4:4 ~D4:12", "@z C4:4 //D4:12", "@z C4:8 .:8"]
 )
-def test_the_last_notes_ring(end: str, tmp_path: Path) -> None:
-    head = "tempo 2.5\nbar 16\nend ring\nins z tri adsr 09 a8\nins y = z hr 2 0f 01\n"
+def test_the_last_notes_fade(end: str, tmp_path: Path) -> None:
+    head = "tempo 2.5\nbar 16\nend fade\nins z tri adsr 09 a8\nins y = z hr 2 0f 01\n"
     t = tune.parse(f"{head}| {end} | {end.replace('@z', '@y')} | .\n")
     assert compare(t, tmp_path / "x.sid") == []
     assert (t.registers()[-1, 6] == 0xA8) == (".:8" not in end)
-    assert compare(tune.parse("end ring\n" + SMALL), tmp_path / "x.sid") == []
+    assert compare(tune.parse("end fade\n" + SMALL), tmp_path / "x.sid") == []
 
 
 @needs_cl65
