@@ -19,6 +19,8 @@ from ._text import Text
 from .sound import RATE, Log, np
 from .tune import Note, Tune
 
+BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
+
 
 @dataclass(frozen=True, repr=False)
 class Review:
@@ -32,6 +34,7 @@ class Review:
     attacks: dict[tuple[str, int], tuple[float, float]]  # (instrument, voice): dB to voice 1, ms
     clicks: dict[tuple[str, int], tuple[float, int]]  # (instrument, voice): dB, notes
     quiet: list[Note]  # 12 dB or more below the other notes of their voice
+    buried: list[tuple[int, int, int, float]]  # voice, first bar, last bar, dB below the mix
 
     def rows(self) -> dict[str, str]:
         """The table: what is measured, and the result."""
@@ -49,6 +52,8 @@ class Review:
             ]
             more = " ..." if len(places) > 5 else ""
             out["almost silent"] = f"{len(places)}: {', '.join(places[:5])}{more}"
+        for voice, a, b, db in self.buried:
+            out[f"hard to hear: voice {voice + 1} bars {a}-{b}"] = f"{db:.0f} dB below the mix"
         out["C64 (whole tune)"] = self.tune.size
         return out
 
@@ -79,18 +84,24 @@ def review(
     mix, *voices = _render([(_alone(log, voice), chip, end) for voice in (None, 0, 1, 2)])
     zero = (first - 1) * tune.rows_per_bar
     notes = [n for n in tune.notes if zero <= n.row < last * tune.rows_per_bar]
-    loudness = {}
+    loudness, buried = {}, []
     for n in range(first, last + 1, every):
         stop = min(last, n + every - 1)
         a, b = (_sample(tune, k * tune.rows_per_bar, zero) for k in (n - 1, stop))
         loudness[n, stop] = tuple(sound.level(x[a:b]) for x in (mix, *voices))
+        for voice, x in enumerate(voices):
+            low = _below(
+                tune, mix, x, [k for k in tune.notes if k.voice == voice], (n - 1, stop), zero
+            )
+            if low > BURIED:
+                buried.append((voice, n, stop, low))
     clicks, quiet = {}, []
     for voice, x in enumerate(voices):
         mine = [note for note in notes if note.voice == voice]
         clicks |= _clicks(tune, x, mine, sound.level(mix), zero)
         quiet += _quiet(tune, x, mine, zero)
     attacks = _attacks(tune, voices, notes, zero)
-    return Review(tune, first, last, mix, loudness, attacks, clicks, quiet)
+    return Review(tune, first, last, mix, loudness, attacks, clicks, quiet, buried)
 
 
 Job = tuple[Log, int, int]  # log, chip, end
@@ -218,6 +229,30 @@ def _clicks(
         if jump > 12 and loud - whole > -25:
             out[key] = jump, len(values)
     return out
+
+
+def _below(
+    tune: Tune,
+    mix: np.ndarray,
+    x: np.ndarray,
+    notes: list[Note],
+    bars: tuple[int, int],
+    zero: int,
+) -> float:
+    """How far a voice is below the mix in these bars, in dB, while its notes sound. Drums do not
+    count, nor less than a second of notes. At least one note must start in these bars: one held
+    from before can have faded, as players leave a note on in place of a rest."""
+    first, stop = (bar * tune.rows_per_bar for bar in bars)
+    sounds, starts = np.zeros(len(mix), bool), False
+    for note in notes:
+        a, b = max(first, note.row), min(stop, note.end)
+        if a < b and not note.instrument.is_drum:
+            sounds[_sample(tune, a, zero) : _sample(tune, b, zero)] = True
+            starts |= note.row >= first
+    if not starts or sounds.sum() < RATE:
+        return 0.0
+    whole, alone = mix[sounds], x[sounds]
+    return _db(whole - whole.mean()) - _db(alone - alone.mean())
 
 
 def _quiet(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[Note]:

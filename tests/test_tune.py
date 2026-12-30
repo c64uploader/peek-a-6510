@@ -782,6 +782,25 @@ def test_text_prints_without_quotes_in_a_session() -> None:
         assert repr(text) == str(text)
 
 
+def test_a_review_names_a_voice_that_is_hard_to_hear() -> None:
+    pytest.importorskip("pyresidfp")
+    lines = "filter thin high 7ff\nins lead saw adsr 00 f0\nins low tri adsr 00 f0"
+    bars = "| @lead C4:8 | . | @low C2:8\n| D4:8 | . | D2:8\n| E4:8 | . | E2:8\n"
+    clear = review.review(make(f"{lines}\n{bars}"))
+    buried = review.review(make(f"{lines} filter thin\n{bars}"))
+    assert clear.buried == [] and "hard to hear" not in repr(clear)
+    assert [(voice, a, b) for voice, a, b, _ in buried.buried] == [(2, 1, 3)]
+    assert "hard to hear: voice 3 bars 1-3: " in repr(buried)
+    assert "hard to hear: voice 3 bars 1-3: none -> " in repr(buried.diff(clear))
+    # only in the bars where a note starts, and without the bars after them
+    rest = "| D4:8 | . | .\n"
+    held = f"{lines} filter thin\n{rest * 2}| D4:8 | . | @low C2:8\n" + "| D4:8 | . | >:8\n" * 3
+    held = held.replace("D4", "@lead D4")
+    found = review.review(make(held), every=2).buried
+    assert [x[:3] for x in found] == [(2, 3, 4)]
+    assert review.review(make(held), 4, 6, every=3).buried == []
+
+
 def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch) -> None:
     started = []
     popen = subprocess.Popen

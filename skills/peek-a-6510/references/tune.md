@@ -226,6 +226,7 @@ In 30 real tunes by different players, 60 s of each, half had at least 99.8% of 
 | `click` | Is this instrument meant to have a hard attack? If not, look at its first ticks: another waveform or a pitch jump there is heard on every note |
 | `dB` of each voice | Is the voice that leads in front? Does the background stay there? Is the fullest place the one in the plan? |
 | `attack` | Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
+| `hard to hear` | A voice more than 12 dB below the mix while it plays. The listener misses its notes. Often a filter removes them: a band-pass or high-pass on a bass, a low cutoff on a high voice. Change the filter, the waveform or the sustain, or give the voice another part |
 | `almost silent` | Is the note too short for its attack? |
 | Bends and slides | Is each one there for a reason? The reader found only 5 in 17 real songs, none longer than 0.22 s. A melody mostly goes from note to note without them |
 | Voice 1 alone, start to end | What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing |
