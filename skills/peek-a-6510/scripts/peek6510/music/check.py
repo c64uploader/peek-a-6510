@@ -1,6 +1,6 @@
 """Technical check of a tune: loudness, attacks, clicks and lost notes, as numbers to read.
 
-It hears faults, not music. How to use the numbers: references/tune.md.
+It hears faults, not music. How to use the numbers: references/music.md.
 """
 
 from __future__ import annotations
@@ -15,11 +15,12 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import sound
-from ._text import Text
-from .sound import RATE, RELEASE, Dump, np
-from .transcript import pitch
-from .tune import FIXED, FRAME, Note, Tune, note_name
+from .. import sound
+from .._text import Text
+from ..sound import RATE, RELEASE, Dump, np
+from .instrument import FIXED
+from .registers import FRAME, note_name, pitch
+from .tune import Note, Tune
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
 
@@ -166,7 +167,7 @@ def _render(jobs: list[Job]) -> list[np.ndarray]:
     missing = {key: job for key, job in zip(keys, jobs, strict=True) if key not in _cache}
     if missing:
         sound.require("residfp")
-        path = [str(Path(__file__).parent.parent), *sys.path]  # pysess loads the package by itself
+        path = [str(Path(__file__).parents[2]), *sys.path]  # pysess loads the package by itself
         code = f"import sys; sys.path[:] = {path!r}; from {__name__} import _worker; _worker()"
         pipe = subprocess.PIPE
         running = {

@@ -2,8 +2,7 @@
 
     from peek6510 import vice    # run, inspect and debug programs in VICE; standard library only
     from peek6510 import sound   # SID dumps to sound, measurements and note tables
-    from peek6510.transcript import transcribe  # any SID music as text, to learn from
-    from peek6510 import tune    # SID scores, to compose
+    from peek6510 import music   # SID music as text, to learn from and to compose
     from peek6510 import image   # PNG and JPEG to C64 bitmaps
 
 Load it in a pysess session, which needs no installation:

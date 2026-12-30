@@ -16,7 +16,8 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
-from peek6510 import check, sound, tune  # noqa: E402
+from peek6510 import music, sound  # noqa: E402
+from peek6510.music import check, instrument, registers, score  # noqa: E402
 
 EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 HEAD = """
@@ -30,16 +31,16 @@ arp up @b 1:2 2:2 3:2 .:2
 """
 
 
-def make(body: str, bar: int = 8) -> tune.Tune:
-    return tune.parse(HEAD.replace("bar 8", f"bar {bar}") + body)
+def make(body: str, bar: int = 8) -> music.Tune:
+    return music.parse(HEAD.replace("bar 8", f"bar {bar}") + body)
 
 
-def pitches(t: tune.Tune, voice: int = 0) -> list[tuple[int, int, str]]:
-    return [(n.row, n.rows, tune.note_name(n.pitch)) for n in t.notes if n.voice == voice]
+def pitches(t: music.Tune, voice: int = 0) -> list[tuple[int, int, str]]:
+    return [(n.row, n.rows, registers.note_name(n.pitch)) for n in t.notes if n.voice == voice]
 
 
 def problems(body: str) -> str:
-    with pytest.raises(tune.TuneError) as e:
+    with pytest.raises(music.TuneError) as e:
         make(body)
     return str(e.value)
 
@@ -146,7 +147,7 @@ def test_a_rest_goes_on() -> None:
 
 
 def test_options_for_all_instruments_and_from_another_one() -> None:
-    t = tune.parse("""tempo 5
+    t = music.parse("""tempo 5
 bar 8
 hr 2 0f 00
 skip row
@@ -173,7 +174,7 @@ ins g = b vib 8 =c
     assert (b.ad, b.control.values[11:], b.filter) == (0x0A, [0x41, 0x40], a.filter)
     assert (c.hard_restart, c.restart_ad, c.skip_row, c.glide) == (3, 0, False, 0)
     assert (c.vibrato, c.filter, c.control.values) == (None, None, [0x41])
-    assert isinstance(d.width, tune.Table)
+    assert isinstance(d.width, instrument.Table)
     assert (d.control.values, d.width.values) == ([0x11], [0x800])
     assert (e.control.values, f.control.values) == ([0x81, 0x11], [0x21])
     assert (g.vibrato, g.vibrato_step) == ((8, 0.0, 20, 0), 12)
@@ -196,16 +197,16 @@ def test_gateoff_works_with_a_wave_table() -> None:
     ],
 )
 def test_tables(words: str, values: list[int]) -> None:
-    made = tune._table("pulse", words.split(), 0xFFF)
+    made = score._table("pulse", words.split(), 0xFFF)
     assert [made[j] for j in range(len(values))] == pytest.approx(values, abs=1)
     steady = [j for j, v in enumerate(values) if words.startswith("5:3") and v in (5, 9, 1)]
     assert all(made[j] == values[j] for j in steady)
 
 
 def test_the_example_in_the_guide_is_valid() -> None:
-    guide = (EXAMPLES.parent.parent / "references/tune.md").read_text()
+    guide = (EXAMPLES.parent.parent / "references/music-score.md").read_text()
     text = guide.split("## 3. The score")[1].split("```")[1]
-    assert list(tune.parse(text).sections) == ["A", "B", "End"]
+    assert list(music.parse(text).sections) == ["A", "B", "End"]
 
 
 # Registers --------------------------------------------------------------------------------------
@@ -227,8 +228,8 @@ def test_a_loop_repeats_until_the_note_ends() -> None:
     t = make("ins z tri adsr 0a 89 pitch +12 loop +0 +4 +7\n| @z C4:8 | . | .")
     table = t.registers(ring=0)
     played = (table[:37, 0] | table[:37, 1] << 8).tolist()
-    chord = [tune.frequency(60 + n) for n in (0, 4, 7)]
-    assert played == [tune.frequency(72)] + chord * 12
+    chord = [registers.frequency(60 + n) for n in (0, 4, 7)]
+    assert played == [registers.frequency(72)] + chord * 12
 
 
 def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
@@ -344,7 +345,7 @@ def test_a_tied_note_changes_pitch_without_an_attack() -> None:
     assert table[19, 1] == 0x1D and table[20, 1] == 0x3A
 
 
-def semitones(t: tune.Tune, voice: int = 0) -> Any:
+def semitones(t: music.Tune, voice: int = 0) -> Any:
     """Pitch of a voice in each tick, from its frequency registers."""
     table = t.registers(ring=0)[:, 7 * voice : 7 * voice + 2] @ [1, 256]
     return 69 + 12 * np.log2(table[:-1] * sound.PAL / 2**24 / 440)
@@ -435,7 +436,7 @@ def test_pulse_sweep_turns_and_goes_on_in_the_next_note() -> None:
 
 def test_a_vibrato_of_constant_steps_starts_with_each_note() -> None:
     t = make("ins z tri adsr 0a 89 vib 8 =c after 3\n| @z C4:4 C4:4 | . | .")
-    line = (t.registers(ring=0)[:, :2] @ [1, 256] - tune.frequency(60)).tolist()
+    line = (t.registers(ring=0)[:, :2] @ [1, 256] - registers.frequency(60)).tolist()
     swing = [0, 0, 0, 0, 12, 24, 12, 0, -12, -24, -12, 0, 12, 24]
     assert line[:14] == line[20:34] == swing
 
@@ -443,10 +444,10 @@ def test_a_vibrato_of_constant_steps_starts_with_each_note() -> None:
 def test_skip_row_and_restart_and_tuning() -> None:
     head = "tuning +35\nhr 2 0f 01\nskip row\n"
     ins = "ins z pulse 5ff-800 step 1 start 600 adsr 0a 89 vib 4 =1 after 0\n"
-    t = tune.parse(f"tempo 5\nbar 8\n{head}{ins}| @z C4:4 C4:4 | . | .")
+    t = music.parse(f"tempo 5\nbar 8\n{head}{ins}| @z C4:4 C4:4 | . | .")
     table = t.registers(ring=0)
     assert widths(table)[:12] == [0x600 + n for n in (0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 9)]
-    line = (table[:12, :2] @ [1, 256] - tune.frequency(60.35)).tolist()
+    line = (table[:12, :2] @ [1, 256] - registers.frequency(60.35)).tolist()
     assert line == [0, 1, 0, -1, 0, 0, 1, 0, -1, 0, 0, 1]
     assert table[17:20, 5:7].tolist() == [[0x0A, 0x89], [0x0F, 0x01], [0x0F, 0x01]]
 
@@ -475,7 +476,7 @@ def test_examples_keep_their_registers(path: Path, digest: str) -> None:
     frame, and the version with four also with a recording of that engine's registers.
 
     Since then only the vibrato changed on purpose: a triangle that starts with each note."""
-    table = tune.load(path).registers()
+    table = music.load(path).registers()
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
 
@@ -489,7 +490,7 @@ def test_a_filter_changes_its_type() -> None:
     assert types("high 300:2 low+band 080 /040:3 band 200")[:8] == [12, 12, 11, 11, 11, 11, 10, 10]
     # a type holds until the next one in the text, also after `loop`
     assert types("low 100 loop 200 high 300:2") == [9, 9, 12, 12] + [9, 12, 12] * 2 + [9, 12]
-    with pytest.raises(tune.TuneError, match="needs a cutoff after it"):
+    with pytest.raises(music.TuneError, match="needs a cutoff after it"):
         types("low 100 band")
 
 
@@ -535,7 +536,7 @@ def test_check_of_some_bars_and_what_a_change_did(monkeypatch: pytest.MonkeyPatc
 
 
 def test_everything_prints_short() -> None:
-    t = tune.load(EXAMPLES / "northern-water.tune")
+    t = music.load(EXAMPLES / "northern-water.tune")
     assert len(repr(t)) < 400
     assert repr(t.notes[0]) == "<voice 3 row 0 @pedal D2:48>"
 
@@ -549,7 +550,7 @@ def test_show_and_edit() -> None:
     assert t.show("Dm", "up").startswith("chord Dm")
     again = t.edit("| E4:8", "| G4:8")
     both = t.edit("start 600", "start 0ff", "step 40", "step 20")  # each alone is a mistake
-    assert both.instruments["a"].width == tune.Sweep(0x5FF, 0x800, 0x20, 1, 0xFF)
+    assert both.instruments["a"].width == instrument.Sweep(0x5FF, 0x800, 0x20, 1, 0xFF)
     assert (t.notes[-1].pitch, again.notes[-1].pitch) == (64, 67)
     with pytest.raises(ValueError, match="not once"):
         t.edit(":8", "")
@@ -562,7 +563,7 @@ def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
     t = make("| @a C4:8 | . | .\n| D4:8 | . | .")
     for name in ("x.tune", "x.wav", "x.dump"):
         t.export(tmp_path / name)
-    assert tune.load(tmp_path / "x.tune") == t
+    assert music.load(tmp_path / "x.tune") == t
     assert len(sound.read_wav(tmp_path / "x.wav")) > 0.8 * 48000
     assert sound.read_dump(tmp_path / "x.dump", 0) == t.dump()
     with pytest.raises(ValueError, match="use .tune"):
@@ -573,7 +574,7 @@ def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
 
 
 def test_text_prints_without_quotes_in_a_session() -> None:
-    t = tune.load(EXAMPLES / "slow-waltz.tune")
+    t = music.load(EXAMPLES / "slow-waltz.tune")
     name = next(iter(t.instruments))
     for text in (t.text, t.show(name), t.edit("tempo", "tempo").text):
         assert repr(text) == str(text)
@@ -652,7 +653,7 @@ def test_a_cancelled_check_stops_its_processes(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(check, "_cache", {})
     monkeypatch.setattr(check.subprocess, "Popen", sleeper)
-    t = tune.load(EXAMPLES / "slow-waltz.tune")
+    t = music.load(EXAMPLES / "slow-waltz.tune")
     threading.Timer(1, os.kill, (os.getpid(), signal.SIGINT)).start()
     begin = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
@@ -663,7 +664,7 @@ def test_a_cancelled_check_stops_its_processes(monkeypatch: pytest.MonkeyPatch) 
 
 def fast_cutoff(wave: str, note: str = "C3") -> list[tuple[int, int]]:
     """Samples of `fm` in bar 1; bar 2 has a plain filter."""
-    t = tune.parse(f"""tempo 4
+    t = music.parse(f"""tempo 4
 bar 16
 filter grain low 190 fm 70
 filter plain low 400
@@ -685,7 +686,7 @@ def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
     values = [value for _, value in samples[20:]]  # voice 3 has its pitch from here
     assert min(values) in (0x32, 0x33) and max(values) in (0x32 + 0x6E, 0x32 + 0x6F)
     steps = [b - a for a, b in zip(values, values[1:], strict=False)]
-    period = tune.sound.PAL / 160 / 130.8  # samples in a wave of C3
+    period = sound.PAL / 160 / 130.8  # samples in a wave of C3
     if wave == "tri":  # up and down at the same speed
         assert max(map(abs, steps)) <= 6
     elif wave == "saw":  # up, and one fall in each wave
@@ -697,7 +698,7 @@ def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
 
 def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
     def way_left(option: str) -> list[float]:
-        t = tune.parse(f"tempo 4\nbar 8\nins a saw adsr 09 a8 {option}\n| @a C4:4 C5:4 | . | .")
+        t = music.parse(f"tempo 4\nbar 8\nins a saw adsr 09 a8 {option}\n| @a C4:4 C5:4 | . | .")
         r = t.registers()[:, 0] + 256 * t.registers()[:, 1]
         low, high = int(r[15]), int(r[31])
         return [round((high - int(x)) / (high - low), 2) for x in r[16:20]]
@@ -720,13 +721,13 @@ def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
     ],
 )
 def test_wrong_glide_and_fm(line: str, message: str) -> None:
-    with pytest.raises(tune.TuneError, match=message):
-        tune.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")
+    with pytest.raises(music.TuneError, match=message):
+        music.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")
 
 
 def test_the_last_notes_fade() -> None:
     text = "tempo 5\nbar 16\nend fade\nins a tri adsr 09 a9\n"
-    t = tune.parse(text + "| @a C4:8 E4:8 | @a C3:8 .:8 | .")
+    t = music.parse(text + "| @a C4:8 E4:8 | @a C3:8 .:8 | .")
     table = t.registers()
     end = t.at(16)
     assert table[39, 4] == table[end - 1, 4] == 0x10  # gate off in the last tick
@@ -735,23 +736,23 @@ def test_the_last_notes_fade() -> None:
     assert (table[end - 3 :, 6] == 0xA9).all()
     dump = t.dump()
     closed = max(cycle for cycle, reg, _ in dump if reg == 4)
-    assert sound.fade_end(dump) == closed + 38 * tune.FRAME
+    assert sound.fade_end(dump) == closed + 38 * registers.FRAME
     x = t.render()
     assert len(x) == pytest.approx(sound.fade_end(dump) / sound.PAL * sound.RATE, abs=100)
-    after = round(end * tune.FRAME / sound.PAL * sound.RATE)
+    after = round(end * registers.FRAME / sound.PAL * sound.RATE)
     assert sound.level(x[after : after + 4800]) > sound.level(x[-4800:]) + 12
-    stops = tune.parse(t.text.replace("end fade", "end cut"))
+    stops = music.parse(t.text.replace("end fade", "end cut"))
     assert stops.registers()[end - 3, 6] == 0
     assert len(stops.render()) == pytest.approx(stops.seconds * sound.RATE, abs=1500)
     # a part of the tune ends with its last bar
     assert (
-        t.at(16) == 80 and len(tune.parse(text + "| @a C4:16 | . | .\n" * 2).render(1, 1)) < 81_000
+        t.at(16) == 80 and len(music.parse(text + "| @a C4:16 | . | .\n" * 2).render(1, 1)) < 81_000
     )
 
 
 def test_a_log_with_an_open_gate_ends_with_its_last_write() -> None:
     assert sound.fade_end([(0, 6, 0xA9), (5, 4, 17), (900, 0, 1)]) == 900
-    assert sound.fade_end([(0, 6, 0xA9), (5, 4, 17), (900, 4, 16)]) == 900 + 38 * tune.FRAME
+    assert sound.fade_end([(0, 6, 0xA9), (5, 4, 17), (900, 4, 16)]) == 900 + 38 * registers.FRAME
 
 
 @pytest.mark.parametrize(
@@ -767,35 +768,35 @@ def test_a_log_with_an_open_gate_ends_with_its_last_write() -> None:
 def test_a_silent_voice_does_not_ring(dump: sound.Dump, end: int) -> None:
     release = 0xA0 if dump[0][0] == 2400 else 0xAF
     start = [(0, 24, 15), (0, 5, 0x09), (0, 6, release), (0, 4, 17), (1, 4, 16)]
-    writes = [(cycle * tune.FRAME, reg, value) for cycle, reg, value in [*start, *dump]]
-    assert sound.fade_end(writes) <= max(end + 1, dump[-1][0]) * tune.FRAME
+    writes = [(cycle * registers.FRAME, reg, value) for cycle, reg, value in [*start, *dump]]
+    assert sound.fade_end(writes) <= max(end + 1, dump[-1][0]) * registers.FRAME
 
 
 def test_a_note_that_decayed_to_nothing_does_not_ring() -> None:
     def ring(ticks: int) -> int:
-        dump = [(0, 5, 0x02), (0, 6, 0x0F), (0, 4, 17), (ticks * tune.FRAME, 4, 16)]
-        return sound.fade_end(dump) // tune.FRAME - ticks
+        dump = [(0, 5, 0x02), (0, 6, 0x0F), (0, 4, 17), (ticks * registers.FRAME, 4, 16)]
+        return sound.fade_end(dump) // registers.FRAME - ticks
 
     assert (ring(1), ring(20)) == (1200, 0)
 
 
 def test_rests_at_the_end_are_part_of_the_sound() -> None:
-    t = tune.parse("tempo 5\nbar 16\nins a tri adsr 09 a0\n| @a C4:4 .:12 | . | .")
+    t = music.parse("tempo 5\nbar 16\nins a tri adsr 09 a0\n| @a C4:4 .:12 | . | .")
     assert len(t.render()) == pytest.approx(t.seconds * sound.RATE, abs=100)
 
 
 def test_a_tune_checks_itself() -> None:
-    t = tune.parse("tempo 5\nbar 16\nins a tri adsr 09 a9\n" + "| @a C4:16 | . | .\n" * 3)
+    t = music.parse("tempo 5\nbar 16\nins a tri adsr 09 a9\n" + "| @a C4:16 | . | .\n" * 3)
     assert repr(t.check(2, 3, every=1)) == repr(check.check(t, 2, 3, every=1))
 
 
 def test_a_title() -> None:
     line = "ins a tri adsr 09 a9\n| @a C4:32 | . | .\n"
-    assert tune.parse("# My song\n" + line).title == "My song"
-    assert tune.parse(line).title == ""
+    assert music.parse("# My song\n" + line).title == "My song"
+    assert music.parse(line).title == ""
 
 
 def test_clashes_use_the_note_names_of_the_tune() -> None:
     line = "ins a tri adsr 09 a9\n| @a D#4:32 | @a E4:32 | .\n"
-    assert "D#4-E4" in repr(check.check(tune.parse(line)))
-    assert "Eb4-E4" in repr(check.check(tune.parse(line.replace("D#", "Eb"))))
+    assert "D#4-E4" in repr(check.check(music.parse(line)))
+    assert "Eb4-E4" in repr(check.check(music.parse(line.replace("D#", "Eb"))))

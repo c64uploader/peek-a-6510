@@ -35,7 +35,7 @@ def test_fill_leaves_the_rest_of_the_template() -> None:
 
 def test_events_are_the_notes_that_sound() -> None:
     waltz = make_page.Source(WALTZ, 20)
-    notes = make_page.tune.load(WALTZ)
+    notes = make_page.music.load(WALTZ)
     for voice in range(3):
         events = waltz.events(voice)
         assert events

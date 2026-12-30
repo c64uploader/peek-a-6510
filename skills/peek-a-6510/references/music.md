@@ -1,40 +1,48 @@
-# Compose a SID Tune, with Reference Songs
+# Music: Compose a SID Tune, with Reference Songs
 
 The user names one or more songs and asks for a new tune. Transcribe these references, compose a new tune as a SID score, check it, and export it for a C64, for SID players or as sound.
+
+```python
+from peek6510 import music
+print(music.transcribe("reference.sid"))
+t = music.load("new.tune")
+t.check()
+t.export("new.sid", "new.prg", "new.mp3")
+```
 
 ```
 .sid .prg .d64 .dump .tune --transcribe--> Transcript --print--> text to read
                                                    +--export---> .txt .dump .wav .mp3
-new score, .tune --tune.load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
+new score, .tune --load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
 ```
 
-The end of a name decides the format. `export` takes several names and returns its object, so calls can be chained: `transcribe("a.sid").export("a.dump", "a.mp3")`.
+The end of a name decides the format. `export` takes several names and returns its object, so calls can be chained: `music.transcribe("a.sid").export("a.dump", "a.mp3")`.
 
 Without references, start at step 2.
 
 ## 1. Transcribe the references
 
-Start one session for each song, all in the same turn, together with reading [tune.md](./tune.md), the language of the score that you will write:
+Start one session for each song, all in the same turn, together with reading [music-score.md](./music-score.md), the language of the score that you will write:
 
 ```bash
 pysess new -n ref1 -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510.transcript import transcribe; s = transcribe("/music/a.sid"); print(s)'
+from peek6510 import music; s = music.transcribe("/music/a.sid"); print(s)'
 ```
 
 This prints the transcript of a song: an overview, its sounds and its music, 9,000 to 25,000 characters. If your tool cuts long output, use `s.export("/tmp/a.txt")` and read the file.
 
 | Call | For |
 |---|---|
-| `transcribe("a.sid")` | the first 180 s. `transcribe("a.sid", 60)`: 60 s. `subtune=2`: another tune of the file |
-| `transcribe("demo.prg")` | also `.d64` and `.crt`: recorded in VICE, which also plays a `.sid` that needs a whole C64. 180 s of music take 15 to 30 s |
-| `transcribe("x.dump")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
+| `music.transcribe("a.sid")` | the first 180 s. `music.transcribe("a.sid", 60)`: 60 s. `subtune=2`: another tune of the file |
+| `music.transcribe("demo.prg")` | also `.d64` and `.crt`: recorded in VICE, which also plays a `.sid` that needs a whole C64. 180 s of music take 15 to 30 s |
+| `music.transcribe("x.dump")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
 | `s` | the overview: length, tempo, waveforms of each voice, volume and cutoff bar by bar |
 | `s.sounds(1)`, `s.music(1)` | only voice 1. Notes that start alike are one sound: `S1`, `S2` |
 | `s.notes(9, 10)` | every note of bars 9 and 10: length, ticks with the gate on, waveforms, pitch |
 | `s.export("a.txt", "a.dump", "a.mp3")` | the printed text, the register writes, the sound |
-| `transcribe(t)` | your own tune, seen the same way |
+| `music.transcribe(t)` | your own tune, seen the same way |
 
-`load` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines.
+`transcribe` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines.
 
 In the music, `4:C2/S1` is a C2 with sound S1 on row 4. `= bar 5 +2` is bar 5, two semitones higher.
 
@@ -85,7 +93,7 @@ The songs belong to their authors: learn from them, but do not publish them or u
 
 ```bash
 pysess new -n tune -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import tune; t = tune.load("/out/new.tune"); r = t.check(); r'
+from peek6510 import music; t = music.load("/out/new.tune"); r = t.check(); r'
 ```
 
 Then change only what is wrong and look at what the change did:

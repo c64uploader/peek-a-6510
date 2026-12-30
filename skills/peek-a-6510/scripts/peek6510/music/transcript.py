@@ -5,7 +5,7 @@
 
 A song is the list of its writes to the SID, so it does not matter where it comes from. The text
 groups, counts and folds repeats. It does not say what a sound or a note is for.
-How to read it: references/compose.md.
+How to read it: references/music.md.
 """
 
 from __future__ import annotations
@@ -19,48 +19,20 @@ from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
 
-from . import sound, tune
-from ._text import Text
-from .sound import Dump, SidRun, np
+from .. import sound
+from .._text import Text
+from ..sound import Dump, SidRun, np
+from . import score
+from .registers import FRAME, cutoff, from_dump, note_name, pitch
 from .tune import Tune
 
-FRAMES = {sound.PAL: tune.FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
+FRAMES = {sound.PAL: FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
 FILTERS = ("off", "low", "band", "low+band", "high", "low+high", "band+high", "low+band+high")
 ALIKE = 12  # ticks in which two notes must have the same waveforms to count as one sound
 START = 24  # ticks from the start of a note in which the sounds view compares notes
 
 
-# 1. Writes to registers per tick --------------------------------------------------------------
-
-
-def registers(dump: Dump, tick: float) -> tuple[np.ndarray, list[list[int]]]:
-    """Registers at the end of every tick, and the ticks in which each voice has an attack."""
-    count = int(dump[-1][0] // tick) + 2
-    table = np.zeros((count, 25), np.int64)
-    attacks: list[list[int]] = [[], [], []]
-    now, f = [0] * 25, 0
-    for cycle, reg, value in dump:
-        g = int(cycle // tick)
-        while f < g:
-            table[f] = now
-            f += 1
-        voice, part = divmod(reg, 7)
-        rises = part == 4 and value & 1 and not now[reg] & 1
-        if voice < 3 and rises and (not attacks[voice] or attacks[voice][-1] != g):
-            attacks[voice].append(g)
-        now[reg] = value
-    table[f:] = now
-    return table, attacks
-
-
-def pitch(states: np.ndarray, voice: int, clock: int = sound.PAL) -> np.ndarray:
-    """Pitch of a voice in every tick, in semitones; C4 is 60."""
-    q = np.maximum(states[:, 7 * voice] | states[:, 7 * voice + 1] << 8, 1)
-    return 69 + 12 * np.log2(q * clock / 2**24 / 440)
-
-
-def cutoff(states: np.ndarray) -> np.ndarray:
-    return states[:, 21] & 7 | (states[:, 22] & 255) << 3
+# 1. The speed of the player -------------------------------------------------------------------
 
 
 def _quiet(dump: Dump, tick: float) -> tuple[float, int]:
@@ -213,7 +185,7 @@ class Transcript:
 
     @cached_property
     def _table(self) -> tuple[np.ndarray, list[list[int]]]:
-        return registers(self.dump, self.tick)
+        return from_dump(self.dump, self.tick)
 
     @property
     def states(self) -> np.ndarray:
@@ -358,7 +330,7 @@ class Transcript:
             hit, _, columns = max(notes, key=lambda x: (x[0].stop < end, x[0].stop - x[0].start))
             if voice and hit.voice != voice - 1:
                 continue
-            played = Counter(tune.note_name(note) for _, note, _ in notes).most_common(8)
+            played = Counter(note_name(note) for _, note, _ in notes).most_common(8)
             rows = Counter(max(1, self.row(h.stop) - self.row(h.start)) for h, _, _ in notes)
             lines += [
                 "",
@@ -412,7 +384,7 @@ class Transcript:
                     lines.append(f"{bar}: = bar {old}{moved}")
                     continue
                 seen[shape] = bar, first
-                text = " ".join(f"{row}:{tune.note_name(note)}/{name}" for row, note, name in cells)
+                text = " ".join(f"{row}:{note_name(note)}/{name}" for row, note, name in cells)
                 lines.append(f"{bar}: {text or '-'}")
         return Text("\n".join(lines))
 
@@ -426,7 +398,7 @@ class Transcript:
                     continue
                 rows = (hit.stop - hit.start) / self.grid[0]
                 text = (
-                    f"{self.place(hit.start)} v{v + 1} {tune.note_name(note)}/{name} "
+                    f"{self.place(hit.start)} v{v + 1} {note_name(note)}/{name} "
                     f"rows {rows:.3g} gate {hit.off - hit.start} | "
                     f"{' '.join(dict.fromkeys(columns['wave'][:16]))} | {fold(columns['pitch'], 8)}"
                 )
@@ -455,7 +427,7 @@ def transcribe(
         path = Path(source)
         title, kind = path.stem, path.suffix.lower()
         if kind == ".tune":
-            source = tune.load(path)
+            source = score.load(path)
         elif kind == ".dump":
             about = sound.dump_header(path)
             title = about.get("title", title)

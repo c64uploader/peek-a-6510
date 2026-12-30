@@ -1,6 +1,6 @@
 """Compile a tune for a C64: data for player.s, a .prg to run, or a .sid file.
 
-Used by `Tune.export`. How to use the player in a program: references/tune.md.
+Used by `Tune.export`. How to use the player in a program: references/music-score.md.
 """
 
 from __future__ import annotations
@@ -11,11 +11,13 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from . import tune as language
+from .instrument import FIXED, Sweep, Table, triangle
+from .registers import frequency, note_name
 from .tune import Note
 
 if TYPE_CHECKING:
-    from .tune import Filter, Instrument, Tune
+    from .instrument import Filter, Instrument
+    from .tune import Tune
 
 SOURCE = Path(__file__).with_name("player.s")
 LOWEST = 12  # MIDI number of note 0
@@ -118,7 +120,7 @@ def data(tune: Tune) -> str:
     if skips:  # a voice of rests, one in each row, is the clock of the rows
         orders.append([chunks.setdefault(x, len(chunks)) for x in _row_clock(tune)])
     out = [
-        "; made by peek6510.player from a .tune",
+        "; made by peek6510.music from a .tune",
         f"TICK = {tune.tick}  ; cycles",
         f"ROW_TICKS = {tempos[0] >> 16}",
         f"ROW_FRACTION = {tempos[0] & 0xFFFF}",
@@ -127,7 +129,7 @@ def data(tune: Tune) -> str:
         f"SLIDES = {int(any(note.slides for note in tune.notes))}",
         f"INSTRUMENTS = {len(used)}",
         ".define FREQUENCIES "
-        + ", ".join(str(language.frequency(n + LOWEST, tune.tuning)) for n in range(97)),
+        + ", ".join(str(frequency(n + LOWEST, tune.tuning)) for n in range(97)),
         '.segment "RODATA"',
         "tune_data:",
         f"FILTERS = {len(filters)}",
@@ -299,7 +301,7 @@ def _bars(tune: Tune, events: list[Event], marks: dict[int, int]) -> list[tuple[
         chunk += kind
         if pitch is not None:
             if not 0 <= pitch - LOWEST < 96:
-                raise ValueError(f"the player has no note {language.note_name(pitch)}")
+                raise ValueError(f"the player has no note {note_name(pitch)}")
             chunk.append(pitch - LOWEST)
     return [*out, tuple(chunk)] if chunk else out
 
@@ -342,10 +344,10 @@ def _check_range(tune: Tune, note: Note) -> None:
             used.add(table[stop])
         else:
             used = {table[j] for j in range(at, max(stop, at + 1))}
-        bends = [value for value in used if value < language.FIXED]
+        bends = [value for value in used if value < FIXED]
         for pitch, value in ((lowest, min(bends)), (highest, max(bends))) if bends else ():
             if not 0 <= (pitch - LOWEST) * 256 + value < 96 * 256:
-                name = f"@{note.instrument.name} {language.note_name(pitch)}"
+                name = f"@{note.instrument.name} {note_name(pitch)}"
                 bend = f"{value / 256:+.3g}"
                 raise ValueError(f"{name} with `pitch {bend}`: the player has only C0 to B7")
 
@@ -390,7 +392,7 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
             (None if value is None else value << 5, ticks, step << 5)
             for value, ticks, step in item.cutoff.rows
         )
-        starts.append(table.add(language.Table(rows, item.cutoff.loop)))
+        starts.append(table.add(Table(rows, item.cutoff.loop)))
     early = [(play.row, 0, 0, play.filter) for play in tune.plays]
     early += [(n.row, 1, n.voice, n.instrument.filter) for n in tune.notes if n.instrument.filter]
     first = min(early, key=lambda item: item[:3])[3]
@@ -457,8 +459,8 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
         at = pitch.add(ins.pitch)
         put("pitch", at & 255)
         put("pitch_bank", at >> 8)
-        sweep = ins.width if isinstance(ins.width, language.Sweep) else None
-        at = 0 if isinstance(ins.width, language.Sweep) else width.add(ins.width)
+        sweep = ins.width if isinstance(ins.width, Sweep) else None
+        at = 0 if isinstance(ins.width, Sweep) else width.add(ins.width)
         put("width", at & 255)
         put("width_bank", at >> 8)
         start, step = (sweep.start & 0xFFF, sweep.step) if sweep else (0, 0)
@@ -474,7 +476,7 @@ def _instruments(used: list[Instrument], filters: list[Filter]) -> list[str]:
         full, shift, growth = ins.swing
         if period and period not in places and not ins.vibrato_step:
             places[period] = len(shapes)
-            shapes += language.triangle(period)
+            shapes += triangle(period)
         put("period", period)
         put("half", (period + 1) // 2)
         put("shape", places.get(period, 0))
@@ -514,7 +516,7 @@ class _Table:
     def __init__(self, name: str) -> None:
         self.name = name
         self.rows: list[tuple[int, int, int]] = []
-        self.loops: dict[language.Table, int] = {}
+        self.loops: dict[Table, int] = {}
         self.first = 0
         if name == "pulse":  # row 0 means a sweep, in every bank
             self.first = 1
@@ -524,7 +526,7 @@ class _Table:
     def banks(self) -> bool:
         return len(self.rows) > 256
 
-    def add(self, table: language.Table) -> int:
+    def add(self, table: Table) -> int:
         """The first row of this table."""
         if table in self.loops:
             return self.loops[table]
@@ -539,7 +541,7 @@ class _Table:
                 step &= 0xFFFFFF
                 rows += [(fixed | k, step >> 8, step & 255) for k in _parts(ticks - 1 + on)]
                 continue
-            fixed = 0x80 if value >= language.FIXED else 0
+            fixed = 0x80 if value >= FIXED else 0
             value &= 0xFFFF
             plain = 1 if step else ticks
             if rows and len(rows) != target and rows[-1][2] == 0:

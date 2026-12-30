@@ -1,6 +1,6 @@
 # The SID Score Language
 
-A **SID score** is a tune written as short text in a `.tune` file: instruments, chords and bars. No VICE needed. To compose one, also with reference songs: [compose.md](./compose.md).
+A **SID score** is a tune written as short text in a `.tune` file: instruments, chords and bars. No VICE needed. To compose one, also with reference songs: [music.md](./music.md).
 
 ```
 score --play--> registers per tick --> sound, or a SID dump
@@ -9,9 +9,10 @@ score --play--> registers per tick --> sound, or a SID dump
 
 | Module | For |
 |---|---|
-| [tune.py](../scripts/peek6510/tune.py) | score to registers, SID dump and sound |
-| [check.py](../scripts/peek6510/check.py) | loudness, attacks, clicks, late and lost notes as numbers |
-| [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | score to C64 data, and the player for it |
+| [score.py](../scripts/peek6510/music/score.py) | reads the score, with a list of all mistakes |
+| [tune.py](../scripts/peek6510/music/tune.py), [instrument.py](../scripts/peek6510/music/instrument.py) | tune to registers, SID dump and sound |
+| [check.py](../scripts/peek6510/music/check.py) | loudness, attacks, clicks, late and lost notes as numbers |
+| [player.py](../scripts/peek6510/music/player.py), [player.s](../scripts/peek6510/music/player.s) | tune to C64 data, and the player for it |
 
 Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune). For wild sounds: [clockwork.tune](../examples/tunes/clockwork.tune), with moving filters, ring-modulated bells, drums, table arpeggios, long falls and eight tempos.
 
@@ -20,8 +21,8 @@ Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [s
 ```bash
 pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import sound, tune
-t = tune.load("/tmp/my.tune")                  # a mistake stops here, with a list of all mistakes
+from peek6510 import music
+t = music.load("/tmp/my.tune")                 # a mistake stops here, with a list of all mistakes
 r = t.check(); r                               # 10 s for 2 minutes of music
 EOF
 ```
@@ -50,7 +51,7 @@ pysess exec tune -c 't, r = t2, r2; t.export("/tmp/my.tune", "/tmp/my.mp3")'
 
 - **Time limit:** a step waits 10 s by default. Give a check of the whole tune `-t 30`, or run it beside other work: `f = pysess.bg(t.check)`, then `f.result()`.
 - **Memory:** a check renders the mix and each voice in its own process, and keeps the last eight results. Voices that did not change are not rendered again.
-- **Scores in Python:** `tune.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: t.edit("adsr 2d", f"adsr {ad}").check(5, 8) for ad in ("2d", "4d", "6d")}`.
+- **Scores in Python:** `music.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: t.edit("adsr 2d", f"adsr {ad}").check(5, 8) for ad in ("2d", "4d", "6d")}`.
 - Use absolute paths, and a quoted heredoc for text that has quotes or `|`.
 
 ## 2. Terms
@@ -192,7 +193,7 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 
 `t.export("x.prg")` writes a program that plays the tune, `t.export("x.sid")` a file for SID players. A SID player puts its own code into `$cc00-$cfff`, which the file names as free. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
 
-For your own program, copy `player.s` next to it and export the data with `t.export("tune.inc")`:
+For your own program, copy [player.s](../scripts/peek6510/music/player.s) next to it and export the data with `t.export("tune.inc")`:
 
 ```asm
 ; cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -o main.prg main.s

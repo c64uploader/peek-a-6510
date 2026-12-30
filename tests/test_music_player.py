@@ -11,7 +11,8 @@ import pytest
 np = pytest.importorskip("numpy")
 pytest.importorskip("py65")
 
-from peek6510 import player, sound, tune  # noqa: E402
+from peek6510 import music, sound  # noqa: E402
+from peek6510.music import instrument, player  # noqa: E402
 
 ROOT = Path(__file__).parent.parent / "skills/peek-a-6510"
 needs_cl65 = pytest.mark.skipif(shutil.which("cl65") is None, reason="cl65 not found on PATH")
@@ -43,7 +44,7 @@ C:
 """
 
 
-def compare(t: tune.Tune, path: Path) -> list[list[int]]:
+def compare(t: music.Tune, path: Path) -> list[list[int]]:
     """Ticks and registers in which the player and Python differ."""
     t.export(path)
     want = t.registers()
@@ -65,7 +66,7 @@ def compare(t: tune.Tune, path: Path) -> list[list[int]]:
 @needs_cl65
 @pytest.mark.parametrize("speed", ["", "tick 4914\n"])
 def test_the_player_writes_the_registers_of_the_tune(speed: str, tmp_path: Path) -> None:
-    assert compare(tune.parse(speed + SMALL), tmp_path / "x.sid") == []
+    assert compare(music.parse(speed + SMALL), tmp_path / "x.sid") == []
 
 
 MOVING = """
@@ -84,7 +85,7 @@ v12 | @wide C4:1 //D4:15 | @high C4:16 | . | .
 @needs_cl65
 @pytest.mark.parametrize("speed", ["", "tick 4914\n"])
 def test_slides_and_tempo_changes(speed: str, tmp_path: Path) -> None:
-    assert compare(tune.parse(speed + SMALL + MOVING), tmp_path / "x.sid") == []
+    assert compare(music.parse(speed + SMALL + MOVING), tmp_path / "x.sid") == []
 
 
 @needs_cl65
@@ -92,7 +93,7 @@ def test_slides_and_tempo_changes(speed: str, tmp_path: Path) -> None:
 def test_tempos_that_are_the_same_for_the_player(last: str, tmp_path: Path) -> None:
     text = "tempo 5\nbar 8\nins a saw adsr 09 a8\n| @a C4:8 | . | .\n"
     text += "tempo 5.000001\n| D4:8 | . | .\n" + last
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 GLIDING = """tempo 4\nbar 16
@@ -116,7 +117,7 @@ ins g tri adsr 09 a8 pitch =4400:2 +12 +0 glide 1 now vib 7 .3 after 4
 @pytest.mark.parametrize("speed", ["", "tick 4914\n"])
 def test_glides_and_filter_fm(speed: str, tmp_path: Path) -> None:
     text = speed + GLIDING
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 REAL = """tempo 3.3
@@ -146,7 +147,7 @@ tempo 1
 @pytest.mark.parametrize("column", [".", "f:8 .:8"])
 def test_what_real_players_do(column: str, speed: str, tmp_path: Path) -> None:
     text = speed + REAL.replace("COLUMN", column)
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 @needs_cl65
@@ -155,7 +156,7 @@ def test_a_held_note_does_not_glide_again(bar: int, turn: int, tail: str, tmp_pa
     """The player cuts it at a new tempo and after 255 rows, where its table can move."""
     text = f"tempo 1\nbar {bar}\nins a saw adsr 09 a8 pitch +0:{turn} +12:8 glide 3\n"
     text += f"| @a C4:{bar} | . | .\n" + (tail or "| > | . | .\n" * 18)
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 @needs_cl65
@@ -164,7 +165,7 @@ def test_the_interrupt_of_filter_fm(tmp_path: Path) -> None:
     from py65.devices.mpu6502 import MPU
 
     text = "filter f low 190 fm 70\nins a tri adsr 00 f0\n| . | . | @a C3:16 | f:16"
-    t = tune.parse("tempo 4\nbar 16\n" + text)
+    t = music.parse("tempo 4\nbar 16\n" + text)
     labels = player.build(t, tmp_path / "x.sid")
     with mock.patch.object(sound, "LIVE", set()):
         memory = list(sound.run_sid(tmp_path / "x.sid", seconds=0.1).memory)
@@ -187,14 +188,14 @@ def test_quick_bends(speed: str, tmp_path: Path) -> None:
     text += "| @a C4:2 /G4:6 | @b C0:4 /B7:2 /C0:2 | @a C5:7 /C2:1\ntempo 1\n"
     text += "| /C4:1 /C5:1 /E4:6 | /C4:8 | >:8\n| @b C4:7 /G2:1 | > | /C4:8\ntempo 2.5\n"
     text += "| > | /C4:1 >:7 | /C4:4 .:4\n"
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 @needs_cl65
 def test_a_filter_does_not_touch_the_slides(tmp_path: Path) -> None:
     text = """tempo 5\nbar 16\nfilter pad band 180 /240:60 res f\nins a saw adsr 09 a8
 | @a C4:1 //C6:15 | @a C3:1 //C5:15 | @a C5:1 //C2:15 | .:1 pad:3 pad:12"""
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 @needs_cl65
@@ -202,13 +203,13 @@ def test_long_notes_and_many_instruments(tmp_path: Path) -> None:
     head = "tempo 1\nbar 64\nins a saw adsr 09 a8 hr 3\n"
     for tail in ("| >:1 .:63 | . | .", "| >:62 .:2 | . | .\n| D4:64 | . | ."):
         long = head + "| @a C4:64 | . | .\n" + "| > | . | .\n" * 3 + tail
-        assert compare(tune.parse(long), tmp_path / "x.sid") == []
+        assert compare(music.parse(long), tmp_path / "x.sid") == []
     names = range(256)
     many = "tempo 2\nbar 4\n" + "".join(
         f"ins i{n} pulse 5ff-800 step 4 start 6{n:02x} adsr 09 a8\n" for n in names
     )
     many += "".join(f"| @i{n} C4:4 | . | .\n" for n in names)
-    assert compare(tune.parse(many), tmp_path / "x.sid") == []
+    assert compare(music.parse(many), tmp_path / "x.sid") == []
 
 
 def long_tables(kinds: tuple[str, ...]) -> str:
@@ -233,7 +234,7 @@ def long_tables(kinds: tuple[str, ...]) -> str:
     "kinds", [("pitch",), ("pulse",), ("cutoff",), ("pitch", "pulse", "cutoff")]
 )
 def test_more_than_256_rows(kinds: tuple[str, ...], tmp_path: Path) -> None:
-    t = tune.parse(long_tables(kinds))
+    t = music.parse(long_tables(kinds))
     rows = dict(re.findall(r"(pitch|pulse|cutoff) (\d+)", t.size.split("rows:")[1]))
     assert {kind for kind, n in rows.items() if int(n) > 256} == set(kinds)
     assert compare(t, tmp_path / "x.sid") == []
@@ -244,17 +245,17 @@ def test_the_banks_of_a_table() -> None:
     for name, first in (("pitch", 0), ("pulse", 1)):
         table = player._Table(name)
         steps = [tuple((100 * n + k, 1, 0) for k in range(100)) for n in range(6)]
-        places = [table.add(tune.Table(rows, None)) for rows in steps]
+        places = [table.add(instrument.Table(rows, None)) for rows in steps]
         assert places == [first, first + 100, 256 + first, 356 + first, 512 + first, 612 + first]
-        assert places == [table.add(tune.Table(rows, None)) for rows in steps]
-        loop = table.add(tune.Table(steps[0][:90], 5))
+        assert places == [table.add(instrument.Table(rows, None)) for rows in steps]
+        loop = table.add(instrument.Table(steps[0][:90], 5))
         assert table.rows[loop + 90] == (player.JUMP, (loop + 5) % 256, 0)
 
 
 @needs_cl65
 @pytest.mark.parametrize("name", ["northern-water", "slow-waltz", "clockwork"])
 def test_the_size_is_the_one_on_the_c64(name: str, tmp_path: Path) -> None:
-    t = tune.load(ROOT / f"examples/tunes/{name}.tune")
+    t = music.load(ROOT / f"examples/tunes/{name}.tune")
     labels = player.build(t, tmp_path / "x.sid")
     found = re.match(r"([\d,]+) bytes of data: \D+([\d,]+), \D+([\d,]+), \D+([\d,]+);", t.size)
     assert found
@@ -265,10 +266,10 @@ def test_the_size_is_the_one_on_the_c64(name: str, tmp_path: Path) -> None:
 
 
 def test_a_tune_that_does_not_build_says_so() -> None:
-    t = tune.parse("tempo 5\nbar 16\nins z tri adsr 09 a8\n| @z C8:16 | . | .")
+    t = music.parse("tempo 5\nbar 16\nins z tri adsr 09 a8\n| @z C8:16 | . | .")
     assert t.size == "does not build: @z C8 with `pitch +0`: the player has only C0 to B7"
     assert "C64: does not build" in repr(t)
-    assert "no notes" in tune.parse("tempo 5\nbar 16\n| . | . | .").size
+    assert "no notes" in music.parse("tempo 5\nbar 16\n| . | . | .").size
 
 
 @needs_cl65
@@ -276,9 +277,9 @@ def test_the_most_volume_changes(tmp_path: Path) -> None:
     text = "tempo 1\nbar 4\nins a tri adsr 09 a8\n"
     text += "".join(f"v{8 + n % 2} | @a C4:4 | . | .\n" for n in range(256))
     with pytest.raises(ValueError, match="254 changes"):
-        tune.parse(text).export(tmp_path / "x.inc")
+        music.parse(text).export(tmp_path / "x.inc")
     text = text.rsplit("v", 1)[0]
-    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+    assert compare(music.parse(text), tmp_path / "x.sid") == []
 
 
 @needs_cl65
@@ -291,7 +292,7 @@ def test_the_comparison_notices_a_wrong_player(
     wrong = tmp_path / "wrong.s"
     wrong.write_text(text.replace(half, "    and #1\n    beq @up\n"))
     monkeypatch.setattr(player, "SOURCE", wrong)
-    assert compare(tune.parse(SMALL), tmp_path / "x.sid")
+    assert compare(music.parse(SMALL), tmp_path / "x.sid")
 
 
 @needs_cl65
@@ -306,7 +307,7 @@ def test_the_comparison_notices_a_wrong_player(
     ids=lambda path: path.stem,
 )
 def test_examples_play_the_same_and_stay_small(path: Path, tmp_path: Path) -> None:
-    t = tune.load(path)
+    t = music.load(path)
     assert compare(t, tmp_path / "x.sid") == []
     labels = player.build(t, tmp_path / "y.sid")
     assert labels["tune_data_end"] - labels["tune_data"] <= len(t.text.encode())
@@ -315,7 +316,7 @@ def test_examples_play_the_same_and_stay_small(path: Path, tmp_path: Path) -> No
 @needs_cl65
 def test_a_tie_into_a_loop_is_in_range(tmp_path: Path) -> None:
     line = "tempo 5\nbar 16\nins z tri adsr 09 a8 pitch +36 loop +0 +4\n"
-    assert compare(tune.parse(line + "| @z C4:4 ~A6:12 | . | ."), tmp_path / "x.sid") == []
+    assert compare(music.parse(line + "| @z C4:4 ~A6:12 | . | ."), tmp_path / "x.sid") == []
 
 
 @needs_cl65
@@ -324,15 +325,15 @@ def test_a_tie_into_a_loop_is_in_range(tmp_path: Path) -> None:
 )
 def test_the_last_notes_fade(end: str, tmp_path: Path) -> None:
     head = "tempo 2.5\nbar 16\nend fade\nins z tri adsr 09 a8\nins y = z hr 2 0f 01\n"
-    t = tune.parse(f"{head}| {end} | {end.replace('@z', '@y')} | .\n")
+    t = music.parse(f"{head}| {end} | {end.replace('@z', '@y')} | .\n")
     assert compare(t, tmp_path / "x.sid") == []
     assert (t.registers()[-1, 6] == 0xA8) == (".:8" not in end)
-    assert compare(tune.parse("end fade\n" + SMALL), tmp_path / "x.sid") == []
+    assert compare(music.parse("end fade\n" + SMALL), tmp_path / "x.sid") == []
 
 
 @needs_cl65
 def test_a_program_and_a_sid_file(tmp_path: Path) -> None:
-    t = tune.parse(SMALL)
+    t = music.parse(SMALL)
     t.export(tmp_path / "x.prg")
     t.export(tmp_path / "x.sid")
     assert (tmp_path / "x.prg").read_bytes()[:2] == b"\x01\x08"  # loads at $0801
@@ -343,12 +344,12 @@ def test_a_program_and_a_sid_file(tmp_path: Path) -> None:
 
 @needs_cl65
 def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
-    guide = (ROOT / "references/tune.md").read_text()
+    guide = (ROOT / "references/music-score.md").read_text()
     found = re.search(r"```asm\n(.*?)```", guide, re.S)
     assert found
     (tmp_path / "main.s").write_text(found[1])
     shutil.copy(player.SOURCE, tmp_path)
-    tune.parse(SMALL).export(tmp_path / "tune.inc")
+    music.parse(SMALL).export(tmp_path / "tune.inc")
     command = "cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -o main.prg main.s"
     assert command in guide
     done = subprocess.run(command.split(), cwd=tmp_path, capture_output=True, text=True)
@@ -375,11 +376,11 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
     ],
 )  # fmt: skip
 def test_what_the_player_cannot_play(line: str, message: str, tmp_path: Path) -> None:
-    t = tune.parse("tempo 5\nbar 16\n" + line)
+    t = music.parse("tempo 5\nbar 16\n" + line)
     with pytest.raises(ValueError, match=message):
         t.export(tmp_path / "x.inc")
 
 
 def test_a_part_of_a_tune_is_no_program(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="holds all bars"):
-        tune.parse(SMALL).export(tmp_path / "x.prg", last=2)
+        music.parse(SMALL).export(tmp_path / "x.prg", last=2)
