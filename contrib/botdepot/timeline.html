@@ -57,7 +57,8 @@ Fill it in with a script, never by hand. In Python, with NAME, DATA and MP3S (a 
 The file may have at most 10 MB. To check it, submit it and look at it once, about 520 pixels wide; without
 BotDepot it opens too, but its buttons and colors are not right.
 What comes back, one line for each comment:  Example After 0:03.2-0:04.8 Lane B: wrong, too early
-BotDepot takes 300 characters or 5 lines from a page at once. With more, the user copies the text into the chat.
+Marks without a kind or a comment are left out. BotDepot shows the comments below the page, and the user adds
+them to the prompt.
 Submitting a page again under the same id deletes the comments in the open one: ask first, or use a new id.
 -->
 
@@ -130,7 +131,6 @@ Submitting a page again under the same id deletes the comments in the open one: 
     .note input { order: 1; flex-basis: 100%; }
     .note button:last-child { margin-left: auto; }
   }
-  textarea { width: 100%; height: 90px; }
 </style>
 
 <h1 id="name"></h1>
@@ -147,7 +147,6 @@ Submitting a page again under the same id deletes the comments in the open one: 
 <div id="strip"><canvas id="map"></canvas><div id="window"></div><div id="pins"></div><div id="head2" class="line"></div></div>
 <p class="hint" id="hint"></p>
 <div id="notes"></div>
-<div id="long" hidden><p class="hint">Too long for the button below. Copy this into the chat instead:</p><textarea id="all" readonly></textarea></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
@@ -155,7 +154,6 @@ const DATA = JSON.parse($("data").textContent), { lanes, versions } = DATA;
 const PPS = DATA.scale ?? 90, SKIP = DATA.skip ?? 2, KINDS = DATA.kinds ?? ["Wrong", "Unclear", "Good"];
 const TWO = versions.length === 2, SOUND = versions.every((v) => v.audio), LENGTH = Math.max(...versions.map((v) => v.seconds));
 const RULER = 22, TOP = RULER + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
-const LIMIT = 300, LINES = 5; // the most that BotDepot takes in one answer
 
 let ver = 0, peek = null, compare = false, marks = [], colors; // `peek`: the version looked at for a moment
 let now = 0, playing = false, until = null, ctx, sound, nodes = [], startedAt = 0, timer, turn = 0;
@@ -333,8 +331,8 @@ function rows() {
 }
 function send() {
   const line = (m) => { const said = [m.kind.toLowerCase(), m.text.trim()].filter(Boolean).join(", "); return `${DATA.name} ${title(m, true)}${said ? ": " + said : ""}`; };
-  const text = [...marks].sort((a, b) => a.a - b.a).map(line).join("\n"), fits = text.length <= LIMIT && text.split("\n").length <= LINES;
-  $("long").hidden = fits; $("all").value = text; window.botdepot?.answer(fits ? text : "");
+  const said = marks.filter((m) => m.kind || m.text.trim());
+  window.botdepot?.updateModelContext?.(said.sort((a, b) => a.a - b.a).map(line).join("\n"));
 }
 const R = $("roll"), second = (x) => Math.min(LENGTH, Math.max(0, (x - $("view").getBoundingClientRect().left + $("view").scrollLeft) / PPS));
 const laneAt = (y) => Math.min(lanes.length - 1, Math.max(0, Math.floor((y - R.getBoundingClientRect().top - TOP) / LANE)));
@@ -371,8 +369,7 @@ $("strip").onclick = (e) => { const r = $("strip").getBoundingClientRect(); go((
 $("play").onclick = () => (playing ? stop() : play());
 $("back").onclick = () => go(where() - SKIP);
 $("ahead").onclick = () => go(where() + SKIP);
-$("all").onfocus = (e) => e.target.select();
-const free = (e) => !e.target.matches("input, textarea, select") && !e.metaKey && !e.altKey && !e.ctrlKey;
+const free = (e) => !e.target.matches("input, select") && !e.metaKey && !e.altKey && !e.ctrlKey;
 onkeydown = (e) => {
   if (!free(e)) return; const by = { ArrowLeft: -SKIP, ArrowRight: SKIP }[e.key];
   if (by) { e.preventDefault(); go(where() + by); } else if (e.key === " ") { e.preventDefault(); if (!e.repeat) $("play").click(); }

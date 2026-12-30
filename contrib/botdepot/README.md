@@ -40,5 +40,6 @@ Read the comment at the top of `timeline.html`. It explains every field and has 
 - Make one page for each subject.
 - Submitting a page again under the same id deletes the comments in the open one. Ask first, or use a new id.
 - A comment comes back as `my Original 0:17.7-0:20.4 Voice 2: wrong, too high`. The times count from the start of the page.
-- BotDepot takes 300 characters or 5 lines from a page at once. With more, the page shows a text to copy into the chat.
+- Marks without a kind or a comment are left out. BotDepot shows the comments below the page, and the user adds them to the prompt.
+- The pages need a BotDepot that has `botdepot.updateModelContext`. In an older one they work, but send no comments.
 - In a tune, noise has no height, and pitches are the same up to half a semitone. Compare does not show other differences, such as filter, pulse width or loudness: listen for those.
