@@ -45,6 +45,8 @@ Without references, start at step 2.
 
 Use one session for the whole work: the references, the new tune, its checks and the export. In the same turn, read [music-score.md](./music-score.md), the language of the score that you will write.
 
+Transcribe several songs in one call, with one line for each. Do not start a session or make a call for each song.
+
 ```bash
 pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
@@ -54,7 +56,7 @@ b = music.transcribe("/music/b.sid").export("/tmp/b.txt")
 EOF
 ```
 
-Then read all the files, in the same turn. Each has an overview, the sounds and the music, 9,000 to 25,000 characters. Do not print a transcript in the session: pysess cuts long output.
+Then read all the files, in the same turn. Each has an overview, the sounds and the music, 5,000 to 20,000 characters. Do not print a transcript in the session: pysess cuts long output.
 
 A `.sid` takes about 3 s, one after another. A program recorded in VICE takes about 30 s: record several at the same time, also in this one call:
 
@@ -76,9 +78,9 @@ b = g.result().export("/tmp/b.txt")
 | `a.export("a.txt", "a.dump", "a.mp3")` | the transcript, the register writes, the sound |
 | `music.transcribe(t)` | your own tune, seen the same way |
 
-`transcribe` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines.
+`transcribe` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines. The bars after a change of tempo are an estimate: rows can count double or half.
 
-In the music, `4:C2/S1` is a C2 with sound S1 on row 4. `= bar 5 +2` is bar 5, two semitones higher.
+The music is written as in a [score](./music-score.md), with the sounds as instruments: `:4 @S1 C2 G2 @S2 C3:8` is a C2 and a G2 of 4 rows with sound S1, then a C3 of 8 rows with S2. `>` holds the note before, `.` is a rest. The length lasts until the next note or until the gate is off. `tempo 5` stands before the first bar that has this tempo: 5 ticks per row. `17-24: = bars 9-16` is a part that comes again, `x3` three times, `+2` two semitones higher.
 
 ### Notation
 
@@ -139,6 +141,15 @@ pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = t2.chec
 
 `t.check(5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4. `t.check(chip=8580).diff(r)` prints what is different on the other chip. Compare the results with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for checks of the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
 
+| Call | For |
+|---|---|
+| `t.edit(old, new, ...)` | a new tune. Each `old` must be in the score exactly once |
+| `t.show("A", "lead")` | the lines of these sections, instruments, filters or chords, instead of the whole file |
+| `t.size` | the size on a C64 |
+| `t.export("/tmp/part.wav", first=5, last=12)` | only these bars |
+| `music.parse(text)` | a tune from a string, so that Python can write bars or try variants |
+| `[n for n in t.notes if n.voice == 0 and n.pitch > 84]` | data for your own checks; `t.bars` too |
+
 | Look at | Ask |
 |---|---|
 | `dB` of each voice | Is the voice that leads in front? Does the background stay there? Is the fullest place the one in the plan? |
@@ -153,6 +164,8 @@ pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = t2.chec
 Then read the tune again as a listener, bar by bar. What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing. Where a voice has two jobs, does one cut off a note of the other that should ring?
 
 A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: check the 8580 as well.
+
+For your own C64 program, export a `.inc`: [music-details.md](./music-details.md#play-a-tune-in-your-own-c64-program).
 
 A tune stops at once at the end of its last bar. To let the last notes fade with their release, write `end fade` at the top.
 

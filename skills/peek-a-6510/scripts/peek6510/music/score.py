@@ -1,6 +1,6 @@
 """Read the SID score language: one line is one bar, or one instrument.
 
-Syntax: references/music-score.md.
+Syntax: references/music-score.md and music-details.md.
 """
 
 from __future__ import annotations
@@ -210,7 +210,7 @@ Options = dict[str, list[str]]  # option -> its values; "" has the waveform word
 
 
 def _options(words: Sequence[str]) -> Options:
-    """The words of an instrument by option."""
+    """The words of an instrument by option, which come in any order."""
     out: Options = {}
     option = ""
     for n, word in enumerate(words):
@@ -222,8 +222,11 @@ def _options(words: Sequence[str]) -> Options:
         name = option in ("filter", "skip") and not out[option]  # or `none`
         wave = n == 0 and word in WAVES
         number = re.fullmatch(r"loop|(0x)?[0-9a-fA-F]+([->*:][0-9a-f]+)*", word)
-        if word in WAVES and not (name or wave):
-            raise ValueError(f"write `{word}` first, before the options")
+        if word in WAVES and not (name or wave):  # also after the options
+            if "" in out:
+                raise ValueError(f"`{out[''][0]}` and `{word}`: an instrument has one waveform")
+            option, out[""] = "", [word]
+            continue
         if word[0].isalpha() and not (name or wave or number or (option, word) == ("glide", "now")):
             raise ValueError(f"unknown option `{word}`; options: {', '.join(_OPTIONS)}")
         out.setdefault(option, []).append(word)

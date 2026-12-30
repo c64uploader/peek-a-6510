@@ -1,6 +1,6 @@
 """Compile a tune for a C64: data for player.s, a .prg to run, or a .sid file.
 
-Used by `Tune.export`. How to use the player in a program: references/music-score.md.
+Used by `Tune.export`. How to use the player in a program: references/music-details.md.
 """
 
 from __future__ import annotations

@@ -38,15 +38,18 @@ def test_fold() -> None:
 
 def test_a_song_as_text() -> None:
     a = music.transcribe(dump_of(), tick=registers.FRAME)
-    assert a.grid == (5, 0, 1)
-    assert "2 bars of 16 rows, 5 ticks per row" in a.overview()
+    assert [(x.row, x.start, x.size) for x in a.tempos] == [(0, 0, 5)]
+    assert "2 bars of 16 rows, 19656 cycles per tick" in a.overview()
+    assert "tempo" not in a.overview()
+    assert a.music(1).splitlines()[1] == "tempo 5  # a bar is 1.6 s"
+    assert "voice 3: no notes" in a.overview()
     assert re.search(r"voice 1: 8 notes; .*filtered \d+%", a.overview())
     names = {
         x[1]: x[0] for x in re.findall(r"(S\d) voice 1: 4 notes.*?\n  wave   (\S+)", a.sounds())
     }
     kick, bass = names["81"], names["21*18"]
-    bars = a.music(1).splitlines()
-    assert bars[1] == f"1: 0:C2/{kick} 4:C2/{bass} 8:G2/{kick} 12:G2/{bass}"
+    bars = a.music(1).splitlines()[1:]
+    assert bars[1] == f"1: :4 @{kick} C2 @{bass} C2 @{kick} G2 @{bass} G2"
     assert bars[2] == "2: = bar 1 +2"
     assert "voice 2" in a.music() and "voice 2" not in a.music(1)
     assert "pitch  (+0 +4 +7)x" in a.sounds(2)
@@ -55,6 +58,72 @@ def test_a_song_as_text() -> None:
     assert "cutoff 600 " in a.sounds(1) and "filter low res a" in a.sounds(1)
     second = a.notes(2, 2).splitlines()
     assert len(second) == 5 and second[0].startswith(f"2.0 v1 D2/{kick} rows 4 gate 18 | 81 41 | ")
+
+
+def beat(bar: int) -> str:
+    """Voice 2 in short notes, from which the length of a row is found."""
+    return ":1 @a C4 D4 E4 F4 G4 A4 B4 C5" if bar % 2 else ":1 @a C5 B4 A4 G4 F4 E4 D4 C4"
+
+
+def bars_of(text: str) -> list[str]:
+    """Voice 1 of a transcript, without the names of its sounds."""
+    head = "tempo 6\nbar 8\nins a saw adsr 09 a8\nins s pulse 800 adsr 09 a8 gateoff 6\n"
+    shown = music.transcribe(music.parse(head + text).dump(), bar=8, tick=registers.FRAME).music(1)
+    return [re.sub(r"@S\d+ ", "", line) for line in shown.splitlines()[2:]]
+
+
+def test_rests_and_notes_over_a_bar_line() -> None:
+    bars = [".", ":3 .:2 C4 E4", ">", ">:2 F4:6", ".", ".:3 G4:1 A4:4"]
+    score = "".join(
+        f"| {x.replace('C4', '@a C4').replace('F4', '@s F4')} | {beat(i)} | .\n"
+        for i, x in enumerate(bars)
+    )
+    # what is written is what comes back
+    assert bars_of(score) == [f"{i}: {x}" for i, x in enumerate(bars, 1)]
+
+
+def test_repeated_bars_are_one_line() -> None:
+    a, b, c = (f"| @a {x} | {beat(0)} | .\n" for x in ("C4:4 E4:4", "G4:8", "D4:4 F#4:4"))
+    assert bars_of((a + b) * 3) == ["1: :4 C4 E4", "2: G4:8", "3-6: = bars 1-2 x2"]
+    assert bars_of(b * 4) == ["1: G4:8", "2-4: = bar 1 x3"]
+    assert bars_of(a + b + c + b) == ["1: :4 C4 E4", "2: G4:8", "3: = bar 1 +2", "4: = bar 2"]
+    up = b.replace("G4:8", "A4:8")
+    assert bars_of(a + b + c + up)[2:] == ["3-4: = bars 1-2 +2"]
+    # each step up is a copy of the first bar, not of the copy before
+    steps = "".join(b.replace("G4:8", f"{x}:8") for x in ("C4", "D4", "F#4"))
+    assert bars_of(steps) == ["1: C4:8", "2: = bar 1 +2", "3: = bar 1 +6"]
+
+
+def test_noise_that_follows_the_note_is_one_sound() -> None:
+    text = "ins n pulse 800 adsr 09 a8 wave 41 81 41 pitch +0 +12 +0\n"
+    text += "ins d pulse 800 adsr 0a a8 wave 81 41 pitch =2000 +0\n"
+    text += "| @n C4:2 E4:2 G4:2 A4:2 | @d C3:2 E3:2 G3:2 A3:2 | .\n"
+    a = music.transcribe(music.parse("tempo 6\nbar 8\n" + text).dump(), tick=registers.FRAME)
+    assert "pitch  +0 +12 +0*" in a.sounds(1) and "others" not in a.sounds(1)
+    assert "pitch  =2000 +0*" in a.sounds(2) and "others" not in a.sounds(2)
+    assert "4 notes, C4 to A4; shown: " in a.sounds(1)
+
+
+GROOVE = "| @a C3:4 G3:2 C3:1 C3:1 E3:4 G3:3 E3:1 | @s C4:8 E4:8 | .\n"
+
+
+@pytest.mark.parametrize("tempos", [(6, 4), (4, 5), (6, 7, 5), (8, 6)])
+def test_a_change_of_tempo(tempos: tuple[int, ...]) -> None:
+    head = "bar 16\nins a pulse 800 adsr 00 a8 gateoff 3\nins s saw adsr 09 a8\n"
+    first, *more = tempos
+    text = f"tempo {first}\n{head}{GROOVE * 8}"
+    text += "".join(f"tempo {x}\n{GROOVE * 8}" for x in more)
+    a = music.transcribe(music.parse(text).dump(), tick=registers.FRAME)
+    assert [(x.row, x.size) for x in a.tempos] == [(128 * i, x) for i, x in enumerate(tempos)]
+    # each tempo stands before its bar, and the bars are the same at any speed
+    found = re.sub(r"@S\d+ ", "", a.music(2)).splitlines()[1:]
+    assert found[:3] == [found[0], "1: :8 C4 E4", "2-8: = bar 1 x7"]
+    assert found[0].startswith(f"tempo {first}  # a bar is ")
+    assert found[3].startswith(
+        f"tempo {more[0]}  # at {128 * first * registers.FRAME / sound.PAL:.1f} s"
+    )
+    assert found[4] == "9-16: = bars 1-8"
+    assert len(found) == 3 + 2 * len(more)
 
 
 def test_late_slides_are_not_cut_off() -> None:
@@ -90,8 +159,8 @@ def test_a_recording_from_vice(kind: str, tmp_path: Path) -> None:
     found = music.transcribe(path, 5, emulator="vsid" if kind == "sid" else "x64sc")
     assert found.tick == registers.FRAME
     # the first note can count as another sound, as the player starts in the middle of a tick
-    notes, expected = (re.sub(r"/S\d", "", x.music(1)) for x in (found, music.transcribe(t)))
-    assert notes.splitlines()[1] == expected.splitlines()[1]
+    notes, expected = (re.sub(r"@S\d ", "", x.music(1)) for x in (found, music.transcribe(t)))
+    assert notes.splitlines()[2] == expected.splitlines()[2]
 
 
 def test_the_caller_can_choose_the_emulator(
@@ -110,7 +179,7 @@ def test_the_caller_can_choose_the_emulator(
         raise sound.UnsupportedSid("needs a whole C64")
 
     monkeypatch.setattr(sound, "run_sid", refuse)
-    with pytest.raises(sound.UnsupportedSid, match='C64; try emulator="vsid"'):
+    with pytest.raises(sound.UnsupportedSid, match="needs a whole C64"):
         music.transcribe(path, 5)  # never another emulator without asking
 
 
@@ -132,7 +201,7 @@ def test_an_emulator_that_does_not_fit(source: Any, emulator: Any, message: str)
 def test_the_speed_of_the_player_is_found(tick: int) -> None:
     dump = registers.to_dump(music.parse(SONG).registers(), tick)
     assert transcript._speed(dump)[0] == tick
-    assert music.transcribe(dump).grid[0] == 5
+    assert music.transcribe(dump).tempos[0].size == 5
 
 
 @pytest.mark.parametrize("calls", [2, 3])
@@ -188,7 +257,7 @@ def test_one_format_to_another(tmp_path: Path) -> None:
     known = music.transcribe(t)
     assert str(known).count(
         "\n\nSOUNDS\n\nS1 voice 1: "
-    ) == 1 and "\n\nMUSIC\n\nvoice 1\n1: " in str(known)
+    ) == 1 and "\n\nMUSIC\n\nvoice 1\ntempo 5 " in str(known)
     for name in ("x.tune", "x.dump"):
         found = music.transcribe(tmp_path / name).export(tmp_path / "y.dump", tmp_path / "y.txt")
         assert found.dump == known.dump and found.music() == known.music()

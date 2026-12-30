@@ -125,7 +125,7 @@ def test_a_mistake_is_reported_once() -> None:
         ("ins z adsr 09 a8", "starts with tri, saw, pulse, noise, `wave` or `= NAME`"),
         ("ins z = y adsr 09 a8", "unknown instrument `@y`"),
         ("ins z = z", "needs another instrument"),
-        ("ins z = a reset pulse 800", "write `pulse` first"),
+        ("ins z tri adsr 09 a8 pulse 800", "`tri` and `pulse`: an instrument has one waveform"),
         ("ins z tri adsr 09 a8 hr 2 0f00", "`hr 2 0f 00`"),
         ("ins z tri adsr 09 a8 vib 7 =c", "even number of ticks"),
         ("ins z tri adsr 09 a8 vib 8 =c rise 4", "`rise` needs a depth"),
@@ -205,8 +205,27 @@ def test_tables(words: str, values: list[int]) -> None:
 
 def test_the_example_in_the_guide_is_valid() -> None:
     guide = (EXAMPLES.parent.parent / "references/music-score.md").read_text()
-    text = guide.split("## 3. The score")[1].split("```")[1]
-    assert list(music.parse(text).sections) == ["A", "B", "End"]
+    tune, rest = guide.split("```tune\n")[1].split("```")
+    assert list(music.parse(tune).sections) == ["Intro", "A", "B", "End"]
+    rows = re.findall(r"^\| (.+?) \| .*\|$", rest.split("## Bars")[1].split("## Sections")[0], re.M)
+    bars = [x.strip("`") for x in rows if x.startswith("`")]
+    head = "tempo 6\nbar 16\nins bass saw adsr 09 96\nins kick = bass\n| @bass C4:16 | . | .\n"
+    for bar in bars:
+        music.parse(f"{head}| {bar} | . | .\n")
+    recipes = rest.split("## Instruments")[1].split("\n## ")[0].splitlines()
+    found = [(re.findall(r"`(\w+ \w+ .+?)`", x), re.search(r"`ins (\w+)", x)) for x in recipes]
+    made = [
+        music.parse("\n".join(["tempo 6", "bar 16", *lines, f"| @{name[1]} C4:16 | . | .", ""]))
+        for lines, name in found
+        if name
+    ]
+    assert len(bars) == 11 and len(made) == 11
+
+
+def test_the_options_of_an_instrument_come_in_any_order() -> None:
+    usual = make("ins z pulse 800 wave 81 41 adsr 09 a8 vib 8 .1\n| @z C4:8 | . | .")
+    other = make("ins z wave 81 41 vib 8 .1 adsr 09 a8 pulse 800\n| @z C4:8 | . | .")
+    assert (usual.registers() == other.registers()).all()
 
 
 # Registers --------------------------------------------------------------------------------------
