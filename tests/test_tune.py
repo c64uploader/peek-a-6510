@@ -754,6 +754,36 @@ def test_a_log_with_an_open_gate_ends_with_its_last_write() -> None:
     assert sound.fade_end([(0, 6, 0xA9), (5, 4, 17), (900, 4, 16)]) == 900 + 38 * tune.FRAME
 
 
+@pytest.mark.parametrize(
+    ("log", "end"),
+    [
+        ([(0, 24, 0)], 0),  # volume 0
+        ([(3, 4, 0)], 0),  # no waveform
+        ([(3, 4, 24)], 0),  # test bit
+        ([(40, 6, 0xA0)], 1),  # a hard restart after the gate
+        ([(2 * 1200, 6, 0xAF)], 2 * 1200),  # a long release in the silence after a note
+    ],
+)
+def test_a_silent_voice_does_not_ring(log: sound.Log, end: int) -> None:
+    release = 0xA0 if log[0][0] == 2400 else 0xAF
+    start = [(0, 24, 15), (0, 5, 0x09), (0, 6, release), (0, 4, 17), (1, 4, 16)]
+    writes = [(cycle * tune.FRAME, reg, value) for cycle, reg, value in [*start, *log]]
+    assert sound.fade_end(writes) <= max(end + 1, log[-1][0]) * tune.FRAME
+
+
+def test_a_note_that_decayed_to_nothing_does_not_ring() -> None:
+    def ring(ticks: int) -> int:
+        log = [(0, 5, 0x02), (0, 6, 0x0F), (0, 4, 17), (ticks * tune.FRAME, 4, 16)]
+        return sound.fade_end(log) // tune.FRAME - ticks
+
+    assert (ring(1), ring(20)) == (1200, 0)
+
+
+def test_rests_at_the_end_are_part_of_the_sound() -> None:
+    t = tune.parse("tempo 5\nbar 16\nins a tri adsr 09 a0\n| @a C4:4 .:12 | . | .")
+    assert len(t.render()) == pytest.approx(t.seconds * sound.RATE, abs=100)
+
+
 def test_a_title() -> None:
     line = "ins a tri adsr 09 a9\n| @a C4:32 | . | .\n"
     assert tune.parse("# My song\n" + line).title == "My song"

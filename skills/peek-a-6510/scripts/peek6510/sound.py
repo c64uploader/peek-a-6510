@@ -334,16 +334,29 @@ RELEASE = (1, 2, 3, 4, 6, 9, 11, 12, 15, 38, 75, 120, 150, 450, 750, 1200)
 def fade_end(log: Log) -> int:
     """The cycle at which the last notes of a log are silent, if their gates are off."""
     end = log[-1][0]
+    if next((value for _, reg, value in reversed(log) if reg == 24), 15) & 15 == 0:
+        return end
     for voice in range(3):
-        opened, closed, release = False, 0, 0
+        control = ad = sr = opened = closed = silent = 0
         for cycle, reg, value in log:
             if reg == 7 * voice + 4:
-                closed = cycle if opened and not value & 1 else closed
-                opened = bool(value & 1)
+                if value & 1 > control & 1:
+                    opened = cycle
+                elif value & 1 < control & 1:
+                    closed = cycle
+                    # an attack takes a third of a decay with the same digit
+                    decayed = opened + (RELEASE[ad >> 4] // 3 + 1 + RELEASE[ad & 15]) * 19656
+                    faded = sr < 0x10 and cycle >= decayed
+                    silent = cycle if faded else cycle + RELEASE[sr & 15] * 19656
+                control = value
+            elif reg == 7 * voice + 5:
+                ad = value
             elif reg == 7 * voice + 6:
-                release = RELEASE[value & 15]
-        if closed and not opened:
-            end = max(end, closed + release * 19656)
+                sr = value
+                if not control & 1 and cycle < silent:  # else it is silent and stays so
+                    silent = max(cycle, closed + RELEASE[sr & 15] * 19656)
+        if not control & 1 and control & 0xF0 and not control & 8:
+            end = max(end, silent)
     return end
 
 

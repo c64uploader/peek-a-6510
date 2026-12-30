@@ -930,10 +930,13 @@ class Tune:
         return _fm(log, table[part], depth[part], self.tick) if depth[part].any() else log
 
     def render(self, first: int = 1, last: int | None = None, chip: int = 6581) -> np.ndarray:
-        """Samples of bars `first` to `last`, as from `sound.render`. The last notes fade."""
+        """Samples of bars `first` to `last`, as from `sound.render`. After the last bar the notes
+        ring until their release is over."""
         log = self.log(first, last)
-        whole = (last or len(self.bars)) == len(self.bars)
-        end = None if whole else (log[-1][0] // self.tick + 1) * self.tick
+        end = (log[-1][0] // self.tick + 1) * self.tick
+        if (last or len(self.bars)) == len(self.bars):
+            stop, start = (self.at(bar * self.rows_per_bar) for bar in (len(self.bars), first - 1))
+            end = max((stop - start) * self.tick, sound.fade_end(log))
         return sound.render(log, chip=chip, end=end)
 
 

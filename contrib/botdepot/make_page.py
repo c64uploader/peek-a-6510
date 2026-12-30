@@ -36,7 +36,7 @@ class Source:
         else:
             t = tune.load(path)
             self.title, self.log, self.tick, self.clock = path.stem, t.log(), t.tick, sound.PAL
-            whole = sound.fade_end(self.log) / self.clock
+            whole = max(t.seconds, sound.fade_end(self.log) / self.clock)
             self.seconds = min(whole, seconds or whole)
             starts = (t.at(i * t.rows_per_bar) * t.tick / self.clock for i in range(len(t.bars)))
             self.bars = [round(s, 3) for s in starts if s < self.seconds]
