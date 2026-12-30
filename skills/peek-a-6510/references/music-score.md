@@ -18,6 +18,8 @@ Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [s
 
 ## 1. Use
 
+If you have a session from [music.md](./music.md), go on in it with `pysess exec`. Otherwise:
+
 ```bash
 pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
