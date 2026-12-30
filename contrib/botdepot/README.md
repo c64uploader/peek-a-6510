@@ -6,6 +6,7 @@ Features:
 
 - playback, horizontal scrolling, skipping with the arrow keys
 - section names above the notes
+- highlights: places that the agent points out, in the color of their kind
 - mute (**M**), solo (**S**) and a level meter for each voice
 - two versions of a tune on one timeline: switch between them during playback, or hold the pointer on a version's button to preview it
 - **Compare**: shows both versions together, with equal notes in grey
@@ -24,7 +25,7 @@ Features:
 | [uv](https://docs.astral.sh/uv/) | Runs `make_page.py` and installs its Python packages |
 | [ffmpeg](https://ffmpeg.org/) with MP3 support | Encodes the audio (macOS: `brew install ffmpeg`) |
 
-Python packages: `numpy`, `pyresidfp` (SID emulator) and, for `.sid` files, `py65` (6502 emulator). VICE and cc65 are not required. Pages without sound do not need `ffmpeg`.
+Python packages: `numpy`, `pyresidfp` (SID emulator) and, for `.sid` files, `py65` (6502 emulator). VICE and cc65 are not required.
 
 ## Pipeline
 
@@ -95,60 +96,48 @@ More than two variants of a short part: write them one after another into one `.
 }
 ```
 
-Data other than a tune, without sound:
+Highlights, to point out places in the tune:
 
 ```json
 {
-  "name": "CI build",
-  "lanes": ["Runner 1", "Runner 2"],
-  "unit": "GB",
-  "scale": 2,
-  "skip": 30,
-  "versions": [{
-    "events": [
-      [[0, 95, 2.1, "compile"], [95, 240, 3.4, "test"]],
-      [[10, 60, 0.8, "lint"]]
-    ]
-  }]
+  "name": "Copper Comet",
+  "versions": [{ "tune": "copper-comet.tune" }],
+  "highlights": [
+    { "from": 24.7, "to": 40.9, "voice": 2, "text": "Listen: shorter bends" },
+    { "from": 63.9, "to": 66, "voice": 2, "text": "Too quiet, not fixed", "kind": "problem" },
+    { "section": "End", "text": "New ending", "kind": "good" }
+  ]
 }
 ```
 
 ## JSON format
 
-All times are in seconds from the start of the timeline.
+All times are in seconds from the start of the page.
 
 | Field | Required | Value |
 |---|---|---|
 | `name` | yes | Title of the page. Each comment starts with it, so keep it short |
 | `versions` | yes | One or two versions, see below. The first of two is the reference. Both use the same timeline |
-| `labels` | no | Names above the lanes. For a tune: `{"section": "text"}` renames sections, which must start before `seconds`. Default: the section names, if there are at least two. For any data: a list of `[start, length, "text"]` |
-| `seconds` | no | Length of the page. Default: the whole tune, 60 for a `.sid` file, or the end of the last event or sound |
-| `lanes` | without a tune | Lane names from top to bottom, 1 to 6. Default for a tune: `Voice 1` to `Voice 3` |
-| `bars` | no | Times of vertical lines. Default for a `.tune` file: its bars |
-| `skip` | no | Seconds moved by the skip buttons and arrow keys. Default: 2 |
-| `scale` | no | Pixels per second. Default: 90. Choose it so that seconds × scale is 1,000 to 12,000 |
-| `unit` | no | Unit of the event values, shown in tooltips |
-| `oneScale` | no | `true`: the same value has the same height in all lanes. Default: each lane is scaled to its own values |
-| `clockFrom` | no | Time of day at the start, in seconds after midnight. The timeline then shows the time of day |
-| `same` | no | Limits below which Compare treats events as equal. Default: `{"value": 0.5, "time": 0.02}` |
+| `labels` | no | `{"section": "text"}`: other names for sections of the tune. Default: the section names, if there are at least two. Use them to say what a part is |
+| `highlights` | no | List of places to point out, see below. Use them for what the user must not miss, and only a few on a page |
+| `seconds` | no | Length of the page. Default: the whole tune, or 60 for a `.sid` file |
 
-Fields of a version that is a tune:
+Fields of a version:
 
 | Field | Required | Value |
 |---|---|---|
 | `name` | with two versions | Text of the button, one short word |
 | `tune` | yes | Path of a `.tune` or `.sid` file. The script creates notes, sound, voices and levels from it |
 
-Fields of any other version:
+Fields of a highlight. Highlights must not overlap:
 
 | Field | Required | Value |
 |---|---|---|
-| `name` | with two versions | Text of the button, one short word |
-| `events` | yes | One list per lane with `[start, length, value]` or `[start, length, value, "name"]`, or the path of a JSON file with these lists. `value` sets the height; `null` draws a small mark at the bottom of the lane. A name is written on the event |
-| `audio` | no | Path of a sound file that ffmpeg can read |
-| `parts` | no | One sound file per lane, in the order of the lanes. Adds mute, solo and levels. Requires `audio` |
-
-Generate long event lists with a script and refer to the file in `events`.
+| `section` | this, or `from` and `to` | Name of a section in the tune: the highlight covers all of it |
+| `from`, `to` | this, or `section` | Start and end in seconds |
+| `text` | yes | A few words, shown above the notes |
+| `voice` | no | 1, 2 or 3. Default: all voices |
+| `kind` | no | Sets the color: `attention` (yellow, or brown in the light theme; default) for a place to listen to or decide on, `problem` (red) for a known fault, `good` (green) for something fixed or approved |
 
 ## Notes
 

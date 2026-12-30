@@ -90,42 +90,67 @@ def test_levels() -> None:
     assert make_page.levels([[silent]]) == [["0" * 10]]
 
 
-def test_page_without_sound(tmp_path: Path) -> None:
-    (tmp_path / "b.json").write_text('[[[5, 1, 2, "test"], [0, 5, 1, "build"]]]')
-    versions = [
-        {"name": "Before", "events": [[[0, 4, 1, "build"]]]},
-        {"name": "After", "events": "b.json"},
-    ]
-    spec = {"name": "Build", "lanes": ["CI"], "versions": versions, "unit": "GB"}
-    data = data_of(make_page.make(spec, tmp_path))
-    assert data["unit"] == "GB" and [v["seconds"] for v in data["versions"]] == [4, 6]
-    assert data["versions"][1]["events"] == [[[0, 5, 1, "build"], [5, 1, 2, "test"]]]
-    assert not any("audio" in v or "levels" in v for v in data["versions"])
-
-
 @pytest.mark.parametrize(
     ("change", "message"),
     [
         ({"title": "X"}, "unknown title"),
+        ({"unit": "GB"}, "unknown unit"),
         ({"versions": []}, "one or two"),
-        ({"versions": [{"events": [[], []]}]}, "each of the 1 lanes"),
-        ({"versions": [{"events": [[[0, 1]]]}]}, "is not"),
-        ({"versions": [{"events": [[["a", 1, 2]]]}]}, "is not"),
-        ({"versions": [{"events": [[[0, 1, ""]]]}]}, "is not"),
-        ({"versions": [{"events": [[5]]}]}, "is not"),
-        ({"versions": [{"events": [5]}]}, "is not"),
-        ({"lanes": []}, "1 to 6"),
-        ({"versions": [{"events": [[]], "audio": "none.wav"}]}, "no such file"),
-        ({"versions": [{"events": [[]], "parts": ["a.wav"]}]}, "needs audio"),
-        ({"versions": [{"events": [[[0, 1, 2]]]}] * 2}, "name missing"),
-        ({"labels": {"A": "B"}}, "only a tune"),
+        ({"versions": [{"name": "A"}]}, "tune missing"),
+        ({"versions": [{"tune": WALTZ.name}] * 2}, "name missing"),
+        ({"versions": [{"tune": "none.tune"}]}, "No such file"),
+        ({"labels": {"X": "B"}}, "unknown X"),
+        ({"labels": [[0, 1, "x"]]}, "labels: must be"),
     ],
 )
-def test_mistakes_in_the_json(change: dict, message: str, tmp_path: Path) -> None:
-    spec = {"name": "X", "lanes": ["A"], "versions": [{"events": [[[0, 1, 2]]]}]}
-    make_page.make(spec, tmp_path)
+def test_mistakes_in_the_json(change: dict, message: str) -> None:
+    spec = {"name": "X", "seconds": 2, "versions": [{"tune": WALTZ.name}]}
+    with pytest.raises((ValueError, OSError), match=message):
+        make_page.make(spec | change, WALTZ.parent)
+
+
+SECTIONS = [(0.0, 2.0, "A"), (2.0, 3.0, "B")]
+
+
+def test_highlights() -> None:
+    given = [
+        {"section": "B", "text": "new", "kind": "good"},
+        {"from": 0.5, "to": 2, "voice": 2, "text": "listen"},
+    ]
+    assert make_page.highlighted(given, SECTIONS, 5) == [
+        {"from": 0.5, "to": 2, "text": "listen", "voice": 2, "kind": "attention"},
+        {"from": 2, "to": 5, "text": "new", "voice": None, "kind": "good"},
+    ]
+    assert make_page.highlighted([], SECTIONS, 5) == []
+    template = make_page.TEMPLATE.read_text()
+    assert all(f".mark.{kind} " in template for kind in make_page.KINDS[1:])
+
+
+def test_highlights_must_be_a_list() -> None:
+    with pytest.raises(ValueError, match="list of objects"):
+        make_page.highlighted({"section": "B", "text": "x"}, SECTIONS, 5)
+
+
+@pytest.mark.parametrize(
+    ("given", "message"),
+    [
+        ({"section": "B", "text": "x", "kind": "red"}, "unknown kind red; known: attention"),
+        ({"section": "C", "text": "x"}, "unknown section; known: A, B"),
+        ({"section": "B", "from": 1, "text": "x"}, "unknown from"),
+        ({"from": 1, "text": "x"}, "to missing"),
+        ({"section": "B"}, "text missing"),
+        ({"section": "B", "text": " "}, "must be words"),
+        ({"from": 4, "to": 6, "text": "x"}, "not in the 5.0 s"),
+        ({"from": "1", "to": 2, "text": "x"}, "are seconds"),
+        ({"section": "B", "text": "x", "voice": 4}, "1, 2 or 3"),
+        ("x", "list of objects"),
+        ({"from": 1, "to": 3, "text": "x"}, "'x' and 'y' overlap"),
+    ],
+)
+def test_mistakes_in_highlights(given: object, message: str) -> None:
+    also = [{"section": "B", "text": "y"}] if "overlap" in message else []
     with pytest.raises(ValueError, match=message):
-        make_page.make(spec | change, tmp_path)
+        make_page.highlighted([given, *also], SECTIONS, 5)
 
 
 def test_labels_of_a_tune() -> None:
@@ -133,18 +158,20 @@ def test_labels_of_a_tune() -> None:
     assert make_page.named(None, sections) == sections
     assert make_page.named(None, sections[:1]) == []
     assert make_page.named({"B": "2: soft"}, sections)[1] == (2.0, 3.0, "2: soft")
-    assert make_page.named([[0, 1, "x"]], sections) == [[0, 1, "x"]]
     with pytest.raises(ValueError, match="unknown C"):
         make_page.named({"C": "x"}, sections)
 
 
 def test_readme_names_every_field() -> None:
     text = (make_page.TEMPLATE.parent / "README.md").read_text()
-    fields = make_page.FIELDS | make_page.LOOK | {"tune", "events", "audio", "parts"}
-    assert [field for field in sorted(fields) if f"| `{field}` |" not in text] == []
+    fields = make_page.FIELDS | make_page.HIGHLIGHT | {"tune"}
+    assert [
+        field for field in sorted(fields) if not re.search(rf"(?m)^\\| [^|]*`{field}`", text)
+    ] == []
+    assert all(f"`{kind}`" in text for kind in make_page.KINDS)
     for block in re.findall(r"(?s)```json\n(.*?)```", text):
         spec = json.loads(block)
-        assert spec.keys() <= make_page.FIELDS | make_page.LOOK
+        assert spec.keys() <= make_page.FIELDS
 
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
@@ -163,15 +190,3 @@ def test_page_of_two_tunes() -> None:
     assert data["labels"] == []  # one section needs no name
     lengths = {len(text) for v in data["versions"] for text in v["levels"]}
     assert lengths <= {40, 41}  # 20 a second, and perhaps a rest
-
-
-@needs_ffmpeg
-def test_page_with_sound_files(tmp_path: Path) -> None:
-    tone = np.sin(np.arange(make_page.sound.RATE) * 0.1) / 2
-    for name in ("all", "a", "b"):
-        make_page.sound.write_wav(tmp_path / f"{name}.wav", tone)
-    version = {"events": [[[0, 1, 1]], []], "audio": "all.wav", "parts": ["a.wav", "b.wav"]}
-    spec = {"name": "Talk", "lanes": ["Anna", "Ben"], "versions": [version]}
-    ((v),) = data_of(make_page.make(spec, tmp_path))["versions"]
-    assert (v["audio"], v["parts"], v["seconds"]) == ("audio0", ["audio0-0", "audio0-1"], 1)
-    assert [len(text) for text in v["levels"]] == [20, 20]

@@ -163,17 +163,6 @@ def check(what: str, given: dict[str, Any], known: set[str], needed: set[str]) -
         raise ValueError(f"{what}: {', '.join(missing)} missing")
 
 
-def decode(path: Path) -> np.ndarray:
-    """Any sound file that ffmpeg reads, as mono samples."""
-    if not path.exists():
-        raise ValueError(f"{path}: no such file")
-    with tempfile.TemporaryDirectory() as d:
-        wav = Path(d, "x.wav")
-        command = ["ffmpeg", "-v", "error", "-i", path, "-ac", "1", "-ar", str(sound.RATE), wav]
-        subprocess.run(command, check=True)
-        return sound.read_wav(wav)
-
-
 def balance(tracks: list[np.ndarray]) -> list[np.ndarray]:
     """The same gain for all tracks, so that the first is equally loud in every version."""
     loud = float(np.sqrt(np.mean(tracks[0] ** 2)))
@@ -181,42 +170,57 @@ def balance(tracks: list[np.ndarray]) -> list[np.ndarray]:
     return [x * min(0.13 / loud, 0.95 / peak) for x in tracks] if loud > 0 else tracks
 
 
-def is_event(event: Any) -> bool:
-    if not isinstance(event, list) or len(event) not in (3, 4):
-        return False
-    start, length, value, *name = event
-    numbers = [start, length] if value is None else [start, length, value]
-    return (
-        all(isinstance(n, int | float) for n in numbers)
-        and length >= 0
-        and all(isinstance(n, str) for n in name)
-    )
-
-
-def events_of(given: Any, folder: Path, lanes: int) -> list[list[list[Any]]]:
-    if isinstance(given, str):
-        given = json.loads((folder / given).read_text())
-    if not isinstance(given, list) or len(given) != lanes:
-        raise ValueError(f"events: must have one list for each of the {lanes} lanes")
-    for lane in given:
-        for event in lane if isinstance(lane, list) else [lane]:
-            if not is_event(event):
-                raise ValueError(f'events: {event} is not [start, length, value] or [..., "name"]')
-    return [sorted(lane, key=lambda event: event[0]) for lane in given]
-
-
-FIELDS = {"name", "versions", "lanes", "labels", "bars", "seconds"}
-LOOK = {"unit", "oneScale", "clockFrom", "same", "scale", "skip"}  # used by the page as they are
+FIELDS = {"name", "versions", "labels", "highlights", "seconds"}
+HIGHLIGHT = {"section", "from", "to", "voice", "text", "kind"}
+KINDS = ("attention", "problem", "good")
 
 
 def named(labels: Any, sections: list[tuple[float, float, str]]) -> list[Any]:
-    """The labels of a tune: its sections, some of them renamed, or a list from the JSON file."""
+    """The sections, some of them renamed."""
     if labels is None:
         return sections if len(sections) > 1 else []
-    if isinstance(labels, dict):
-        check("labels", labels, {name for _, _, name in sections}, set())
-        return [(start, length, labels.get(name, name)) for start, length, name in sections]
-    return labels
+    if not isinstance(labels, dict):
+        raise ValueError('labels: must be {"section": "text"}')
+    check("labels", labels, {name for _, _, name in sections}, set())
+    return [(start, length, labels.get(name, name)) for start, length, name in sections]
+
+
+def highlighted(
+    given: Any, sections: list[tuple[float, float, str]], seconds: float
+) -> list[dict[str, Any]]:
+    """The highlights with their times, first to last."""
+    places = {name: (start, start + length) for start, length, name in sections}
+    out: list[dict[str, Any]] = []
+    if not isinstance(given, list):
+        raise ValueError("highlights: must be a list of objects")
+    for i, item in enumerate(given, 1):
+        what = f"highlight {i}"
+        if not isinstance(item, dict):
+            raise ValueError("highlights: must be a list of objects")
+        where = {"section"} if "section" in item else {"from", "to"}
+        check(what, item, HIGHLIGHT - ({"section", "from", "to"} - where), where | {"text"})
+        if "section" in item and item["section"] not in places:
+            raise ValueError(f"{what}: unknown section; known: {', '.join(places) or 'none'}")
+        start, end = places[item["section"]] if "section" in item else (item["from"], item["to"])
+        if not all(isinstance(t, int | float) for t in (start, end)):
+            raise ValueError(f"{what}: from and to are seconds")
+        if not 0 <= start < end <= seconds + 0.05:
+            raise ValueError(f"{what}: {start} to {end} is not in the {seconds:.1f} s of the page")
+        if not isinstance(item["text"], str) or not item["text"].strip():
+            raise ValueError(f"{what}: text must be words")
+        if (voice := item.get("voice")) not in (None, 1, 2, 3):
+            raise ValueError(f"{what}: voice must be 1, 2 or 3")
+        if (kind := item.get("kind", KINDS[0])) not in KINDS:
+            raise ValueError(f"{what}: unknown kind {kind}; known: {', '.join(KINDS)}")
+        out.append(
+            {"from": round(start, 3), "to": round(min(end, seconds), 3), "text": item["text"]}
+            | {"voice": voice, "kind": kind}
+        )
+    out.sort(key=lambda item: item["from"])
+    for a, b in zip(out, out[1:], strict=False):
+        if b["from"] < a["to"] - 0.005:  # the times are rounded
+            raise ValueError(f"highlights: {a['text']!r} and {b['text']!r} overlap")
+    return out
 
 
 def from_tunes(spec: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[Any]]:
@@ -224,60 +228,31 @@ def from_tunes(spec: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list
     sources = [Source(folder / v["tune"], spec.get("seconds")) for v in spec["versions"]]
     if len(sources) == 2:
         align(*sources)
+    sections = sources[-1].labels or sources[0].labels
+    seconds = max(source.seconds for source in sources)
     data = {
-        "lanes": spec.get("lanes", ["Voice 1", "Voice 2", "Voice 3"]),
-        "bars": spec.get("bars", sources[-1].bars or sources[0].bars),
-        "labels": named(spec.get("labels"), sources[-1].labels or sources[0].labels),
+        "name": spec["name"],
+        "bars": sources[-1].bars or sources[0].bars,
+        "labels": named(spec.get("labels"), sections),
+        "highlights": highlighted(spec.get("highlights", []), sections, seconds),
         "versions": [
             {"seconds": s.seconds, "events": [s.events(voice) for voice in range(3)]}
             for s in sources
         ],
     }
-    if len(data["lanes"]) != 3:
-        raise ValueError("lanes: a tune has 3")
     return data, [s.sounds() for s in sources]
-
-
-def from_files(spec: dict[str, Any], folder: Path) -> tuple[dict[str, Any], list[Any]]:
-    """The same for data that is not a tune."""
-    lanes, versions, tracks = spec["lanes"], [], []
-    if not 1 <= len(lanes) <= 6:
-        raise ValueError("lanes: give 1 to 6")
-    if isinstance(spec.get("labels"), dict):
-        raise ValueError("labels: only a tune has sections; give a list of [start, length, text]")
-    for i, version in enumerate(spec["versions"]):
-        events, parts = events_of(version["events"], folder, len(lanes)), version.get("parts", [])
-        if parts and ("audio" not in version or len(parts) != len(lanes)):
-            raise ValueError(f"version {i + 1}: parts needs audio, and one file for each lane")
-        paths = [version["audio"], *parts] if "audio" in version else []
-        track = balance([decode(folder / path) for path in paths]) if paths else []
-        end = max((e[0] + e[1] for lane in events for e in lane), default=0)
-        seconds = spec.get("seconds", max(end, len(track[0]) / sound.RATE if track else 0))
-        if seconds <= 0:
-            raise ValueError(f"version {i + 1}: no events, no sound and no seconds")
-        versions.append({"seconds": seconds, "events": events})
-        tracks.append([x[: int(seconds * sound.RATE)] for x in track])
-    if len({len(track) for track in tracks}) > 1:
-        raise ValueError("versions: both need the same kinds of sound files, or none")
-    rest = {"bars": spec.get("bars", []), "labels": spec.get("labels", [])}
-    return {"lanes": lanes, "versions": versions, **rest}, tracks
 
 
 def make(spec: dict[str, Any], folder: Path) -> str:
     """The page that `spec` describes; paths in it are relative to `folder`."""
-    check("page", spec, FIELDS | LOOK, {"name", "versions"})
+    check("page", spec, FIELDS, {"name", "versions"})
     given = spec["versions"]
     if len(given) not in (1, 2):
         raise ValueError("versions: give one or two")
-    tunes = any("tune" in version for version in given)
-    for i, version in enumerate(given):
-        needed = {"tune" if tunes else "events"} | ({"name"} if len(given) == 2 else set())
-        known = {"name", "tune"} if tunes else {"name", "events", "audio", "parts"}
-        check(f"version {i + 1}", version, known, needed)
-    if not tunes:
-        check("page", spec, FIELDS | LOOK, {"lanes"})
-    data, tracks = (from_tunes if tunes else from_files)(spec, folder)
-    data |= {"name": spec["name"], **{key: spec[key] for key in LOOK & spec.keys()}}
+    for i, version in enumerate(given, 1):
+        needed = {"tune", "name"} if len(given) == 2 else {"tune"}
+        check(f"version {i}", version, {"name", "tune"}, needed)
+    data, tracks = from_tunes(spec, folder)
     data["labels"] = [[round(a, 3), round(n, 3), text] for a, n, text in data["labels"]]
     lengths = [version["seconds"] for version in data["versions"]]
     whole = 72 if max(lengths) > 80 else 128
@@ -286,16 +261,14 @@ def make(spec: dict[str, Any], folder: Path) -> str:
     for i, (version, track) in enumerate(zip(data["versions"], tracks, strict=True)):
         version["name"] = given[i].get("name", spec["name"])
         version["seconds"] = round(version["seconds"], 2)
-        ids = [f"audio{i}", *(f"audio{i}-{n}" for n in range(len(track) - 1))]
-        if track:
-            version["audio"] = ids[0]
-        if len(track) > 1:
-            version["parts"] = ids[1:]
-        rates = [whole] + [alone] * len(track)
-        sounds |= {id: mp3(x, rate) for id, x, rate in zip(ids, track, rates, strict=False)}
-    if len(tracks[0]) > 1:
-        for version, meters in zip(data["versions"], levels([t[1:] for t in tracks]), strict=True):
-            version["levels"] = meters
+        version["audio"], *version["parts"] = ids = [
+            f"audio{i}",
+            *(f"audio{i}-{n}" for n in range(3)),
+        ]
+        rates = [whole] + [alone] * 3
+        sounds |= {id: mp3(x, rate) for id, x, rate in zip(ids, track, rates, strict=True)}
+    for version, meters in zip(data["versions"], levels([t[1:] for t in tracks]), strict=True):
+        version["levels"] = meters
     page = fill(data, sounds)
     if len(page) > MAX_BYTES:
         raise ValueError(f"the page has {len(page) / 1e6:.1f} MB, more than 10: set seconds")

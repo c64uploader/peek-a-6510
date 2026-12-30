@@ -44,6 +44,14 @@
   /* A section name stays in sight while its section does */
   .label { position: absolute; top: 22px; height: 20px; border-left: 1px solid var(--bd-border); font-size: 11px; line-height: 18px; color: var(--bd-text-muted); pointer-events: none; white-space: nowrap; }
   .label span { position: sticky; left: 7px; display: inline-block; max-width: calc(100% - 12px); overflow: hidden; text-overflow: ellipsis; margin-left: 6px; }
+  /* What the agent points out: a strip in the color of its kind, and a tint over its voices */
+  .mark { position: absolute; --kind: var(--bd-warning); pointer-events: none; }
+  .mark.problem { --kind: var(--bd-error); }
+  .mark.good { --kind: var(--bd-success); }
+  .mark.words { height: 18px; font-size: 11px; font-weight: 600; line-height: 18px; white-space: nowrap; }
+  .mark.words span { position: sticky; left: 4px; display: inline-block; max-width: 100%; padding: 0 7px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; background: var(--kind); color: var(--bd-canvas); }
+  .mark.area { background: color-mix(in srgb, var(--kind) 13%, transparent); border: solid var(--kind); border-width: 0 1px; }
+  #strip .mark { bottom: 0; height: 4px; min-width: 3px; background: var(--kind); }
   .line { position: absolute; left: 0; top: 0; width: 1px; height: 100%; background: var(--bd-text); pointer-events: none; will-change: transform; }
 
   .place { position: absolute; background: color-mix(in srgb, var(--bd-accent) 10%, transparent); border-top: 2px solid color-mix(in srgb, var(--bd-accent) 55%, transparent); pointer-events: none; }
@@ -82,26 +90,26 @@
 </div>
 <div id="stage">
   <div id="view"><div id="roll">
-    <div id="tiles"></div><div id="other"></div><div id="ruler"></div><div id="labels"></div><div id="places"></div><div id="head" class="line"></div>
+    <div id="tiles"></div><div id="other"></div><div id="ruler"></div><div id="labels"></div><div id="marks"></div><div id="places"></div><div id="head" class="line"></div>
   </div></div>
   <div id="names"></div><button id="follow"></button>
 </div>
-<div id="strip"><canvas id="map"></canvas><div id="window"></div><div id="pins"></div><div id="head2" class="line"></div></div>
+<div id="strip"><canvas id="map"></canvas><div id="window"></div><div id="marks2"></div><div id="pins"></div><div id="head2" class="line"></div></div>
 <div id="notes"></div>
 
 <script>
 const $ = (id) => document.getElementById(id);
-const DATA = JSON.parse($("data").textContent), { lanes, versions } = DATA;
-const PPS = DATA.scale ?? 90, SKIP = DATA.skip ?? 2;
-const TWO = versions.length === 2, SOUND = versions.every((v) => v.audio), LENGTH = Math.max(...versions.map((v) => v.seconds));
-const RULER = 22, HEAD = RULER + (DATA.labels?.length ? 20 : 0), TOP = HEAD + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
+const DATA = JSON.parse($("data").textContent), { versions, labels, highlights } = DATA, lanes = ["Voice 1", "Voice 2", "Voice 3"];
+const PPS = 90, SKIP = 2; // pixels in a second; seconds of a skip
+const TWO = versions.length === 2, LENGTH = Math.max(...versions.map((v) => v.seconds));
+const RULER = 22, MARKS = RULER + (labels.length ? 20 : 0), HEAD = MARKS + (highlights.length ? 22 : 0), TOP = HEAD + 4, LANE = 96, H = TOP + lanes.length * LANE, TILE = 900;
 
 let ver = 0, peek = null, compare = false, marks = [], draft = null, chosen = null, colors; // `peek`: the version looked at for a moment
 let now = 0, playing = false, part = null, ctx, sound, apart, own = [], nodes = [], startedAt = 0, timer, turn = 0;
 let left = 0, wide = 0, stick = true, parted = false, held = null, drag = null, tap = null; // `stick`: the view follows the sound; `parted`: the user turned that off with the button; `held`: both, from before a mark was chosen
 
 const two = (n) => String(n).padStart(2, "0");
-const clock = (at) => { const t = at + (DATA.clockFrom ?? 0); return (LENGTH + (DATA.clockFrom ?? 0) >= 3600 ? `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}` : Math.floor(t / 60)) + `:${two(Math.floor(t % 60))}`; };
+const clock = (t) => `${Math.floor(t / 60)}:${two(Math.floor(t % 60))}`;
 const where = () => (playing ? Math.max(0, ctx.currentTime - startedAt) : now);
 
 // ---- Icons and buttons
@@ -125,7 +133,7 @@ const face = (n) => dress($("play"), n, n === "pause" ? "Pause (space)" : "Play 
 const bytes = (id) => Uint8Array.from(atob($(id).textContent.trim()), (c) => c.charCodeAt(0)).buffer;
 function silence() { for (const { node } of nodes) { node.stop(); node.disconnect(); } nodes = []; }
 // As in trackers there is one state: a lane is muted or not. Solo mutes all others, and once more brings all back
-const muted = new Set(), split = () => muted.size > 0, audible = (l) => !muted.has(l), alone = (l) => audible(l) && lanes.length > 1 && muted.size === lanes.length - 1;
+const muted = new Set(), split = () => muted.size > 0, audible = (l) => !muted.has(l), alone = (l) => audible(l) && muted.size === lanes.length - 1;
 function mute(l) { if (!muted.delete(l)) muted.add(l); sift(); }
 function solo(l) { const all = alone(l); muted.clear(); if (!all) lanes.forEach((_, i) => i !== l && muted.add(i)); sift(); }
 const gainOf = (x) => +(x.ver === (peek ?? ver) && (split() && own.length ? x.lane !== null && audible(x.lane) : x.lane === null));
@@ -142,7 +150,6 @@ async function sift() { // after M or S of a lane
   if (ctx) mix();
 }
 async function play(only = null) { // `only`: a mark, to play just that
-  if (!SOUND) return;
   ctx ??= new AudioContext(); const mine = ++turn; face("wait"); await ctx.resume();
   sound ??= Promise.all(versions.map((v, n) => read(v.audio, n)));
   const list = await sound; if (split()) await readParts(); if (mine !== turn) return;
@@ -170,11 +177,10 @@ function follow() {
 // ---- Lanes: name, mute, solo and level
 const bars = [], loud = lanes.map(() => 0);
 function heads() {
-  const parts = SOUND && versions.every((v) => v.parts), levels = SOUND && versions.every((v) => v.levels);
   if (!$("names").children.length) $("names").append(...lanes.map((name, l) => {
     const d = document.createElement("div"), s = document.createElement("div"), t = document.createElement("div"); d.style.cssText = `top:${TOP + l * LANE + 1}px;height:${LANE - 1}px`; s.className = "head"; t.className = "title"; t.title = t.textContent = name; s.append(t); d.append(s);
-    if (parts) for (const [letter, word, act] of [["M", "Mute", mute], ["S", "Solo", solo]]) { const b = document.createElement("button"); b.textContent = letter; b.title = `${word} ${name}`; b.setAttribute("aria-label", b.title); b.onclick = () => act(l); s.append(b); }
-    if (levels) { const m = document.createElement("div"), i = document.createElement("i"); m.className = "meter"; m.append(i); s.append(m); bars.push(i); }
+    for (const [letter, word, act] of [["M", "Mute", mute], ["S", "Solo", solo]]) { const b = document.createElement("button"); b.textContent = letter; b.title = `${word} ${name}`; b.setAttribute("aria-label", b.title); b.onclick = () => act(l); s.append(b); }
+    const m = document.createElement("div"), i = document.createElement("i"); m.className = "meter"; m.append(i); s.append(m); bars.push(i);
     return d;
   }));
   [...$("names").children].forEach((d, l) => { d.className = audible(l) ? "lane" : "lane off"; d.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", i ? alone(l) : muted.has(l))); });
@@ -186,36 +192,36 @@ function meters(t) { // up at once, down in about half a second
   });
 }
 
-// ---- Comparison. An event becomes [start, length, value, name, differs]. One with a name is the same or not as a whole;
-// others are cut into parts that are the same in the other version and parts that are not
+// ---- Comparison. A note, [start, length, pitch], is cut into parts that are the same in the other version and parts
+// that are not, and gets a fourth value: if it differs
 function differences(mine, others) {
-  const { value: near = 0.5, time: slack = 0.02 } = DATA.same ?? {}, longest = others.reduce((most, e) => Math.max(most, e[1]), 0), out = [];
+  const near = 0.5, slack = 0.02, longest = others.reduce((most, e) => Math.max(most, e[1]), 0), out = [];
   const alike = (v, w) => (v === null || w === null ? v === w : Math.abs(v - w) <= near);
-  for (const [start, length, value, name] of mine) {
-    if (name || length <= slack) { out.push([start, length, value, name, !others.some(([s, l, v, n]) => n === name && alike(v, value) && Math.abs(s - start) <= slack && Math.abs(s + l - start - length) <= slack) && (Boolean(name) || !others.some(([s, l, v, n]) => !n && alike(v, value) && s <= start + length + slack && s + l >= start - slack))]); continue; }
+  for (const [start, length, value] of mine) {
+    if (length <= slack) { out.push([start, length, value, !others.some(([s, l, v]) => alike(v, value) && s <= start + length + slack && s + l >= start - slack)]); continue; }
     let parts = [[start, start + length]], i = 0, j = others.length;
     while (i < j) { const m = (i + j) >> 1; if (others[m][0] < start - longest - slack) i = m + 1; else j = m; }
     for (; i < others.length && others[i][0] <= start + length + slack; i++) {
-      const [s, l, v, n] = others[i]; if (n || !alike(v, value)) continue;
+      const [s, l, v] = others[i]; if (!alike(v, value)) continue;
       parts = parts.flatMap(([a, b]) => [[a, Math.min(b, s - slack)], [Math.max(a, s + l + slack), b]].filter(([x, y]) => y - x > 1e-6));
     }
     const whole = parts.length === 1 && parts[0][1] - parts[0][0] > length - 1e-6; if (!whole) parts = parts.filter(([a, b]) => b - a > 4 * slack); // a slightly longer end is no difference
-    let at = start; for (const [a, b] of parts) { if (a > at) out.push([at, a - at, value, name, false]); out.push([a, b - a, value, name, true]); at = b; }
-    if (start + length - at > 1e-6) out.push([at, start + length - at, value, name, false]);
+    let at = start; for (const [a, b] of parts) { if (a > at) out.push([at, a - at, value, false]); out.push([a, b - a, value, true]); at = b; }
+    if (start + length - at > 1e-6) out.push([at, start + length - at, value, false]);
   }
   return out;
 }
 const events = versions.map((v, n) => lanes.map((_, l) => (TWO ? differences(v.events[l], versions[1 - n].events[l]) : v.events[l])));
 const range = lanes.map((_, l) => { // heights in each lane; of many, without the few most extreme
-  const all = versions.flatMap((v) => (DATA.oneScale ? v.events.flat() : v.events[l]).map((e) => e[2])).filter((x) => x !== null).sort((a, b) => a - b); if (!all.length) return [0, 1];
+  const all = versions.flatMap((v) => v.events[l].map((e) => e[2])).filter((x) => x !== null).sort((a, b) => a - b); if (!all.length) return [0, 1];
   const off = all.length > 200 ? 0.01 : 0, lo = all[Math.floor(all.length * off)], hi = all[Math.ceil((all.length - 1) * (1 - off))], pad = (hi - lo) * 0.05 || 1; return [lo - pad, hi + pad];
 });
 
 // ---- Drawing: pictures of 900 pixels, drawn once when they come near; scrolling only moves them
 function paint() {
   const s = getComputedStyle(document.body), c = (n) => s.getPropertyValue(`--bd-${n}`).trim();
-  colors = { lane: ["category-1", "category-2", "category-4", "category-3"].map(c), version: [c("category-2"), c("category-1")], text: c("text-muted"), line: c("border"), ink: c("text"), paper: c("canvas") };
-  bars.forEach((bar, l) => { bar.style.background = colors.lane[l % 4]; });
+  colors = { lane: ["category-1", "category-2", "category-4"].map(c), version: [c("category-2"), c("category-1")], text: c("text-muted"), line: c("border") };
+  bars.forEach((bar, l) => { bar.style.background = colors.lane[l]; });
 }
 function pen(c, w = c.clientWidth, h = c.clientHeight) { const r = devicePixelRatio || 1; c.width = w * r; c.height = h * r; const g = c.getContext("2d"); g.scale(r, r); return [g, w, h]; }
 const layers = [{ id: "tiles", drawn: new Map() }, { id: "other", drawn: new Map() }];
@@ -234,33 +240,31 @@ function tiles(fresh) {
 function tile(c, from, n) {
   const [g, w] = pen(c, TILE, H), to = from + TILE / PPS, x = (t) => (t - from) * PPS;
   g.fillStyle = colors.line; g.globalAlpha = 0.45;
-  for (const b of DATA.bars ?? []) if (b >= from && b < to) lanes.forEach((_, l) => g.fillRect(x(b), TOP + l * LANE + 21, 1, LANE - 21));
+  for (const b of DATA.bars) if (b >= from && b < to) lanes.forEach((_, l) => g.fillRect(x(b), TOP + l * LANE + 21, 1, LANE - 21));
   for (let l = 0; l < lanes.length; l++) g.fillRect(0, l ? TOP + l * LANE : HEAD, w, 1);
-  const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 300, 600, 1800, 3600, 7200, 21600], small = steps.find((s) => s * PPS >= 40) ?? 86400, big = Math.max(1, steps.find((s) => s * PPS >= 200) ?? 86400);
+  const small = 0.5, big = 5; // seconds between lines, and between times
   g.font = "10px sans-serif"; g.textBaseline = "top"; g.fillStyle = colors.text;
   for (let k = Math.ceil(from / small - 1e-6); k * small < Math.min(to, LENGTH); k++) { const main = Math.abs((k * small) / big - Math.round((k * small) / big)) < 1e-6, top = main ? 8 : 16; g.globalAlpha = main ? 0.8 : 0.4; g.fillRect(x(k * small), top, 1, RULER - top); if (main) { g.globalAlpha = 1; g.fillText(clock(k * small + 1e-6), x(k * small) + 4, 6); } }
-  const event = (l, [start, length, value, name], high, color, alpha, shift = 0) => {
-    const [lo, hi] = range[l], h = name ? 16 : value === null ? Math.min(high, 4) : high, room = name ? 44 : 42, wide = Math.max(1.5, length * PPS - 0.5);
-    const y = TOP + l * LANE + (name && compare ? 22 + (LANE - 22) * (0.5 + shift / 4) : value === null && !name ? LANE - 9 : (name ? 32 : 27) + (1 - (value === null ? 0 : (Math.min(Math.max(value, lo), hi) - lo) / (hi - lo))) * Math.max(0, LANE - room));
-    g.fillStyle = color ?? (value === null && !name ? colors.text : colors.lane[l % 4]); g.globalAlpha = color || value !== null || name ? alpha : 0.4;
-    g.beginPath(); g.roundRect(x(start), y - h / 2, wide, h, Math.min(h / 2, name ? 4 : 2)); g.fill();
-    if (name && wide > 24) { g.save(); g.clip(); g.globalAlpha = 1; g.font = "500 11px sans-serif"; g.textBaseline = "middle"; g.fillStyle = alpha < 0.5 ? colors.ink : colors.paper; g.fillText(name, Math.max(x(start), 0) + 6, y + 0.5); g.restore(); }
+  const event = (l, [start, length, value], high, color, alpha) => {
+    const [lo, hi] = range[l], h = value === null ? Math.min(high, 4) : high;
+    const y = TOP + l * LANE + (value === null ? LANE - 9 : 27 + (1 - (Math.min(Math.max(value, lo), hi) - lo) / (hi - lo)) * (LANE - 42));
+    g.fillStyle = color ?? (value === null ? colors.text : colors.lane[l]); g.globalAlpha = color || value !== null ? alpha : 0.4;
+    g.beginPath(); g.roundRect(x(start), y - h / 2, Math.max(1.5, length * PPS - 0.5), h, Math.min(h / 2, 2)); g.fill();
   };
   const each = (list, act) => { for (const e of list) { if (e[0] >= to) break; if (e[0] + Math.max(e[1], 4 / PPS) > from) act(e); } };
   for (let l = 0; l < lanes.length; l++) {
     if (!compare) { each(events[n][l], (e) => event(l, e, 5, null, 1)); continue; }
-    const up = (v) => (v ? 1 : -1); // with names, the first version has the upper row, the second the lower, and what is the same is between
-    each(events[n][l], (e) => e[4] || event(l, e, 5, colors.text, 0.35));
-    each(events[1 - n][l], (e) => e[4] && event(l, e, 3, colors.version[1 - n], 0.75, up(1 - n)));
-    each(events[n][l], (e) => e[4] && event(l, e, 5, colors.version[n], 1, up(n)));
+    each(events[n][l], (e) => e[3] || event(l, e, 5, colors.text, 0.35));
+    each(events[1 - n][l], (e) => e[3] && event(l, e, 3, colors.version[1 - n], 0.75));
+    each(events[n][l], (e) => e[3] && event(l, e, 5, colors.version[n], 1));
   }
 }
 function strip() { // the whole length, small; with Compare on, the places that differ
   const [g, w, h] = pen($("map")), x = (t) => (t / LENGTH) * w, row = (h - 8) / lanes.length;
-  const put = (n, l, e, color, alpha) => { const [lo, hi] = range[l], up = e[2] === null ? 0 : Math.min(1, Math.max(0, (e[2] - lo) / (hi - lo))); g.fillStyle = color; g.globalAlpha = alpha; g.fillRect(x(e[0]), 3 + l * row + (1 - up) * (row - 2), Math.max(1, x(e[1])), 1.5); };
+  const put = (l, e, color, alpha) => { const [lo, hi] = range[l], up = e[2] === null ? 0 : Math.min(1, Math.max(0, (e[2] - lo) / (hi - lo))); g.fillStyle = color; g.globalAlpha = alpha; g.fillRect(x(e[0]), 3 + l * row + (1 - up) * (row - 2), Math.max(1, x(e[1])), 1.5); };
   for (let l = 0; l < lanes.length; l++) {
-    for (const e of events[ver][l]) put(ver, l, e, compare && e[4] ? colors.version[ver] : colors.text, compare && e[4] ? 1 : 0.5);
-    if (compare) for (const e of events[1 - ver][l]) if (e[4]) put(1 - ver, l, e, colors.version[1 - ver], 1);
+    for (const e of events[ver][l]) put(l, e, compare && e[3] ? colors.version[ver] : colors.text, compare && e[3] ? 1 : 0.5);
+    if (compare) for (const e of events[1 - ver][l]) if (e[3]) put(l, e, colors.version[1 - ver], 1);
   }
 }
 function scrolled() { left = $("view").scrollLeft; const w = $("window").style; w.left = `${(left / PPS / LENGTH) * 100}%`; w.width = `${(wide / PPS / LENGTH) * 100}%`; tiles(); }
@@ -286,7 +290,7 @@ $("versions").onpointerout = (e) => { if (!e.relatedTarget?.closest?.("#versions
 $("compare").onclick = () => { compare = !compare; choices(); draw(); };
 
 // ---- Marks and comments
-const laneWords = (m) => (m.from === m.to ? lanes[m.from] : m.to - m.from === lanes.length - 1 ? "all lanes" : `${lanes[m.from]} to ${lanes[m.to]}`);
+const laneWords = (m) => (m.from === m.to ? lanes[m.from] : m.to - m.from === lanes.length - 1 ? "all voices" : `${lanes[m.from]} to ${lanes[m.to]}`);
 const times = (m, f, dash) => { const a = f(m.a), b = f(m.b); return a === b ? a : a + dash + b; };
 const title = (m) => `${TWO ? versions[m.ver].name + " " : ""}${times(m, (t) => `${clock(t)}.${Math.floor((t % 1) * 10)}`, "-")} ${laneWords(m)}`;
 const said = (m) => Boolean(m.text);
@@ -323,13 +327,13 @@ function line(m) {
   // A press on another line shows its place, but does not disturb what is playing
   row.onpointerdown = (e) => { if (m !== chosen && !playing && !e.target.closest("button")) go(m.a); };
   row.onclick = (e) => { if (e.target.closest("button")) return; if (m !== chosen) choose(m); if (!m.words.contains(e.target)) type(m); };
-  row.append(iconButton("play", SOUND ? "Hear it" : "Go there", () => { choose(m); hear(m); }), m.when, m.lanes, m.words, iconButton("close", "Remove", () => { m.text = ""; marks = marks.filter((x) => x !== m); choose(chosen === m ? null : chosen); }));
+  row.append(iconButton("play", "Hear it", () => { choose(m); hear(m); }), m.when, m.lanes, m.words, iconButton("close", "Remove", () => { m.text = ""; marks = marks.filter((x) => x !== m); choose(chosen === m ? null : chosen); }));
 }
 function hear(m) { if (playing) stop(); now = m.a; attach(true); follow(); play(m); } // to its end, and back to its start
 const hint = document.createElement("span");
 function rows() {
   const list = $("notes"), all = draft ? [draft, ...marks] : marks, shown = all.map((m) => { if (!m.row) line(m); return m.row; });
-  if (!draft) { hint.className = "hint"; hint.textContent = "Drag over notes to select a part, or over the timeline to select all lanes."; shown.unshift(hint); }
+  if (!draft) { hint.className = "hint"; hint.textContent = "Drag over notes to select a part, or over the timeline to select all voices."; shown.unshift(hint); }
   for (const e of [...list.children]) if (!shown.includes(e)) e.remove();
   shown.forEach((e, i) => { if (list.children[i] !== e) list.insertBefore(e, list.children[i] ?? null); });
   for (const m of all) { m.row.className = m === chosen ? "note on" : "note"; m.when.textContent = times(m, clock, "–"); m.lanes.textContent = (TWO ? versions[m.ver].name + ", " : "") + laneWords(m); }
@@ -359,11 +363,7 @@ R.onpointerdown = (e) => {
   const t = second(e.clientX), l = laneAt(e.clientY);
   grab(e, { m: { ver, text: "", a: t, b: t, from: all ? 0 : l, to: all ? lanes.length - 1 : l }, fixed: t, startX: e.clientX, ...(all ? {} : { lane: l }) });
 };
-function under(e) { // its name, times and value as the tooltip
-  const t = second(e.clientX), l = laneAt(e.clientY), near = 3 / PPS, hits = versions[ver].events[l].filter(([s, n, , name]) => name && t >= s - near && t <= s + n + near).slice(0, 3);
-  const words = hits.map(([s, n, v, name]) => `${name}, ${clock(s)} to ${clock(s + n)}${v === null ? "" : `, ${Math.round(v * 100) / 100}${DATA.unit ? " " + DATA.unit : ""}`}`).join("\n"); if (R.title !== words) R.title = words;
-}
-R.onpointermove = (e) => { if (!drag) { under(e); return; } drag.x = e.clientX; drag.y = e.clientY; if (!drag.moved && Math.abs(e.clientX - drag.startX) < 5) return; if (!drag.moved) hold(); drag.moved = true; stretch(); };
+R.onpointermove = (e) => { if (!drag) return; drag.x = e.clientX; drag.y = e.clientY; if (!drag.moved && Math.abs(e.clientX - drag.startX) < 5) return; if (!drag.moved) hold(); drag.moved = true; stretch(); };
 R.onpointerup = (e) => { if (tap !== null) { press(second(tap), laneAt(e.clientY)); tap = null; } release(true); };
 // A press outside finishes the comment, like Enter. The lanes do it themselves, and the player's buttons leave it open
 document.onpointerdown = (e) => { if (chosen && !e.target.closest(".note, #stage, button")) choose(null); };
@@ -390,8 +390,14 @@ onclick = (e) => { if (e.detail) e.target.closest("button")?.blur(); };
 let resize; onresize = () => { clearTimeout(resize); resize = setTimeout(draw, 200); };
 
 $("ruler").style.height = `${HEAD}px`; $("length").textContent = ` / ${clock(LENGTH)}`; 
-$("labels").replaceChildren(...(DATA.labels ?? []).map(([start, length, text]) => { const d = document.createElement("div"), s = document.createElement("span"); d.className = "label"; d.style.cssText = `left:${start * PPS}px;width:${length * PPS}px`; s.textContent = text; d.append(s); return d; }));
- $("name").textContent = DATA.name; $("play").hidden = $("follow").hidden = !SOUND; dress($("follow"), "follow", "Follow the playback"); attach(true); $("compare").innerHTML = `${icon("layers")} Compare`;
+$("labels").replaceChildren(...labels.map(([start, length, text]) => { const d = document.createElement("div"), s = document.createElement("span"); d.className = "label"; d.style.cssText = `left:${start * PPS}px;width:${length * PPS}px`; s.textContent = text; d.append(s); return d; }));
+const mark = (kind, what, css, text) => { const d = document.createElement("div"); d.className = `mark ${what} ${kind}`; Object.assign(d.style, css); if (text) { const s = document.createElement("span"); s.textContent = text; d.append(s); } return d; };
+$("marks").replaceChildren(...highlights.flatMap(({ from, to, voice, text, kind }, i) => { // the text may be longer than its place, up to the next one
+  const until = Math.max(to, highlights[i + 1]?.from ?? LENGTH), left = `${from * PPS}px`, width = `${(to - from) * PPS}px`;
+  return [mark(kind, "area", { left, width, top: `${voice ? TOP + (voice - 1) * LANE : HEAD}px`, height: `${voice ? LANE : H - HEAD}px` }), mark(kind, "words", { left, width: `${(until - from) * PPS - 2}px`, top: `${MARKS + 2}px` }, text)];
+}));
+$("marks2").replaceChildren(...highlights.map(({ from, to, kind }) => mark(kind, "", { left: `${(from / LENGTH) * 100}%`, width: `${((to - from) / LENGTH) * 100}%` })));
+$("name").textContent = DATA.name; dress($("follow"), "follow", "Follow the playback"); attach(true); $("compare").innerHTML = `${icon("layers")} Compare`;
 dress($("back"), "back", `Back ${SKIP} seconds (left arrow)`); dress($("ahead"), "ahead", `Forward ${SKIP} seconds (right arrow)`); face("play");
 heads(); paint(); choices(); rows(); draw();
 </script>
