@@ -137,7 +137,7 @@ const muted = new Set(), split = () => muted.size > 0, audible = (l) => !muted.h
 function mute(l) { if (!muted.delete(l)) muted.add(l); sift(); }
 function solo(l) { const all = alone(l); muted.clear(); if (!all) lanes.forEach((_, i) => i !== l && muted.add(i)); sift(); }
 const gainOf = (x) => +(x.ver === (peek ?? ver) && (split() && own.length ? x.lane !== null && audible(x.lane) : x.lane === null));
-function mix(at = ctx.currentTime) { for (const x of nodes) x.gain.gain.setTargetAtTime(gainOf(x), at, 0.015); }
+function mix(at = ctx?.currentTime) { for (const x of nodes) x.gain.gain.setTargetAtTime(gainOf(x), at, 0.015); }
 const read = async (id, ver, lane = null) => ({ buffer: await ctx.decodeAudioData(bytes(id)), ver, lane });
 async function readParts() { own = await (apart ??= Promise.all(versions.flatMap((v, n) => v.parts.map((id, l) => read(id, n, l))))); }
 function run({ buffer, ver, lane }, at, from, quiet = false) {
@@ -147,7 +147,7 @@ function run({ buffer, ver, lane }, at, from, quiet = false) {
 async function sift() { // after M or S of a lane
   heads();
   if (split() && ctx && !own.length) { await readParts(); if (playing && !nodes.some((x) => x.lane !== null)) { const at = ctx.currentTime + 0.03; for (const x of own) run(x, at, at - startedAt, true); mix(at); return; } }
-  if (ctx) mix();
+  mix(); // before the first Play there is no sound yet, and nothing to do
 }
 async function play(only = null) { // `only`: a mark, to play just that
   ctx ??= new AudioContext(); const mine = ++turn; face("wait"); await ctx.resume();
