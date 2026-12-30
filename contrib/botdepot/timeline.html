@@ -128,7 +128,7 @@ Submitting a page again under the same id deletes the comments in the open one: 
   .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
   /* Comments are lines of text, and you type in the line itself: nothing moves when one is chosen */
   #notes { display: grid; grid-template-columns: max-content max-content fit-content(130px) minmax(0, 1fr) max-content; column-gap: 12px; }
-  #notes .hint { grid-column: 1 / -1; }
+  #notes .hint { grid-column: 1 / -1; min-height: 32px; margin: 0; align-content: center; }
   .note { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; margin: 0 -6px; padding: 4px 6px; border-radius: 6px; cursor: pointer; }
   .note.on { background: var(--bd-surface); }
   .note button { display: inline-flex; align-items: center; justify-content: center; width: 24px; min-height: 24px; padding: 0; border: 0; background: none; color: var(--bd-text-muted); }
@@ -137,7 +137,8 @@ Submitting a page again under the same id deletes the comments in the open one: 
   .when { font-variant-numeric: tabular-nums; }
   .when, .lanes { color: var(--bd-text-muted); }
   .words { align-self: stretch; align-content: center; overflow-wrap: anywhere; outline: none; cursor: text; }
-  .words:empty::before { content: "Your comment"; color: var(--bd-text-muted); opacity: 0.7; }
+  .words:empty::before { content: attr(data-hint); color: var(--bd-text-muted); opacity: 0.7; }
+  .words:empty:focus::before { content: "Your comment"; }
 </style>
 
 <h1 id="name"></h1>
@@ -162,9 +163,9 @@ const PPS = DATA.scale ?? 90, SKIP = DATA.skip ?? 2;
 const TWO = versions.length === 2, SOUND = versions.every((v) => v.audio), LENGTH = Math.max(...versions.map((v) => v.seconds));
 const RULER = 22, TOP = RULER + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
 
-let ver = 0, peek = null, compare = false, marks = [], chosen = null, colors; // `peek`: the version looked at for a moment
+let ver = 0, peek = null, compare = false, marks = [], draft = null, chosen = null, colors; // `peek`: the version looked at for a moment
 let now = 0, playing = false, part = null, ctx, sound, nodes = [], startedAt = 0, timer, turn = 0;
-let left = 0, wide = 0, stick = true, parted = false, drag = null, tap = null; // `stick`: the view follows the sound; `parted`: the user turned that off with the button
+let left = 0, wide = 0, stick = true, parted = false, held = null, drag = null, tap = null; // `stick`: the view follows the sound; `parted`: the user turned that off with the button; `held`: both, from before a mark was chosen
 
 const two = (n) => String(n).padStart(2, "0");
 const clock = (at) => { const t = at + (DATA.clockFrom ?? 0); return (LENGTH + (DATA.clockFrom ?? 0) >= 3600 ? `${Math.floor(t / 3600)}:${two(Math.floor(t / 60) % 60)}` : Math.floor(t / 60)) + `:${two(Math.floor(t % 60))}`; };
@@ -197,7 +198,7 @@ async function play(only = null) { // `only`: a mark, to play just that
   const list = await sound; if (mine !== turn) return;
   part = only;
   if (now > LENGTH - 0.3) now = 0;
-  const at = ctx.currentTime + 0.03; attach(true);
+  const at = ctx.currentTime + 0.03; if (!chosen || only) attach(true);
   nodes = list.map((buffer, n) => {
     const node = ctx.createBufferSource(), gain = ctx.createGain(); node.buffer = buffer; gain.gain.value = +(n === (peek ?? ver));
     node.connect(gain).connect(ctx.destination); node.start(at, Math.min(now, buffer.duration)); return { node, gain };
@@ -207,6 +208,8 @@ async function play(only = null) { // `only`: a mark, to play just that
 function stop() { turn++; now = Math.min(where(), LENGTH); playing = false; part = null; clearInterval(timer); silence(); face("play"); follow(); }
 function go(t) { const on = playing; if (on) stop(); now = Math.min(Math.max(0, t), LENGTH); attach(true); follow(); if (on) play(); }
 function attach(on, byHand = false) { stick = on; parted = byHand && !on; $("follow").setAttribute("aria-pressed", on); }
+function hold() { held ??= { stick, parted }; attach(false, true); } // while a part is chosen, the view stays; then it goes on as before
+function unhold() { if (!held) return; const h = held, x = where() * PPS; held = null; attach(stick || h.stick || (!h.parted && x >= left && x <= left + wide), h.parted); }
 function follow() {
   let t = where();
   if (playing && t >= LENGTH) { stop(); now = t = 0; attach(true); } else if (playing && part && t >= part.b + 0.2) { const { a } = part; stop(); now = t = a; }
@@ -320,8 +323,8 @@ const times = (m, f, dash) => { const a = f(m.a), b = f(m.b); return a === b ? a
 const title = (m) => `${TWO ? versions[m.ver].name + " " : ""}${times(m, (t) => `${clock(t)}.${Math.floor((t % 1) * 10)}`, "-")} ${laneWords(m)}`;
 const said = (m) => Boolean(m.text);
 function overlay() {
-  const mine = marks.filter((m) => m.ver === ver), fresh = drag?.moved && !marks.includes(drag.m) ? [drag.m] : [];
-  const box = (m, css) => { const d = document.createElement("div"); d.className = m === chosen ? "place on" : "place"; Object.assign(d.style, css); return d; };
+  const mine = marks.filter((m) => m.ver === ver), fresh = drag?.moved && !marks.includes(drag.m) ? [drag.m] : draft?.ver === ver ? [draft] : [];
+  const box = (m, css) => { const d = document.createElement("div"); d.className = m === chosen || m === drag?.m ? "place on" : "place"; Object.assign(d.style, css); return d; };
   $("places").replaceChildren(...[...mine, ...fresh].map((m) => {
     const all = m.to - m.from === lanes.length - 1, d = box(m, { left: `${m.a * PPS}px`, width: `${Math.max(3, (m.b - m.a) * PPS)}px`, top: `${all ? 0 : TOP + m.from * LANE}px`, height: `${all ? H : (m.to - m.from + 1) * LANE}px` });
     if (m === chosen) for (const other of ["b", "a"]) { const e = document.createElement("div"); e.className = "edge"; e.onpointerdown = (ev) => { ev.stopPropagation(); grab(ev, { m, fixed: m[other], moved: true }); }; d.append(e); }
@@ -329,37 +332,42 @@ function overlay() {
   }));
   $("pins").replaceChildren(...mine.map((m) => box(m, { left: `${(m.a / LENGTH) * 100}%`, width: `${((m.b - m.a) / LENGTH) * 100}%` })));
 }
-// One mark is chosen at a time; its line is tinted and its edges can be dragged. A mark left without words is forgotten.
+// One mark is chosen at a time; its line is tinted and its edges can be dragged. A new one is only a selection, the
+// `draft` in the first line, until it has words. While one is chosen, the view stays with it.
 // A line stays the same element as long as its mark is there, so that choosing never disturbs the typing.
 function choose(m) {
+  if (draft && draft !== m) { if (said(draft)) marks.push(draft); draft = null; }
+  if (m && !marks.includes(m)) draft = m;
   chosen = m; marks = marks.filter((x) => x === m || said(x)).sort((a, b) => a.a - b.a || a.from - b.from);
   if (m && m.ver !== ver) show(m.ver);
   const typing = document.activeElement; if ($("notes").contains(typing) && typing !== m?.words) typing.blur();
+  if (m) { hold(); if (m.b * PPS < left || m.a * PPS > left + wide) $("view").scrollLeft = Math.max(0, m.a * PPS - 30); } else unhold();
   rows(); overlay();
 }
 function type(m) { m.words.focus({ preventScroll: true }); getSelection().selectAllChildren(m.words); getSelection().collapseToEnd(); }
 function line(m) {
   const part = (name) => { const e = document.createElement("span"); e.className = name; return e; }, row = document.createElement("div");
   m.row = row; m.when = part("when"); m.lanes = part("lanes"); m.words = part("words");
-  m.words.contentEditable = "plaintext-only"; m.words.setAttribute("role", "textbox"); m.words.setAttribute("aria-label", "Your comment"); m.words.textContent = m.text;
+  m.words.contentEditable = "plaintext-only"; m.words.setAttribute("role", "textbox"); m.words.setAttribute("aria-label", "Your comment"); m.words.dataset.hint = "Enter to comment"; m.words.textContent = m.text;
   m.words.oninput = () => { m.text = m.words.textContent.replace(/\s+/g, " ").trim(); if (!m.text) m.words.replaceChildren(); send(); };
   m.words.onkeydown = (e) => { if (e.key === "Enter" || e.key === "Escape") { e.preventDefault(); choose(null); } };
   m.words.onfocus = () => { if (m !== chosen) choose(m); };
   // A press on another line shows its place, but does not disturb what is playing
   row.onpointerdown = (e) => { if (m !== chosen && !playing && !e.target.closest("button")) go(m.a); };
   row.onclick = (e) => { if (e.target.closest("button")) return; if (m !== chosen) choose(m); if (!m.words.contains(e.target)) type(m); };
-  row.append(iconButton("play", SOUND ? "Hear it" : "Go there", () => { choose(m); hear(m); }), m.when, m.lanes, m.words, iconButton("close", "Remove", () => { marks = marks.filter((x) => x !== m); choose(chosen === m ? null : chosen); }));
+  row.append(iconButton("play", SOUND ? "Hear it" : "Go there", () => { choose(m); hear(m); }), m.when, m.lanes, m.words, iconButton("close", "Remove", () => { m.text = ""; marks = marks.filter((x) => x !== m); choose(chosen === m ? null : chosen); }));
 }
 function hear(m) { if (playing) stop(); now = m.a; attach(true); follow(); play(m); } // to its end, and back to its start
+const hint = document.createElement("span");
 function rows() {
-  const list = $("notes"), shown = marks.map((m) => { if (!m.row) line(m); return m.row; });
+  const list = $("notes"), all = draft ? [draft, ...marks] : marks, shown = all.map((m) => { if (!m.row) line(m); return m.row; });
+  if (!draft) { hint.className = "hint"; hint.textContent = "Drag over the lanes, or over the time line for all, to select a part."; shown.unshift(hint); }
   for (const e of [...list.children]) if (!shown.includes(e)) e.remove();
   shown.forEach((e, i) => { if (list.children[i] !== e) list.insertBefore(e, list.children[i] ?? null); });
-  for (const m of marks) { m.row.className = m === chosen ? "note on" : "note"; m.when.textContent = times(m, clock, "–"); m.lanes.textContent = (TWO ? versions[m.ver].name + ", " : "") + laneWords(m); }
-  if (!marks.length) { const e = document.createElement("span"); e.className = "hint"; e.textContent = "Drag over the lanes to mark a part, or along the time line above them to mark all lanes."; list.append(e); }
+  for (const m of all) { m.row.className = m === chosen ? "note on" : "note"; m.when.textContent = times(m, clock, "–"); m.lanes.textContent = (TWO ? versions[m.ver].name + ", " : "") + laneWords(m); }
   send();
 }
-function send() { window.botdepot?.updateModelContext(marks.filter(said).sort((a, b) => a.a - b.a).map((m) => `${DATA.name} ${title(m)}: ${m.text}`).join("\n")); }
+function send() { window.botdepot?.updateModelContext([...marks, ...(draft ? [draft] : [])].filter(said).sort((a, b) => a.a - b.a).map((m) => `${DATA.name} ${title(m)}: ${m.text}`).join("\n")); }
 const R = $("roll"), second = (x) => Math.min(LENGTH, Math.max(0, (x - $("view").getBoundingClientRect().left + $("view").scrollLeft) / PPS));
 const laneAt = (y) => Math.min(lanes.length - 1, Math.max(0, Math.floor((y - R.getBoundingClientRect().top - TOP) / LANE)));
 function grab(e, d) {
@@ -372,11 +380,11 @@ function stretch() {
   const d = drag, t = second(d.x); d.m.a = Math.min(t, d.fixed); d.m.b = Math.max(t, d.fixed, d.m.a + 4 / PPS);
   if (d.lane !== undefined) { const l = laneAt(d.y); d.m.from = Math.min(l, d.lane); d.m.to = Math.max(l, d.lane); } overlay();
 }
-function press(t, l) { go(t); choose(marks.find((m) => m.ver === ver && m.a <= t && m.b >= t && m.from <= l && m.to >= l) ?? null); }
+function press(t, l) { go(t); choose([...(draft ? [draft] : []), ...marks].find((m) => m.ver === ver && m.a <= t && m.b >= t && m.from <= l && m.to >= l) ?? null); }
 function release(keep) {
   const d = drag; drag = null; if (!d) return; clearInterval(d.edge);
-  if (d.moved && (keep || marks.includes(d.m))) { const fresh = !marks.includes(d.m); if (fresh) marks.push(d.m); choose(d.m); if (fresh) type(d.m); return; }
-  if (keep) press(d.fixed, laneAt(d.y)); else overlay();
+  if (d.moved && (keep || d.m === chosen)) { if (!playing) go(d.m.a); choose(d.m); return; }
+  if (keep) press(d.fixed, laneAt(d.y)); else { if (!chosen) unhold(); overlay(); }
 }
 R.onpointerdown = (e) => {
   if (e.button) return; const all = e.target === $("ruler"); if (e.pointerType === "touch" && !all) { tap = e.clientX; return; } // a finger over the lanes scrolls
@@ -387,7 +395,7 @@ function under(e) { // its name, times and value as the tooltip
   const t = second(e.clientX), l = laneAt(e.clientY), near = 3 / PPS, hits = versions[ver].events[l].filter(([s, n, , name]) => name && t >= s - near && t <= s + n + near).slice(0, 3);
   const words = hits.map(([s, n, v, name]) => `${name}, ${clock(s)} to ${clock(s + n)}${v === null ? "" : `, ${Math.round(v * 100) / 100}${DATA.unit ? " " + DATA.unit : ""}`}`).join("\n"); if (R.title !== words) R.title = words;
 }
-R.onpointermove = (e) => { if (!drag) { under(e); return; } drag.x = e.clientX; drag.y = e.clientY; if (!drag.moved && Math.abs(e.clientX - drag.startX) < 5) return; drag.moved = true; stretch(); };
+R.onpointermove = (e) => { if (!drag) { under(e); return; } drag.x = e.clientX; drag.y = e.clientY; if (!drag.moved && Math.abs(e.clientX - drag.startX) < 5) return; if (!drag.moved) hold(); drag.moved = true; stretch(); };
 R.onpointerup = (e) => { if (tap !== null) { press(second(tap), laneAt(e.clientY)); tap = null; } release(true); };
 // A press outside finishes the comment, like Enter. The lanes do it themselves, and the player's buttons leave it open
 document.onpointerdown = (e) => { if (chosen && !e.target.closest(".note, #stage, button")) choose(null); };
@@ -399,7 +407,7 @@ R.onpointercancel = () => { tap = null; release(false); };
 
 // ---- The rest of the controls
 $("view").onscroll = () => { scrolled(); const x = where() * PPS; if (!parted) attach(x >= left - 1 && x <= left + wide + 1); };
-$("follow").onclick = () => { attach(!stick, true); follow(); };
+$("follow").onclick = () => { attach(!stick, true); if (held) held = { stick, parted }; follow(); };
 $("strip").onclick = (e) => { const r = $("strip").getBoundingClientRect(); go(((e.clientX - r.left) / r.width) * LENGTH); };
 $("play").onclick = () => (playing ? stop() : play());
 $("back").onclick = () => go(where() - SKIP);
@@ -407,7 +415,7 @@ $("ahead").onclick = () => go(where() + SKIP);
 const free = (e) => !e.target.isContentEditable && !e.metaKey && !e.altKey && !e.ctrlKey;
 onkeydown = (e) => {
   if (!free(e)) return; const by = { ArrowLeft: -SKIP, ArrowRight: SKIP }[e.key];
-  if (by) { e.preventDefault(); go(where() + by); } else if (e.key === " ") { e.preventDefault(); if (!e.repeat) $("play").click(); }
+  if (by) { e.preventDefault(); go(where() + by); } else if (e.key === "Enter" && chosen) { e.preventDefault(); type(chosen); } else if (e.key === "Escape") choose(null); else if (e.key === " ") { e.preventDefault(); if (!e.repeat) $("play").click(); }
 };
 onkeyup = (e) => { if (e.key === " " && free(e)) e.preventDefault(); }; // else it would also press the button in focus
 onclick = (e) => { if (e.detail) e.target.closest("button")?.blur(); };
