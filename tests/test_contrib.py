@@ -69,9 +69,13 @@ def test_align_two_versions(late: int) -> None:
 def test_bars_move_with_the_sound() -> None:
     a, b = tune_page.Source(WALTZ, 20), tune_page.Source(WALTZ, 20)
     b.log = [(cycle + 100 * b.tick, reg, value) for cycle, reg, value in b.log]
-    b.bars = [bar + 100 * b.tick / b.clock for bar in b.bars]
+    late = 100 * b.tick / b.clock
+    b.bars = [bar + late for bar in b.bars]
+    b.labels = [(start + late, length, name) for start, length, name in b.labels]
     tune_page.align(a, b)
     assert b.bars == pytest.approx(a.bars[: len(b.bars)], abs=0.002)
+    assert [name for _, _, name in b.labels] == ["Vamp", "A"]
+    assert b.labels[1][0] == pytest.approx(a.labels[1][0], abs=0.002)
     assert 0 < len(b.bars) <= len(a.bars) and b.bars[-1] < b.seconds
 
 
@@ -108,4 +112,5 @@ def test_page_of_two_versions() -> None:
     ids = re.findall(r'(?m)^<script id="(audio.*?)"', page)
     assert ids == [i for v in data["versions"] for i in (v["audio"], *v["parts"])]
     lengths = {len(text) for v in data["versions"] for text in v["levels"]}
+    assert data["labels"] == []  # one section needs no name
     assert lengths <= {40, 41}  # 20 a second, and perhaps a rest

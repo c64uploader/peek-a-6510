@@ -148,11 +148,11 @@ A tied note or a slide does not start the tables again.
 | `tri`, `saw`, `noise`, `pulse 800` | the waveform; for `pulse` also a width, or a table such as `pulse 700 600 500` |
 | `pulse 380-c80 step 12 every 2 start 800` | a sweep: the width goes up and down between the limits, by `$12` every second tick, and on from note to note; with `reset` it starts again at `$800` with each note |
 | `adsr 2d 58` | attack-decay and sustain-release. A note always rises to full level first, however low its sustain is |
-| `wave 81 41` | control register tick by tick: noise click, then pulse. For a drum it can stand in place of the waveform |
+| `wave 81 41` | control register tick by tick: noise click, then pulse. For a drum it can stand in place of the waveform. Sync (`43`) and ring modulation (`15`) take the pitch of another voice: voice 1 that of 3, 2 of 1, 3 of 2. Do not use them where that voice plays drums: each hit changes the tone |
 | `gateoff 4` | gate off after 4 ticks: with a slow attack the note stays soft, then fades with its release. Hold it with `>`: before a rest, as before a note, the hard restart cuts the release off |
 | `pitch +12 +7 +0`, `pitch =4400 /=0800:12` | semitones from the note, or fixed frequency registers, such as for a drum that falls to `$0800`. `+0.07` detunes |
 | `vib 11 .1 after 40 rise 30` | a swing of 11 ticks and 0.1 semitones, starts 40 ticks after the note, full 30 ticks later. Without them: `after 20 rise 20` |
-| `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too. Use `now` at one tick per frame, where that tick is long enough to hear as a wrong note. `/G4:8` slides evenly instead, over a length you choose |
+| `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too. Use `now` at one tick per frame, where that tick is long enough to hear as a wrong note. `/G4:8` slides evenly instead, over a length you choose. Not for a melody: there every note would start out of tune. Bend only the few notes that need it, quickly: `/E5:1 >:5` |
 | `hr 3` | ticks of hard restart (gate off, `ADSR` 0) before the next note; 3 is the default. With `hr 0` this note rings on into the next one: use it before a slow attack, which else starts from silence |
 | `filter wah` | its notes go through this filter and start it |
 

@@ -30,6 +30,8 @@ Do not edit anything below the line "END OF WHAT YOU FILL IN". One subject for e
                "name" is for things a person would call by name, such as jobs. It is written on the bar.
                In Compare, named bars stand in a row for each version, and their height says nothing.
                Leave names out for many small events, such as notes.
+    labels     Optional. Names for stretches of time, such as sections or variants to choose from, in a row above
+               the lanes: [start, length, "text"], sorted, for all versions.
     bars       Optional. Seconds where a vertical line helps, such as bars or phases.
     unit       Optional. The unit of `value`, such as "GB". The pointer on an event with a name shows its times and value.
     oneScale   Optional. true: heights mean the same in all lanes. Default: each lane uses its full height.
@@ -173,7 +175,7 @@ const $ = (id) => document.getElementById(id);
 const DATA = JSON.parse($("data").textContent), { lanes, versions } = DATA;
 const PPS = DATA.scale ?? 90, SKIP = DATA.skip ?? 2;
 const TWO = versions.length === 2, SOUND = versions.every((v) => v.audio), LENGTH = Math.max(...versions.map((v) => v.seconds));
-const RULER = 22, TOP = RULER + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
+const RULER = 22, HEAD = RULER + (DATA.labels?.length ? 20 : 0), TOP = HEAD + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
 
 let ver = 0, peek = null, compare = false, marks = [], draft = null, chosen = null, colors; // `peek`: the version looked at for a moment
 let now = 0, playing = false, part = null, ctx, sound, apart, own = [], nodes = [], startedAt = 0, timer, turn = 0;
@@ -203,7 +205,10 @@ const face = (n) => dress($("play"), n, n === "pause" ? "Pause (space)" : "Play 
 // of the single lanes run too, in place of the whole; they are read only when that happens first
 const bytes = (id) => Uint8Array.from(atob($(id).textContent.trim()), (c) => c.charCodeAt(0)).buffer;
 function silence() { for (const { node } of nodes) { node.stop(); node.disconnect(); } nodes = []; }
-const muted = new Set(), solo = new Set(), split = () => muted.size + solo.size > 0, audible = (l) => (solo.size ? solo.has(l) : !muted.has(l));
+// As in trackers there is one state: a lane is muted or not. Solo mutes all others, and once more brings all back
+const muted = new Set(), split = () => muted.size > 0, audible = (l) => !muted.has(l), alone = (l) => audible(l) && lanes.length > 1 && muted.size === lanes.length - 1;
+function mute(l) { if (!muted.delete(l)) muted.add(l); sift(); }
+function solo(l) { const all = alone(l); muted.clear(); if (!all) lanes.forEach((_, i) => i !== l && muted.add(i)); sift(); }
 const gainOf = (x) => +(x.ver === (peek ?? ver) && (split() && own.length ? x.lane !== null && audible(x.lane) : x.lane === null));
 function mix(at = ctx.currentTime) { for (const x of nodes) x.gain.gain.setTargetAtTime(gainOf(x), at, 0.015); }
 const read = async (id, ver, lane = null) => ({ buffer: await ctx.decodeAudioData(bytes(id)), ver, lane });
@@ -212,8 +217,8 @@ function run({ buffer, ver, lane }, at, from, quiet = false) {
   const node = ctx.createBufferSource(), gain = ctx.createGain(), x = { node, gain, ver, lane }; node.buffer = buffer; gain.gain.value = quiet ? 0 : gainOf(x);
   node.connect(gain).connect(ctx.destination); node.start(at, Math.min(from, buffer.duration)); nodes.push(x);
 }
-async function sift(set, l) { // press M or S of a lane
-  if (!set.delete(l)) set.add(l); heads();
+async function sift() { // after M or S of a lane
+  heads();
   if (split() && ctx && !own.length) { await readParts(); if (playing && !nodes.some((x) => x.lane !== null)) { const at = ctx.currentTime + 0.03; for (const x of own) run(x, at, at - startedAt, true); mix(at); return; } }
   if (ctx) mix();
 }
@@ -250,10 +255,10 @@ function heads() {
   if (!$("names").children.length) $("names").append(...lanes.map((name, l) => {
     const d = document.createElement("div"), s = document.createElement("span"); d.style.cssText = `top:${TOP + l * LANE + 1}px;height:${LANE - 1}px`; s.append(name); d.append(s);
     if (levels) { const m = document.createElement("div"), i = document.createElement("i"); m.className = "meter"; m.append(i); d.append(m); bars.push(i); }
-    if (parts) for (const [letter, word, set] of [["M", "Mute", muted], ["S", "Solo", solo]]) { const b = document.createElement("button"); b.textContent = letter; b.title = `${word} ${name}`; b.setAttribute("aria-label", b.title); b.onclick = () => sift(set, l); s.append(b); }
+    if (parts) for (const [letter, word, act] of [["M", "Mute", mute], ["S", "Solo", solo]]) { const b = document.createElement("button"); b.textContent = letter; b.title = `${word} ${name}`; b.setAttribute("aria-label", b.title); b.onclick = () => act(l); s.append(b); }
     return d;
   }));
-  [...$("names").children].forEach((d, l) => { d.className = audible(l) ? "lane" : "lane off"; d.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", (i ? solo : muted).has(l))); });
+  [...$("names").children].forEach((d, l) => { d.className = audible(l) ? "lane" : "lane off"; d.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", i ? alone(l) : muted.has(l))); });
 }
 function meters(t) { // up at once, down in about half a second
   bars.forEach((bar, l) => {
@@ -310,8 +315,12 @@ function tiles(fresh) {
 function tile(c, from, n) {
   const [g, w] = pen(c, TILE, H), to = from + TILE / PPS, x = (t) => (t - from) * PPS;
   g.fillStyle = colors.line; g.globalAlpha = 0.45;
-  for (const b of DATA.bars ?? []) if (b >= from && b < to) g.fillRect(x(b), RULER, 1, H);
-  for (let l = 0; l < lanes.length; l++) g.fillRect(0, l ? TOP + l * LANE : RULER, w, 1);
+  for (const b of DATA.bars ?? []) if (b >= from && b < to) g.fillRect(x(b), HEAD, 1, H);
+  for (let l = 0; l < lanes.length; l++) g.fillRect(0, l ? TOP + l * LANE : HEAD, w, 1);
+  for (const [start, length, text] of DATA.labels ?? []) if (start < to && start + length > from) {
+    g.save(); g.beginPath(); g.roundRect(x(start) + 1, RULER + 1, Math.max(2, length * PPS - 2), HEAD - RULER - 4, 4); g.globalAlpha = 0.14; g.fillStyle = colors.ink; g.fill(); g.clip();
+    g.globalAlpha = 1; g.font = "500 11px sans-serif"; g.textBaseline = "middle"; g.fillText(text, x(start) + 7, (RULER + HEAD) / 2 - 0.5); g.restore();
+  }
   const steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 30, 60, 300, 600, 1800, 3600, 7200, 21600], small = steps.find((s) => s * PPS >= 40) ?? 86400, big = Math.max(1, steps.find((s) => s * PPS >= 200) ?? 86400);
   g.font = "10px sans-serif"; g.textBaseline = "top"; g.fillStyle = colors.text;
   for (let k = Math.ceil(from / small - 1e-6); k * small < Math.min(to, LENGTH); k++) { const main = Math.abs((k * small) / big - Math.round((k * small) / big)) < 1e-6, top = main ? 8 : 16; g.globalAlpha = main ? 0.8 : 0.4; g.fillRect(x(k * small), top, 1, RULER - top); if (main) { g.globalAlpha = 1; g.fillText(clock(k * small + 1e-6), x(k * small) + 4, 6); } }
@@ -465,7 +474,7 @@ onkeyup = (e) => { if (e.key === " " && free(e)) e.preventDefault(); }; // else 
 onclick = (e) => { if (e.detail) e.target.closest("button")?.blur(); };
 let resize; onresize = () => { clearTimeout(resize); resize = setTimeout(draw, 200); };
 
-$("name").textContent = DATA.name; $("play").hidden = $("follow").hidden = !SOUND; dress($("follow"), "follow", "Follow the playback"); attach(true); $("compare").innerHTML = `${icon("layers")} Compare`;
+$("ruler").style.height = `${HEAD}px`; $("name").textContent = DATA.name; $("play").hidden = $("follow").hidden = !SOUND; dress($("follow"), "follow", "Follow the playback"); attach(true); $("compare").innerHTML = `${icon("layers")} Compare`;
 dress($("back"), "back", `Back ${SKIP} seconds (left arrow)`); dress($("ahead"), "ahead", `Forward ${SKIP} seconds (right arrow)`); face("play");
 heads(); paint(); choices(); rows(); draw();
 </script>

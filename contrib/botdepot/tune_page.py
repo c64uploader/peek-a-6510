@@ -29,6 +29,7 @@ class Source:
 
     def __init__(self, path: Path, seconds: float | None) -> None:
         self.bars: list[float] = []
+        self.labels: list[tuple[float, float, str]] = []
         if path.suffix == ".sid":
             run = sound.run_sid(path, seconds=seconds or 60)
             self.title, self.log, self.tick, self.clock = run.title, run.log, run.tick, run.clock
@@ -39,6 +40,15 @@ class Source:
             self.seconds = min(t.seconds, seconds or t.seconds)
             starts = (t.at(i * t.rows_per_bar) * t.tick / self.clock for i in range(len(t.bars)))
             self.bars = [round(s, 3) for s in starts if s < self.seconds]
+            starts = (
+                t.at((bar - 1) * t.rows_per_bar) * t.tick / self.clock
+                for bar in t.sections.values()
+            )
+            begins = [*starts, self.seconds]
+            pairs = zip(begins, begins[1:], strict=False)
+            for name, (a, b) in zip(t.sections, pairs, strict=True):
+                if a < self.seconds:
+                    self.labels.append((a, min(b, self.seconds) - a, name))
 
     def states(self) -> np.ndarray:
         return transcribe._ticks(self.log, self.tick, 0)[0]
@@ -50,6 +60,8 @@ class Source:
         gone = cycles / self.clock
         self.seconds -= gone
         self.bars = [round(s - gone, 3) for s in self.bars if 0 <= s - gone < self.seconds]
+        cut = ((max(0, a - gone), a + n - gone, name) for a, n, name in self.labels)
+        self.labels = [(a, b - a, name) for a, b, name in cut if b > a]
 
     def events(self, voice: int) -> list[list[float | None]]:
         """[start, length, pitch in semitones], with None for noise."""
@@ -175,11 +187,15 @@ def make(
         }
         for i, (label, s) in enumerate(zip(names, sources, strict=True))
     ]
+    sections = sources[-1].labels or sources[0].labels
     data = {
         "name": title,
         "lanes": ["Voice 1", "Voice 2", "Voice 3"],
         "versions": versions,
         "bars": sources[-1].bars or sources[0].bars,
+        "labels": [
+            [round(a, 3), round(n, 3), text] for a, n, text in sections if len(sections) > 1
+        ],
     }
     rate = 72 if max(s.seconds for s in sources) > 80 else 128
     alone = 56 if sum(s.seconds for s in sources) < 160 else 40  # two minutes twice must fit
