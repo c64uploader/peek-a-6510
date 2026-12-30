@@ -16,6 +16,32 @@ A page shows what happens over time in lanes, such as the three voices of a tune
 | [`tune_page.py`](tune_page.py) | Makes the page of a `.tune` or `.sid` file, or of two versions |
 | [`timeline.html`](timeline.html) | The template, for anything else with lanes over time: a build, a trace, a schedule |
 
+## What you need
+
+| Program | For |
+|---|---|
+| BotDepot | Shows the page and gives your comments to the agent |
+| [uv](https://docs.astral.sh/uv/) | Runs `tune_page.py` and installs its Python packages the first time |
+| [ffmpeg](https://ffmpeg.org/) with MP3 support | Makes the MP3s (macOS: `brew install ffmpeg`) |
+
+The Python packages are `numpy`, `pyresidfp` (the SID chip in software) and, for `.sid` files, `py65` (the CPU of the C64 in software). VICE, cc65 and a C64 are not needed. `timeline.html` alone needs only BotDepot.
+
+## How a tune becomes a page
+
+```text
+x.tune -- read as text ------+
+                             +--> SID registers --+--> pyresidfp --> ffmpeg --> MP3s --+
+x.sid --- runs in py65 ------+                    |                                    +--> page.html
+                                                  +--> notes --------------------------+
+```
+
+1. The script finds out what the tune writes to the registers of the SID chip, and when.
+2. `pyresidfp` turns that into sound as an 8580 chip would: once with all voices, and once for each voice alone.
+3. `ffmpeg` makes an MP3 of each. The notes come from the registers, the level meters from the sound of each voice.
+4. All of it goes into one HTML file, since a page in BotDepot cannot load other files. It may have 10 MB: enough for two versions of a two-minute tune.
+
+The page only plays the MP3s. It has no SID player in it, so a changed tune needs a new page.
+
 ## Ask your agent
 
 > Read `contrib/botdepot/README.md` and show me `my.tune` as a page, so that I can comment on it.
@@ -24,7 +50,7 @@ A page shows what happens over time in lanes, such as the three voices of a tune
 
 ## For the agent: a tune
 
-You need [ffmpeg](https://ffmpeg.org/). From the root of the repository:
+From the root of the repository:
 
 ```bash
 uv run --all-extras contrib/botdepot/tune_page.py page.html my.tune
