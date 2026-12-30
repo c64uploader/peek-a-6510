@@ -332,7 +332,7 @@ function rows() {
 function send() {
   const line = (m) => { const said = [m.kind.toLowerCase(), m.text.trim()].filter(Boolean).join(", "); return `${DATA.name} ${title(m, true)}${said ? ": " + said : ""}`; };
   const said = marks.filter((m) => m.kind || m.text.trim());
-  window.botdepot?.updateModelContext?.(said.sort((a, b) => a.a - b.a).map(line).join("\n"));
+  window.botdepot?.updateModelContext(said.sort((a, b) => a.a - b.a).map(line).join("\n"));
 }
 const R = $("roll"), second = (x) => Math.min(LENGTH, Math.max(0, (x - $("view").getBoundingClientRect().left + $("view").scrollLeft) / PPS));
 const laneAt = (y) => Math.min(lanes.length - 1, Math.max(0, Math.floor((y - R.getBoundingClientRect().top - TOP) / LANE)));
