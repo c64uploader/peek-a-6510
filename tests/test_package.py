@@ -45,7 +45,7 @@ def test_sound_engine_is_loaded_when_used(monkeypatch: pytest.MonkeyPatch) -> No
     class Silence:
         def __init__(self, chip: int, clock: int) -> None: ...
 
-        def run(self, log: Sequence[tuple[int, int, int]], end: int) -> Any:
+        def run(self, dump: Sequence[tuple[int, int, int]], end: int) -> Any:
             return np.zeros(end)
 
         def read(self, reg: int) -> int:

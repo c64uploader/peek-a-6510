@@ -1,7 +1,7 @@
 """SID music as short text: read it, play it, change it.
 
 One line of text is one bar, or one instrument. `parse` turns the text into a `Tune`,
-which gives the SID registers of every tick, a register log for `peek6510.sound`, or sound.
+which gives the SID registers of every tick, a register dump for `peek6510.sound`, or sound.
 Syntax: references/tune.md. Composing with it: references/compose.md.
 """
 
@@ -12,10 +12,14 @@ from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cache, cached_property
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from . import sound
 from ._text import Text
-from .sound import Log, np
+from .sound import Dump, np
+
+if TYPE_CHECKING:
+    from .check import Report
 
 FM_PERIOD = 160  # cycles between two samples of a filter with `fm`
 BEND = 0.08  # seconds that `/G4` takes to its pitch
@@ -693,8 +697,8 @@ class Tune:
             text = text.replace(old, new)
         return parse(text)
 
-    def save(self, *paths: str | Path, first: int = 1, last: int | None = None) -> Tune:
-        """Write files, by the end of the name: the text (.tune), sound (.wav, .mp3, .sidlog),
+    def export(self, *paths: str | Path, first: int = 1, last: int | None = None) -> Tune:
+        """Write files, by the end of the name: the text (.tune), sound (.wav, .mp3, .dump),
         or a program for a C64 (.prg, .sid, or .inc: the data for player.s).
 
         `first`, `last`: only these bars, for sound."""
@@ -702,12 +706,12 @@ class Tune:
             kind = path.suffix
             if kind in (".wav", ".mp3"):
                 sound.save(path, self.render(first, last))
-            elif kind == ".sidlog":
-                sound.save_log(
-                    path, self.log(first, last), self.tick, title=self.title or path.stem
+            elif kind == ".dump":
+                sound.save_dump(
+                    path, self.dump(first, last), self.tick, title=self.title or path.stem
                 )
             elif kind not in (".tune", ".prg", ".sid", ".inc"):
-                raise ValueError(f"{path}: use .tune, .wav, .mp3, .sidlog, .prg, .sid or .inc")
+                raise ValueError(f"{path}: use .tune, .wav, .mp3, .dump, .prg, .sid or .inc")
             elif first != 1 or last:
                 raise ValueError(f"a {kind} holds all bars")
             elif kind == ".tune":
@@ -720,6 +724,14 @@ class Tune:
                 else:
                     player.build(self, path)
         return self
+
+    def check(
+        self, first: int = 1, last: int | None = None, chip: int = 6581, every: int = 4
+    ) -> Report:
+        """Loudness, late notes, clashes and other faults of these bars, as numbers to read."""
+        from .check import check
+
+        return check(self, first, last, chip, every)
 
     @cached_property
     def _starts(self) -> list[int]:
@@ -919,7 +931,7 @@ class Tune:
             depth[f] = now.fm
         return depth
 
-    def log(self, first: int = 1, last: int | None = None) -> Log:
+    def dump(self, first: int = 1, last: int | None = None) -> Dump:
         """Register writes of bars `first` to `last`, for everything in `peek6510.sound`."""
         bars, last = len(self.bars), last or len(self.bars)
         if not 1 <= first <= last <= bars:
@@ -927,18 +939,18 @@ class Tune:
         table, depth = self._registers()
         stop = len(table) if last == bars else self.at(last * self.rows_per_bar)
         part = slice(self.at((first - 1) * self.rows_per_bar), stop)
-        log = to_log(table[part], self.tick)
-        return _fm(log, table[part], depth[part], self.tick) if depth[part].any() else log
+        dump = to_dump(table[part], self.tick)
+        return _fm(dump, table[part], depth[part], self.tick) if depth[part].any() else dump
 
     def render(self, first: int = 1, last: int | None = None, chip: int = 6581) -> np.ndarray:
         """Samples of bars `first` to `last`, as from `sound.render`. With `end fade` the last
         notes go on until their release is over."""
-        log = self.log(first, last)
-        end = (log[-1][0] // self.tick + 1) * self.tick
+        dump = self.dump(first, last)
+        end = (dump[-1][0] // self.tick + 1) * self.tick
         if (last or len(self.bars)) == len(self.bars):
             stop, start = (self.at(bar * self.rows_per_bar) for bar in (len(self.bars), first - 1))
-            end = max((stop - start) * self.tick, sound.fade_end(log))
-        return sound.render(log, chip=chip, end=end)
+            end = max((stop - start) * self.tick, sound.fade_end(dump))
+        return sound.render(dump, chip=chip, end=end)
 
 
 def _widths(
@@ -980,22 +992,22 @@ def _widths(
     return out
 
 
-def to_log(registers: np.ndarray, tick: int = FRAME) -> Log:
+def to_dump(registers: np.ndarray, tick: int = FRAME) -> Dump:
     """The changes in a table of 25 registers per tick, as a list of register writes."""
-    log: Log = []
+    dump: Dump = []
     last = [-1] * 25
     for f, row in enumerate(registers.tolist()):
         for reg, value in enumerate(row):
             if value != last[reg]:
                 voice, part = divmod(reg, 7)
                 delay = 300 + 400 * voice + 14 * part if voice < 3 else 1700 + reg
-                log.append((f * tick + delay, reg, value))
+                dump.append((f * tick + delay, reg, value))
                 last[reg] = value
-    return log
+    return dump
 
 
-def _fm(log: Log, registers: np.ndarray, depth: np.ndarray, tick: int) -> Log:
-    """The log with the fast cutoff of the ticks in which `fm` is on."""
+def _fm(dump: Dump, registers: np.ndarray, depth: np.ndarray, tick: int) -> Dump:
+    """The dump with the fast cutoff of the ticks in which `fm` is on."""
     begin = np.arange(len(registers)) * tick + 1200  # when the values of a tick reach voice 3
     speed = registers[:, 14] | registers[:, 15] << 8
     phase, phases = 0, []  # of its oscillator, at `begin`
@@ -1018,7 +1030,7 @@ def _fm(log: Log, registers: np.ndarray, depth: np.ndarray, tick: int) -> Log:
     out = np.where(control & 0x70, out, 0)
     values = registers[time // tick, 22] + (out * depth[time // tick] >> 8)
     fast = [(int(c), 22, int(v)) for c, v in zip(time, values, strict=True)]
-    slow = [w for w in log if w[1] != 22 or not depth[w[0] // tick]]
+    slow = [w for w in dump if w[1] != 22 or not depth[w[0] // tick]]
     off = np.flatnonzero((depth[1:] == 0) & (depth[:-1] > 0)) + 1  # back to the plain cutoff
     slow += [(int(f) * tick + 1722, 22, int(registers[f, 22])) for f in off]
     return sorted({*slow, *fast})

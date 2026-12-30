@@ -1,7 +1,7 @@
 """Music from anywhere, as short text to read and learn from.
 
-    print(song.load("a.sid"))                     # its tempo, sounds and notes
-    song.load("demo.prg").save("a.txt", "a.mp3")  # recorded in VICE
+    print(transcribe("a.sid"))                     # its tempo, sounds and notes
+    transcribe("demo.prg").export("a.txt", "a.mp3")  # recorded in VICE
 
 A song is the list of its writes to the SID, so it does not matter where it comes from. The text
 groups, counts and folds repeats. It does not say what a sound or a note is for.
@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import sound, tune
 from ._text import Text
-from .sound import Log, SidRun, np
+from .sound import Dump, SidRun, np
 from .tune import Tune
 
 FRAMES = {sound.PAL: tune.FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
@@ -33,13 +33,13 @@ START = 24  # ticks from the start of a note in which the sounds view compares n
 # 1. Writes to registers per tick --------------------------------------------------------------
 
 
-def registers(log: Log, tick: float) -> tuple[np.ndarray, list[list[int]]]:
+def registers(dump: Dump, tick: float) -> tuple[np.ndarray, list[list[int]]]:
     """Registers at the end of every tick, and the ticks in which each voice has an attack."""
-    count = int(log[-1][0] // tick) + 2
+    count = int(dump[-1][0] // tick) + 2
     table = np.zeros((count, 25), np.int64)
     attacks: list[list[int]] = [[], [], []]
     now, f = [0] * 25, 0
-    for cycle, reg, value in log:
+    for cycle, reg, value in dump:
         g = int(cycle // tick)
         while f < g:
             table[f] = now
@@ -63,13 +63,13 @@ def cutoff(states: np.ndarray) -> np.ndarray:
     return states[:, 21] & 7 | (states[:, 22] & 255) << 3
 
 
-def _quiet(log: Log, tick: float) -> tuple[float, int]:
+def _quiet(dump: Dump, tick: float) -> tuple[float, int]:
     """The longest part of a tick with hardly any writes: its share of the tick, and its middle."""
-    gates = (cycle for cycle, reg, value in log if reg in (4, 11, 18) and value & 1)
+    gates = (cycle for cycle, reg, value in dump if reg in (4, 11, 18) and value & 1)
     start = next(gates, None)  # before the first note, the player only sets up the SID
     if start is None:
         raise ValueError("no note is ever played: nothing to read")
-    cycles = np.array([cycle for cycle, reg, _ in log if reg < 21 and cycle >= start]) % tick
+    cycles = np.array([cycle for cycle, reg, _ in dump if reg < 21 and cycle >= start]) % tick
     count = np.bincount((cycles * 100 // tick).astype(int), minlength=100)
     busy = np.flatnonzero(count > 0.01 * len(cycles))
     size, start = max(
@@ -78,10 +78,10 @@ def _quiet(log: Log, tick: float) -> tuple[float, int]:
     return size / 100, int((start + size / 2) * tick / 100 % tick)
 
 
-def _speed(log: Log) -> tuple[float, int, int]:
+def _speed(dump: Dump) -> tuple[float, int, int]:
     """Cycles in a tick, where to cut, and the clock: a player writes in bursts, one in a tick."""
     choices = [
-        (*_quiet(log, tick), tick, clock)
+        (*_quiet(dump, tick), tick, clock)
         for clock, frame in FRAMES.items()
         for n in range(1, 9)
         for tick in {frame // n, frame / n}  # for a timer, or a part of a frame by the raster
@@ -161,7 +161,7 @@ def fold(values: Sequence[str], most: int = 40) -> str:
     return " ".join(parts)
 
 
-# 3. A song --------------------------------------------------------------------------------------
+# 3. A transcript --------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -175,13 +175,13 @@ class Hit:
 
 
 @dataclass(frozen=True, repr=False)
-class Song:
-    """What a song does. `print(song)` shows all of it but the single notes.
+class Transcript:
+    """What a song does. `print(transcript)` shows all of it but the single notes.
 
     Rows and bars count from the first note."""
 
     title: str
-    log: Log
+    dump: Dump
     tick: float  # cycles between two calls of the player
     clock: int
     chip: int
@@ -198,22 +198,22 @@ class Song:
         parts = (self.overview(), "SOUNDS", self.sounds(), "MUSIC", self.music())
         return "\n\n".join(map(str, parts))
 
-    def save(self, *paths: str | Path) -> Song:
-        """Write files, by the end of the name: .txt (as `print`), .sidlog, .wav or .mp3."""
+    def export(self, *paths: str | Path) -> Transcript:
+        """Write files, by the end of the name: .txt (as `print`), .dump, .wav or .mp3."""
         for path in map(Path, paths):
             if path.suffix == ".txt":
                 path.write_text(f"{self}\n", encoding="utf-8")
-            elif path.suffix == ".sidlog":
-                sound.save_log(path, self.log, self.tick, self.clock, self.title)
+            elif path.suffix == ".dump":
+                sound.save_dump(path, self.dump, self.tick, self.clock, self.title)
             elif path.suffix in (".wav", ".mp3"):
-                sound.save(path, sound.render(self.log, self.chip, clock=self.clock))
+                sound.save(path, sound.render(self.dump, self.chip, clock=self.clock))
             else:
-                raise ValueError(f"{path}: use .txt, .sidlog, .wav or .mp3")
+                raise ValueError(f"{path}: use .txt, .dump, .wav or .mp3")
         return self
 
     @cached_property
     def _table(self) -> tuple[np.ndarray, list[list[int]]]:
-        return registers(self.log, self.tick)
+        return registers(self.dump, self.tick)
 
     @property
     def states(self) -> np.ndarray:
@@ -437,18 +437,18 @@ class Song:
 SECONDS = 180  # of a source that has no end
 
 
-def load(
-    source: str | Path | Tune | SidRun | Log,
+def transcribe(
+    source: str | Path | Tune | SidRun | Dump,
     seconds: float | None = None,
     *,
     subtune: int | None = None,
     bar: int | None = None,
     tick: float | None = None,
-) -> Song:
-    """Music from anywhere: a .sid, .tune or .sidlog, a program for VICE (.prg, .d64, .crt),
-    a `Tune`, or what `run_sid` and `read_log` return.
+) -> Transcript:
+    """Music from anywhere: a .sid, .tune or .dump, a program for VICE (.prg, .d64, .crt),
+    a `Tune`, or what `run_sid` and `read_dump` return.
 
-    `seconds`: default 180, or all of a tune or a log. `subtune`: of a .sid, from 1. `bar`: rows
+    `seconds`: default 180, or all of a tune or a dump. `subtune`: of a .sid, from 1. `bar`: rows
     in a bar, default 16. `tick`: cycles between two calls of the player, if they are not found."""
     title, chip, clock, found = "", None, sound.PAL, None
     if isinstance(source, str | Path):
@@ -456,12 +456,12 @@ def load(
         title, kind = path.stem, path.suffix.lower()
         if kind == ".tune":
             source = tune.load(path)
-        elif kind == ".sidlog":
-            about = sound.log_header(path)
+        elif kind == ".dump":
+            about = sound.dump_header(path)
             title = about.get("title", title)
             clock = int(about.get("clock", clock))
             found = float(about["tick"]) if "tick" in about else None
-            source = sound.read_log(path, 0 if found else None)
+            source = sound.read_dump(path, 0 if found else None)
         elif kind == ".sid":
             try:
                 source = sound.run_sid(path, subtune, seconds or SECONDS)
@@ -470,29 +470,29 @@ def load(
         elif kind in (".prg", ".d64", ".crt"):
             source = _record(path, seconds or SECONDS)
         else:
-            raise ValueError(f"{path}: use .sid, .tune, .sidlog, .prg, .d64 or .crt")
+            raise ValueError(f"{path}: use .sid, .tune, .dump, .prg, .d64 or .crt")
     if isinstance(source, SidRun):
         title = ", ".join(filter(None, (source.title, source.author, source.released)))
-        log, chip, clock, found = source.log, source.chip, source.clock, source.tick
+        dump, chip, clock, found = source.dump, source.chip, source.clock, source.tick
     elif isinstance(source, Tune):
         title = source.title or title
-        log, found, bar = source.log(), source.tick, bar or source.rows_per_bar
+        dump, found, bar = source.dump(), source.tick, bar or source.rows_per_bar
     else:
-        log = source
+        dump = source
     if tick or not found:  # a recording: cut it where the player is silent
         if tick:
-            _, phase = _quiet(log, tick)
+            _, phase = _quiet(dump, tick)
         else:
-            tick, phase, clock = _speed(log)
-        log = [(int(cycle - phase + tick), reg, value) for cycle, reg, value in log]
+            tick, phase, clock = _speed(dump)
+        dump = [(int(cycle - phase + tick), reg, value) for cycle, reg, value in dump]
     else:
         tick = found
     if seconds:
-        log = [write for write in log if write[0] < seconds * clock]
-    return Song(title, log, tick, clock, chip or 8580, bar or 16)
+        dump = [write for write in dump if write[0] < seconds * clock]
+    return Transcript(title, dump, tick, clock, chip or 8580, bar or 16)
 
 
-def _record(path: Path, seconds: float, subtune: int | None = None) -> Log:
+def _record(path: Path, seconds: float, subtune: int | None = None) -> Dump:
     """What a program or a .sid file writes in VICE, faster than real time."""
     emulator = "vsid" if path.suffix.lower() == ".sid" else "x64sc"
     if not shutil.which(emulator):
@@ -501,11 +501,11 @@ def _record(path: Path, seconds: float, subtune: int | None = None) -> Log:
     options = ["-tune", str(subtune)] if subtune else []
     options += ["-autostartprgmode", "1", "-autostart"] if emulator == "x64sc" else []
     with tempfile.TemporaryDirectory() as folder:
-        log = Path(folder, "x.sidlog")
+        dump = Path(folder, "x.dump")
         command = [emulator, "-default", "-console", "-warp", "-sounddev", "dump", "-soundarg"]
-        command += [str(log), "-limitcycles", str(round((seconds + wait) * sound.PAL))]
+        command += [str(dump), "-limitcycles", str(round((seconds + wait) * sound.PAL))]
         # VICE ends with an error code at the limit
         subprocess.run([*command, *options, str(path.resolve())], capture_output=True)
-        if not log.exists() or not log.stat().st_size:
+        if not dump.exists() or not dump.stat().st_size:
             raise RuntimeError(f"{path.name} played nothing in VICE")
-        return sound.read_log(log)
+        return sound.read_dump(dump)

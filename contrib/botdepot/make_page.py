@@ -17,26 +17,27 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from peek6510 import song, sound, tune
+from peek6510 import sound, transcript, tune
+from peek6510.transcript import transcribe
 
 TEMPLATE = Path(__file__).with_name("timeline.html")
 MAX_BYTES = 10_000_000  # the most that BotDepot shows
 
 
 class Source:
-    """Any file of `song.load`: its registers at each call of the player, and its sound."""
+    """Any file of `transcribe`: its registers at each call of the player, and its sound."""
 
     def __init__(self, path: Path, seconds: float | None) -> None:
         self.bars: list[float] = []
         self.labels: list[tuple[float, float, str]] = []
         if path.suffix != ".tune":
-            a = song.load(path, seconds or 60)
-            self.title, self.log, self.tick, self.clock = a.title, a.log, a.tick, a.clock
+            a = transcribe(path, seconds or 60)
+            self.title, self.dump, self.tick, self.clock = a.title, a.dump, a.tick, a.clock
             self.seconds = seconds or 60.0
         else:
             t = tune.load(path)
-            self.title, self.log, self.tick, self.clock = path.stem, t.log(), t.tick, sound.PAL
-            whole = max(t.seconds, sound.fade_end(self.log) / self.clock)
+            self.title, self.dump, self.tick, self.clock = path.stem, t.dump(), t.tick, sound.PAL
+            whole = max(t.seconds, sound.fade_end(self.dump) / self.clock)
             self.seconds = min(whole, seconds or whole)
             starts = (t.at(i * t.rows_per_bar) * t.tick / self.clock for i in range(len(t.bars)))
             self.bars = [round(s, 3) for s in starts if s < self.seconds]
@@ -51,12 +52,12 @@ class Source:
                     self.labels.append((a, min(b, self.seconds) - a, name))
 
     def states(self) -> np.ndarray:
-        return song.registers(self.log, self.tick)[0]
+        return transcript.registers(self.dump, self.tick)[0]
 
     def skip(self, ticks: int) -> None:
         """Leave out silence at the start; what was written in it still counts."""
         cycles = ticks * self.tick
-        self.log = [(max(0, c - cycles), reg, value) for c, reg, value in self.log]
+        self.dump = [(max(0, c - cycles), reg, value) for c, reg, value in self.dump]
         gone = cycles / self.clock
         self.seconds -= gone
         self.bars = [round(s - gone, 3) for s in self.bars if 0 <= s - gone < self.seconds]
@@ -77,7 +78,7 @@ class Source:
         heard &= (control & 0xF0 > 0) & (control & 8 == 0)
         states, control, heard = states[::step], control[::step], heard[::step]
         dt = step * self.tick / self.clock
-        pitch = np.round(song.pitch(states, voice) * 2) / 2
+        pitch = np.round(transcript.pitch(states, voice) * 2) / 2
         out: list[list[Any]] = []
         for i in np.flatnonzero(heard):
             value = None if control[i] & 0x80 else float(pitch[i])
@@ -89,10 +90,10 @@ class Source:
 
     def sounds(self) -> list[np.ndarray]:
         """All voices together, then each alone; equally loud in all sources, to compare fairly."""
-        logs = [self.log, *(sound.solo(self.log, [voice]) for voice in range(3))]
+        dumps = [self.dump, *(sound.solo(self.dump, [voice]) for voice in range(3))]
         with ProcessPoolExecutor(4) as pool:
             end = int(self.seconds * self.clock)
-            jobs = [pool.submit(sound.render, log, clock=self.clock, end=end) for log in logs]
+            jobs = [pool.submit(sound.render, dump, clock=self.clock, end=end) for dump in dumps]
             return balance([job.result() for job in jobs])
 
 

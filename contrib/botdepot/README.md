@@ -1,6 +1,6 @@
-# BotDepot pages
+# BotDepot review page
 
-A script and an HTML template that create interactive pages for [BotDepot](https://github.com/tsaarni/botdepot), a web UI for coding agents. A page shows the notes of a SID tune on a timeline, plays the tune, and lets the user comment on it. The skill works without them.
+A script and an HTML template that create review pages for [BotDepot](https://github.com/tsaarni/botdepot), a web UI for coding agents. A review page shows the notes of a SID tune on a timeline, plays the tune, and lets the user comment on it. The skill works without them.
 
 Features:
 
@@ -127,7 +127,7 @@ Fields of a version:
 | Field | Required | Value |
 |---|---|---|
 | `name` | with two versions | Text of the button, one short word |
-| `tune` | yes | Path of a `.tune`, `.sid`, `.sidlog` or `.prg` file. The script creates notes, sound, voices and levels from it |
+| `tune` | yes | Path of a `.tune`, `.sid`, `.dump` or `.prg` file. The script creates notes, sound, voices and levels from it |
 
 Fields of a highlight. Highlights must not overlap:
 

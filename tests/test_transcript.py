@@ -8,7 +8,8 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
-from peek6510 import song, sound, tune  # noqa: E402
+from peek6510 import sound, transcript, tune  # noqa: E402
+from peek6510.transcript import transcribe  # noqa: E402
 
 EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 SONG = """tempo 5
@@ -24,18 +25,18 @@ v15 | @kick C2:4 @bass C2:4 @kick G2:4 @bass G2:4 | @chord C4:1 C4:15 | .
 """
 
 
-def log_of(text: str = SONG) -> sound.Log:
-    return tune.parse(text).log()
+def dump_of(text: str = SONG) -> sound.Dump:
+    return tune.parse(text).dump()
 
 
 def test_fold() -> None:
-    assert song.fold(["a"] * 3 + ["b"]) == "a*3 b"
-    assert song.fold(["a", "b", "b"] * 3 + ["c"]) == "(a b*2)x3 c"
-    assert song.fold([str(i) for i in range(99)], 3) == "0 1 2 ... 95 96 97 98"
+    assert transcript.fold(["a"] * 3 + ["b"]) == "a*3 b"
+    assert transcript.fold(["a", "b", "b"] * 3 + ["c"]) == "(a b*2)x3 c"
+    assert transcript.fold([str(i) for i in range(99)], 3) == "0 1 2 ... 95 96 97 98"
 
 
 def test_a_song_as_text() -> None:
-    a = song.load(log_of(), tick=tune.FRAME)
+    a = transcribe(dump_of(), tick=tune.FRAME)
     assert a.grid == (5, 0, 1)
     assert "2 bars of 16 rows, 5 ticks per row" in a.overview()
     assert re.search(r"voice 1: 8 notes; .*filtered \d+%", a.overview())
@@ -57,21 +58,23 @@ def test_a_song_as_text() -> None:
 
 def test_late_slides_are_not_cut_off() -> None:
     text = SONG + "| @chord C4:12 //C5:4 | . | .\n| @bass C3:12 //C2:4 | . | .\n"
-    line = song.load(log_of(text), tick=tune.FRAME).notes(4, 4, 1)
+    line = transcribe(dump_of(text), tick=tune.FRAME).notes(4, 4, 1)
     assert re.search(r"\| \+0\*\d+ .* -1[12]\S*( |$)", line)
 
 
 def test_the_same_text_from_a_recording(tmp_path: Path) -> None:
     t = tune.parse(SONG)
-    t.save(tmp_path / "x.sidlog")
-    known = song.load(tmp_path / "x.sidlog")
+    t.export(tmp_path / "x.dump")
+    known = transcribe(tmp_path / "x.dump")
     assert (known.title, known.tick, known.clock) == ("x", tune.FRAME, sound.PAL)
     # as VICE writes it: no header, a boot before the music, and the time of the call varies
-    log = [(5_000_123 + cycle + cycle // tune.FRAME % 3 * 40, reg, v) for cycle, reg, v in t.log()]
-    before = [0, *(cycle for cycle, _, _ in log)]
-    lines = [f"{c - b} {reg} {v}\n" for b, (c, reg, v) in zip(before, log, strict=False)]
-    (tmp_path / "vice.sidlog").write_text("0 24 0\n" + "".join(lines))
-    found = song.load(tmp_path / "vice.sidlog")
+    dump = [
+        (5_000_123 + cycle + cycle // tune.FRAME % 3 * 40, reg, v) for cycle, reg, v in t.dump()
+    ]
+    before = [0, *(cycle for cycle, _, _ in dump)]
+    lines = [f"{c - b} {reg} {v}\n" for b, (c, reg, v) in zip(before, dump, strict=False)]
+    (tmp_path / "vice.dump").write_text("0 24 0\n" + "".join(lines))
+    found = transcribe(tmp_path / "vice.dump")
     for name in ("sounds", "music", "notes"):
         assert getattr(found, name)() == getattr(known, name)()
 
@@ -81,105 +84,105 @@ def test_a_recording_from_vice(kind: str, tmp_path: Path, monkeypatch: pytest.Mo
     if not all(map(shutil.which, ("x64sc", "vsid", "cl65"))):
         pytest.skip("needs VICE and cl65")
     path = tmp_path / f"x.{kind}"
-    t = tune.parse(SONG).save(path)
+    t = tune.parse(SONG).export(path)
 
     def refuse(*_: object) -> None:
         raise sound.UnsupportedSid
 
     monkeypatch.setattr(sound, "run_sid", refuse)
-    found = song.load(path, 5)
+    found = transcribe(path, 5)
     assert found.tick == tune.FRAME
     # the first note can count as another sound, as the player starts in the middle of a tick
-    notes, expected = (re.sub(r"/S\d", "", x.music(1)) for x in (found, song.load(t)))
+    notes, expected = (re.sub(r"/S\d", "", x.music(1)) for x in (found, transcribe(t)))
     assert notes.splitlines()[1] == expected.splitlines()[1]
 
 
 @pytest.mark.parametrize("tick", [19656, 9828, 4914, 17095])
 def test_the_speed_of_the_player_is_found(tick: int) -> None:
-    log = tune.to_log(tune.parse(SONG).registers(), tick)
-    assert song._speed(log)[0] == tick
-    assert song.load(log).grid[0] == 5
+    dump = tune.to_dump(tune.parse(SONG).registers(), tick)
+    assert transcript._speed(dump)[0] == tick
+    assert transcribe(dump).grid[0] == 5
 
 
 @pytest.mark.parametrize("calls", [2, 3])
 def test_a_player_called_several_times_in_an_ntsc_frame(calls: int) -> None:
-    log = [
+    dump = [
         (frame * sound.NTSC_FRAME + call * sound.NTSC_FRAME // calls + 50, 4, 33)
         for frame in range(10_800)  # 3 minutes: the calls do not take whole cycles
         for call in range(calls)
     ]
-    assert song._speed(log)[0] == pytest.approx(sound.NTSC_FRAME / calls)
+    assert transcript._speed(dump)[0] == pytest.approx(sound.NTSC_FRAME / calls)
 
 
 def test_a_log_without_notes() -> None:
     with pytest.raises(ValueError, match="no note"):
-        song.load([(i * 100, 24, i % 16) for i in range(1000)])
+        transcribe([(i * 100, 24, i % 16) for i in range(1000)])
 
 
 def test_a_note_that_differs_from_the_fixed_pitch_is_shown() -> None:
     text = "ins a pulse 800 adsr 09 a8 wave 81 41 pitch =3000 =2000 +0\n"
     text += "ins b = a pitch =3000 =0800 +0\n"
     text += "| @a C2:4 G2:4 D2:4 A2:4 | . | .\n| @b E2:9 @a C2:7 | . | .\n"
-    shown = song.load(tune.parse("tempo 5\nbar 16\n" + text).log(), tick=tune.FRAME).sounds()
+    shown = transcribe(tune.parse("tempo 5\nbar 16\n" + text).dump(), tick=tune.FRAME).sounds()
     assert "pitch  =3000 =2000" in shown or "others: =3000 =2000" in shown
     assert "=0800" not in shown and re.search(r"=3000 [+-]\d+(\.\d)? \+0", shown)
 
 
 def test_a_log_with_other_comments_and_a_given_tick(tmp_path: Path) -> None:
-    path = tmp_path / "x.sidlog"
-    tune.parse(SONG).save(path)
+    path = tmp_path / "x.dump"
+    tune.parse(SONG).export(path)
     writes = [line for line in path.read_text().splitlines() if line[0] != "#"]
     path.write_text("# my recording\n" + "\n".join(writes))
-    assert song.load(path).tick == tune.FRAME
-    assert song.load(path, tick=9828).tick == 9828
+    assert transcribe(path).tick == tune.FRAME
+    assert transcribe(path, tick=9828).tick == 9828
 
 
 def test_a_log_without_a_steady_player_needs_a_tick() -> None:
-    log = [(i * 1777, i % 21, i % 256) for i in range(3000)]
+    dump = [(i * 1777, i % 21, i % 256) for i in range(3000)]
     with pytest.raises(ValueError, match="give `tick`"):
-        song.load(log)
+        transcribe(dump)
 
 
 def test_header(tmp_path: Path) -> None:
-    path = tmp_path / "x.sidlog"
-    sound.save_log(path, [(0, 24, 15), (9, 4, 33)], 9828, sound.NTSC, "Mé\n1 2 3")
-    assert sound.log_header(path) == {"title": "Mé1 2 3", "tick": "9828", "clock": str(sound.NTSC)}
-    assert sound.read_log(path, 0) == [(0, 24, 15), (9, 4, 33)]
+    path = tmp_path / "x.dump"
+    sound.save_dump(path, [(0, 24, 15), (9, 4, 33)], 9828, sound.NTSC, "Mé\n1 2 3")
+    assert sound.dump_header(path) == {"title": "Mé1 2 3", "tick": "9828", "clock": str(sound.NTSC)}
+    assert sound.read_dump(path, 0) == [(0, 24, 15), (9, 4, 33)]
 
 
 def test_one_format_to_another(tmp_path: Path) -> None:
-    t = tune.parse(SONG).save(tmp_path / "x.tune", tmp_path / "x.sidlog")
-    known = song.load(t)
+    t = tune.parse(SONG).export(tmp_path / "x.tune", tmp_path / "x.dump")
+    known = transcribe(t)
     assert str(known).count(
         "\n\nSOUNDS\n\nS1 voice 1: "
     ) == 1 and "\n\nMUSIC\n\nvoice 1\n1: " in str(known)
-    for name in ("x.tune", "x.sidlog"):
-        found = song.load(tmp_path / name).save(tmp_path / "y.sidlog", tmp_path / "y.txt")
-        assert found.log == known.log and found.music() == known.music()
+    for name in ("x.tune", "x.dump"):
+        found = transcribe(tmp_path / name).export(tmp_path / "y.dump", tmp_path / "y.txt")
+        assert found.dump == known.dump and found.music() == known.music()
         assert (tmp_path / "y.txt").read_text() == f"{found}\n"
-        assert song.load(tmp_path / "y.sidlog").log == known.log
+        assert transcribe(tmp_path / "y.dump").dump == known.dump
     with pytest.raises(ValueError, match="use .txt"):
-        known.save(tmp_path / "x.sid")
+        known.export(tmp_path / "x.sid")
     with pytest.raises(ValueError, match="use .sid"):
-        song.load(tmp_path / "x.wav")
+        transcribe(tmp_path / "x.wav")
 
 
 def test_only_some_seconds() -> None:
-    assert len(song.load(tune.parse(SONG), 1).states) == pytest.approx(50, abs=2)
+    assert len(transcribe(tune.parse(SONG), 1).states) == pytest.approx(50, abs=2)
 
 
 def test_a_long_tune_is_short_to_read() -> None:
-    a = song.load(tune.load(EXAMPLES / "northern-water.tune").log(), tick=tune.FRAME, bar=48)
+    a = transcribe(tune.load(EXAMPLES / "northern-water.tune").dump(), tick=tune.FRAME, bar=48)
     assert len(repr(a)) < 1500
     assert len(a.music()) < 8000
 
 
 def test_titles_and_volume(tmp_path: Path) -> None:
     text = "# My song\n" + SONG
-    assert song.load(tune.parse(text)).title == "My song"
-    tune.parse(text).save(tmp_path / "x.sidlog")
-    assert song.load(tmp_path / "x.sidlog").title == "My song"
+    assert transcribe(tune.parse(text)).title == "My song"
+    tune.parse(text).export(tmp_path / "x.dump")
+    assert transcribe(tmp_path / "x.dump").title == "My song"
     if shutil.which("cl65"):
-        tune.parse(text).save(tmp_path / "x.sid")
-        assert song.load(tmp_path / "x.sid", 5).title == "My song"
-    assert re.search(r"highest volume in each bar: 1\d", song.load(log_of()).overview())
+        tune.parse(text).export(tmp_path / "x.sid")
+        assert transcribe(tmp_path / "x.sid", 5).title == "My song"
+    assert re.search(r"highest volume in each bar: 1\d", transcribe(dump_of()).overview())

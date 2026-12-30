@@ -45,18 +45,18 @@ C:
 
 def compare(t: tune.Tune, path: Path) -> list[list[int]]:
     """Ticks and registers in which the player and Python differ."""
-    t.save(path)
+    t.export(path)
     want = t.registers()
     with mock.patch.object(sound, "LIVE", sound.LIVE - {0xD41B}):  # OSC3 is 0 for `fm`
         run = sound.run_sid(path, seconds=len(want) * t.tick / sound.PAL)
     assert run.tick == t.tick
     assert len(run.play_cycles) >= len(want)
     got, now = np.zeros_like(want), np.zeros(25, int)
-    log = [*run.log, (len(want) * t.tick, 0, 0)]
+    dump = [*run.dump, (len(want) * t.tick, 0, 0)]
     at = 0
     for i in range(len(want)):
-        while log[at][0] < (i + 1) * t.tick:
-            now[log[at][1]] = log[at][2]
+        while dump[at][0] < (i + 1) * t.tick:
+            now[dump[at][1]] = dump[at][2]
             at += 1
         got[i] = now
     return np.argwhere(got != want).tolist()
@@ -276,7 +276,7 @@ def test_the_most_volume_changes(tmp_path: Path) -> None:
     text = "tempo 1\nbar 4\nins a tri adsr 09 a8\n"
     text += "".join(f"v{8 + n % 2} | @a C4:4 | . | .\n" for n in range(256))
     with pytest.raises(ValueError, match="254 changes"):
-        tune.parse(text).save(tmp_path / "x.inc")
+        tune.parse(text).export(tmp_path / "x.inc")
     text = text.rsplit("v", 1)[0]
     assert compare(tune.parse(text), tmp_path / "x.sid") == []
 
@@ -333,8 +333,8 @@ def test_the_last_notes_fade(end: str, tmp_path: Path) -> None:
 @needs_cl65
 def test_a_program_and_a_sid_file(tmp_path: Path) -> None:
     t = tune.parse(SMALL)
-    t.save(tmp_path / "x.prg")
-    t.save(tmp_path / "x.sid")
+    t.export(tmp_path / "x.prg")
+    t.export(tmp_path / "x.sid")
     assert (tmp_path / "x.prg").read_bytes()[:2] == b"\x01\x08"  # loads at $0801
     head = (tmp_path / "x.sid").read_bytes()
     assert head[:4] == b"PSID" and head[0x16:0x36].rstrip(b"\0") == b"Small test"
@@ -348,7 +348,7 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
     assert found
     (tmp_path / "main.s").write_text(found[1])
     shutil.copy(player.SOURCE, tmp_path)
-    tune.parse(SMALL).save(tmp_path / "tune.inc")
+    tune.parse(SMALL).export(tmp_path / "tune.inc")
     command = "cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -o main.prg main.s"
     assert command in guide
     done = subprocess.run(command.split(), cwd=tmp_path, capture_output=True, text=True)
@@ -377,9 +377,9 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
 def test_what_the_player_cannot_play(line: str, message: str, tmp_path: Path) -> None:
     t = tune.parse("tempo 5\nbar 16\n" + line)
     with pytest.raises(ValueError, match=message):
-        t.save(tmp_path / "x.inc")
+        t.export(tmp_path / "x.inc")
 
 
 def test_a_part_of_a_tune_is_no_program(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="holds all bars"):
-        tune.parse(SMALL).save(tmp_path / "x.prg", last=2)
+        tune.parse(SMALL).export(tmp_path / "x.prg", last=2)

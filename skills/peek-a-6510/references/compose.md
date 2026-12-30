@@ -1,38 +1,38 @@
-# Compose a SID Tune, with Songs as References
+# Compose a SID Tune, with Reference Songs
 
-The user names one or more songs and asks for a new tune. Read what these songs write to the SID chip, then write a new tune as text and save it as a file for a C64, a SID player or as sound.
+The user names one or more songs and asks for a new tune. Transcribe these references, compose a new tune as text, check it, and export it for a C64, for SID players or as sound.
 
 ```
-.sid .prg .d64 .sidlog .tune --song.load--> Song --print--> text to read
-                                             +--save-----> .txt .sidlog .wav .mp3
-new tune as text --tune.load--> Tune --save--> .tune .sid .prg .mp3 .wav .sidlog
+.sid .prg .d64 .dump .tune --transcribe--> Transcript --print--> text to read
+                                                   +--export---> .txt .dump .wav .mp3
+new tune as text --tune.load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
 ```
 
-The end of a name decides the format. `save` takes several names and returns its object, so calls can be chained: `song.load("a.sid").save("a.sidlog", "a.mp3")`.
+The end of a name decides the format. `export` takes several names and returns its object, so calls can be chained: `transcribe("a.sid").export("a.dump", "a.mp3")`.
 
 Without references, start at step 2.
 
-## 1. Read the songs
+## 1. Transcribe the references
 
 Start one session for each song, all in the same turn, together with reading [tune.md](./tune.md), the language that you will write:
 
 ```bash
 pysess new -n ref1 -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import song; s = song.load("/music/a.sid"); print(s)'
+from peek6510.transcript import transcribe; s = transcribe("/music/a.sid"); print(s)'
 ```
 
-This prints what you need to learn from a song: an overview, its sounds and its music, 9,000 to 25,000 characters. If your tool cuts long output, use `s.save("/tmp/a.txt")` and read the file.
+This prints the transcript of a song: an overview, its sounds and its music, 9,000 to 25,000 characters. If your tool cuts long output, use `s.export("/tmp/a.txt")` and read the file.
 
 | Call | For |
 |---|---|
-| `song.load("a.sid")` | the first 180 s. `song.load("a.sid", 60)`: 60 s. `subtune=2`: another tune of the file |
-| `song.load("demo.prg")` | also `.d64` and `.crt`: recorded in VICE, which also plays a `.sid` that needs a whole C64. 180 s of music take 15 to 30 s |
-| `song.load("x.sidlog")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
+| `transcribe("a.sid")` | the first 180 s. `transcribe("a.sid", 60)`: 60 s. `subtune=2`: another tune of the file |
+| `transcribe("demo.prg")` | also `.d64` and `.crt`: recorded in VICE, which also plays a `.sid` that needs a whole C64. 180 s of music take 15 to 30 s |
+| `transcribe("x.dump")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
 | `s` | the overview: length, tempo, waveforms of each voice, volume and cutoff bar by bar |
 | `s.sounds(1)`, `s.music(1)` | only voice 1. Notes that start alike are one sound: `S1`, `S2` |
 | `s.notes(9, 10)` | every note of bars 9 and 10: length, ticks with the gate on, waveforms, pitch |
-| `s.save("a.txt", "a.sidlog", "a.mp3")` | the printed text, the register writes, the sound |
-| `song.load(t)` | your own tune, seen the same way |
+| `s.export("a.txt", "a.dump", "a.mp3")` | the printed text, the register writes, the sound |
+| `transcribe(t)` | your own tune, seen the same way |
 
 `load` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines.
 
@@ -70,10 +70,10 @@ In the music, `4:C2/S1` is a C2 with sound S1 on row 4. `= bar 5 +2` is bar 5, t
 
 The songs belong to their authors: learn from them, but do not publish them or use their melodies.
 
-## 2. Write
+## 2. Compose
 
 1. **Plan** in a few lines: answer the same questions for your own tune, the sections with their mood, the quietest and the fullest place.
-2. **Write** the whole tune to a file, then load and review it in the same turn. Fix all listed mistakes in one go.
+2. **Write** the whole tune to a file, then load and check it in the same turn. Fix all listed mistakes in one go.
 
 - All melodies, bass lines, drum patterns and chord sequences are new. Make your own instruments, with the tricks that fit this tune.
 - If you take over a rhythm, take over what makes it work. A short bass note before the bar line that repeats the old note is a push; the same place with the note of the next chord sounds like a mistake.
@@ -81,20 +81,20 @@ The songs belong to their authors: learn from them, but do not publish them or u
 - A table arpeggio needs an instrument for each chord shape, and the note is its lowest tone: `+0 +4 +7` on C is C major, `+0 +3 +8` on E is C major too, `+0 +5 +9` on G as well. Work out the tones of each chord before you write it.
 - Keep `hr 3`, the default. For a melody that should flow without gaps use `hr 1 0f 00` in that instrument.
 
-## 3. Check and improve
+## 3. Check
 
 ```bash
 pysess new -n tune -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import review, tune; t = tune.load("/out/new.tune"); r = review.review(t); r'
+from peek6510 import tune; t = tune.load("/out/new.tune"); r = t.check(); r'
 ```
 
 Then change only what is wrong and look at what the change did:
 
 ```bash
-pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = review.review(t2); r2.diff(r)'
+pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = t2.check(); r2.diff(r)'
 ```
 
-`review.review(t, 5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4. `review.review(t, chip=8580).diff(r)` prints what is different on the other chip. Compare the review with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for reviews with the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
+`t.check(5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4. `t.check(chip=8580).diff(r)` prints what is different on the other chip. Compare the results with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for checks of the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
 
 | Look at | Ask |
 |---|---|
@@ -113,17 +113,17 @@ A bright waveform sounds louder than a soft one at the same dB. The default chip
 
 A tune stops at once at the end of its last bar. To let the last notes fade with their release, write `end fade` at the top.
 
-## 4. Give it to the user
+## 4. Export
 
 ```bash
-pysess exec tune -t 30 -c 't2.save("/out/new.tune", "/out/new.sid", "/out/new.prg", "/out/new.mp3")'
+pysess exec tune -t 30 -c 't2.export("/out/new.tune", "/out/new.sid", "/out/new.prg", "/out/new.mp3")'
 ```
 
 The first comment line of the tune is the title in the `.sid`, at most 31 characters. `.sid` is for SID players, `.prg` runs on a C64 or in VICE; both need `cl65` (cc65). `.mp3` needs `ffmpeg`; `.wav` needs nothing. Ask the user to listen.
 
-**With [BotDepot](https://github.com/tsaarni/botdepot),** show a page instead that plays the tune and lets the user comment on single notes. Read `contrib/botdepot/README.md` in a checkout of [this project](https://github.com/c64uploader/peek-a-6510). Then:
+**With [BotDepot](https://github.com/tsaarni/botdepot),** show a BotDepot review page instead: it plays the tune and lets the user comment on single notes. Read `contrib/botdepot/README.md` in a checkout of [this project](https://github.com/c64uploader/peek-a-6510). Then:
 
 1. Create the page and link it.
 2. The user marks notes and writes what is wrong. Times and voices are in the comments.
-3. Find the notes in the text, change them, and review the changed bars.
+3. Find the notes in the text, change them, and check the changed bars.
 4. Show a page with both versions, before and after, under a new id.

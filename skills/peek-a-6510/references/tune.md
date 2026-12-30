@@ -3,14 +3,14 @@
 One short text language for SID music. No VICE needed. To compose with it, also with other songs as references: [compose.md](./compose.md).
 
 ```
-text --play--> registers per tick --> sound, or a .sidlog
+text --play--> registers per tick --> sound, or a SID dump
  +--compile--> .prg, .sid, or .inc for your program
 ```
 
 | Module | For |
 |---|---|
-| [tune.py](../scripts/peek6510/tune.py) | text to registers, register log and sound |
-| [review.py](../scripts/peek6510/review.py) | loudness, attacks, clicks, late and lost notes as numbers |
+| [tune.py](../scripts/peek6510/tune.py) | text to registers, SID dump and sound |
+| [check.py](../scripts/peek6510/check.py) | loudness, attacks, clicks, late and lost notes as numbers |
 | [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | text to C64 data, and the player for it |
 
 Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune). For wild sounds: [clockwork.tune](../examples/tunes/clockwork.tune), with moving filters, ring-modulated bells, drums, table arpeggios, long falls and eight tempos.
@@ -20,9 +20,9 @@ Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [s
 ```bash
 pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import review, sound, tune
+from peek6510 import sound, tune
 t = tune.load("/tmp/my.tune")                  # a mistake stops here, with a list of all mistakes
-r = review.review(t); r                        # 10 s for 2 minutes of music
+r = t.check(); r                               # 10 s for 2 minutes of music
 EOF
 ```
 
@@ -31,9 +31,9 @@ Write the text to a file once. After that, keep `t` in the session, change only 
 ```bash
 pysess exec tune -t 30 <<'EOF'
 t2 = t.edit("adsr 2d 58", "adsr 4d 58", "D5:6 E5:2", "D5:4 E5:4")     # old, new, old, new
-r2 = review.review(t2); r2.diff(r)
+r2 = t2.check(); r2.diff(r)
 EOF
-pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune", "/tmp/my.mp3")'
+pysess exec tune -c 't, r = t2, r2; t.export("/tmp/my.tune", "/tmp/my.mp3")'
 ```
 
 | Call | For |
@@ -42,15 +42,15 @@ pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune", "/tmp/my.mp3")'
 | `t.size` | only the size: bytes of instruments, tables and notes, and the rows of each table |
 | `t.show("Hymn", "horn")` | the lines of these sections, instruments, filters, chords or arps, instead of the whole file |
 | `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
-| `t.save(path, ...)` | `.tune` text, `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.sidlog`. `t.save("/tmp/part.wav", first=5, last=12)`: only these bars, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
-| `review.review(t, 5, 12)` | measure only these bars, 1 to 2 s. Compare it with a review of the same bars |
+| `t.export(path, ...)` | `.tune` text, `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.dump`. `t.export("/tmp/part.wav", first=5, last=12)`: only these bars, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
+| `t.check(5, 12)` | measure only these bars, 1 to 2 s. Compare it with a check of the same bars |
 | `r2.diff(r)` | only the lines that changed |
-| `t.registers()`, `t.log()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
+| `t.registers()`, `t.dump()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
 | `t.notes`, `t.bars` | data for your own checks: `[n for n in t.notes if n.voice == 0 and n.pitch > 84]` |
 
-- **Time limit:** a step waits 10 s by default. Give a review of the whole tune `-t 30`, or run it beside other work: `f = pysess.bg(review.review, t)`, then `f.result()`.
-- **Memory:** a review renders the mix and each voice in its own process, and keeps the last eight results. Voices that did not change are not rendered again.
-- **Text in Python:** `tune.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: review.review(t.edit("adsr 2d", f"adsr {ad}"), 5, 8) for ad in ("2d", "4d", "6d")}`.
+- **Time limit:** a step waits 10 s by default. Give a check of the whole tune `-t 30`, or run it beside other work: `f = pysess.bg(t.check)`, then `f.result()`.
+- **Memory:** a check renders the mix and each voice in its own process, and keeps the last eight results. Voices that did not change are not rendered again.
+- **Text in Python:** `tune.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: t.edit("adsr 2d", f"adsr {ad}").check(5, 8) for ad in ("2d", "4d", "6d")}`.
 - Use absolute paths, and a quoted heredoc for text that has quotes or `|`.
 
 ## 2. Terms
@@ -188,9 +188,9 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 
 ## 4. Play on a C64
 
-`t.save("x.prg")` writes a program that plays the tune, `t.save("x.sid")` a file for SID players. A SID player puts its own code into `$cc00-$cfff`, which the file names as free. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
+`t.export("x.prg")` writes a program that plays the tune, `t.export("x.sid")` a file for SID players. A SID player puts its own code into `$cc00-$cfff`, which the file names as free. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
 
-For your own program, copy `player.s` next to it and save the data with `t.save("tune.inc")`:
+For your own program, copy `player.s` next to it and export the data with `t.export("tune.inc")`:
 
 ```asm
 ; cl65 -t c64 -C c64-asm.cfg -u __EXEHDR__ -o main.prg main.s
@@ -223,7 +223,7 @@ irq:
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
 - **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for bends and slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.3 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`), 25 if all `pitch`, all `pulse` or all cutoff tables together have more than 256 rows, and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
-- **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `save` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
+- **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `export` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
 - **Time:** the longest call takes about 24 raster lines in Northern Water, 15 on average, and 52 in Clockwork SID, 22 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
-- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` tables together, 256 in each single `pitch`, `pulse` or cutoff table, 96 filters, 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `t.size` and `save` say which one a tune breaks.
+- **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` tables together, 256 in each single `pitch`, `pulse` or cutoff table, 96 filters, 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `t.size` and `export` say which one a tune breaks.
 - **End:** the last notes stop, or fade with `end fade`. Then it stays silent. `tune_init` starts it again.

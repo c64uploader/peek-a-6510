@@ -17,15 +17,15 @@ from pathlib import Path
 
 from . import sound
 from ._text import Text
-from .song import pitch
-from .sound import RATE, RELEASE, Log, np
+from .sound import RATE, RELEASE, Dump, np
+from .transcript import pitch
 from .tune import FIXED, FRAME, Note, Tune, note_name
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
 
 
 @dataclass(frozen=True, repr=False)
-class Review:
+class Report:
     """Prints as a table. `diff` prints only what a change did."""
 
     tune: Tune
@@ -97,8 +97,8 @@ class Review:
         head = f"bars {self.first}-{self.last}; dB: all | voice 1 2 3; attack: next to voice 1"
         return "\n".join([head] + [f"{key}: {value}" for key, value in self.rows().items()])
 
-    def diff(self, before: Review) -> Text:
-        """The lines that changed since another review."""
+    def diff(self, before: Report) -> Text:
+        """The lines that changed since another check."""
         new, old = self.rows(), before.rows()
         lines = [
             f"{key}: {old.get(key, 'none')} -> {new.get(key, 'none')}"
@@ -108,16 +108,16 @@ class Review:
         return Text("\n".join(lines) or "nothing changed")
 
 
-def review(
+def check(
     tune: Tune, first: int = 1, last: int | None = None, chip: int = 6581, every: int = 4
-) -> Review:
+) -> Report:
     """Render bars `first` to `last` and each voice alone, and measure groups of `every` bars.
 
-    What did not change since the last reviews comes from memory."""
+    What did not change since the last checks comes from memory."""
     last = last or len(tune.bars)
-    log = tune.log(first, last)
-    end = (log[-1][0] // tune.tick + 1) * tune.tick
-    mix, *voices = _render([(_alone(log, voice), chip, end) for voice in (None, 0, 1, 2)])
+    dump = tune.dump(first, last)
+    end = (dump[-1][0] // tune.tick + 1) * tune.tick
+    mix, *voices = _render([(_alone(dump, voice), chip, end) for voice in (None, 0, 1, 2)])
     zero = (first - 1) * tune.rows_per_bar
     notes = [n for n in tune.notes if zero <= n.row < last * tune.rows_per_bar]
     loudness, buried = {}, []
@@ -140,29 +140,29 @@ def review(
         late += _late(tune, x, mine, zero)
     attacks = _attacks(tune, voices, notes, zero)
     clashes = _clashes(tune, zero, last * tune.rows_per_bar)
-    return Review(tune, first, last, mix, loudness, attacks, clicks, quiet, buried, late, clashes)
+    return Report(tune, first, last, mix, loudness, attacks, clicks, quiet, buried, late, clashes)
 
 
-Job = tuple[Log, int, int]  # log, chip, end
+Job = tuple[Dump, int, int]  # dump, chip, end
 _cache: dict[int, np.ndarray] = {}  # the newest renders; a voice of 2 minutes takes 25 MB
 CACHED = 8
 
 
-def _alone(log: Log, voice: int | None) -> Log:
+def _alone(dump: Dump, voice: int | None) -> Dump:
     if voice is None:
-        return log
-    log = sound.solo(log, {voice})
-    if not any(reg in (4, 11, 18) and value & 6 for _, reg, value in log):
+        return dump
+    dump = sound.solo(dump, {voice})
+    if not any(reg in (4, 11, 18) and value & 6 for _, reg, value in dump):
         # no sync or ring modulation: the other oscillators can be left out
-        log = [row for row in log if row[1] // 7 == voice or row[1] > 20]
-    return log
+        dump = [row for row in dump if row[1] // 7 == voice or row[1] > 20]
+    return dump
 
 
 def _render(jobs: list[Job]) -> list[np.ndarray]:
     """One process for each render: the engine holds the interpreter lock, so threads do not help.
 
     Plain processes, because `multiprocessing` would load the main program again."""
-    keys = [hash((tuple(log), chip, end)) for log, chip, end in jobs]
+    keys = [hash((tuple(dump), chip, end)) for dump, chip, end in jobs]
     missing = {key: job for key, job in zip(keys, jobs, strict=True) if key not in _cache}
     if missing:
         sound.require("residfp")
@@ -198,8 +198,8 @@ def _render(jobs: list[Job]) -> list[np.ndarray]:
 
 
 def _worker() -> None:
-    log, chip, end = pickle.load(sys.stdin.buffer)
-    x = sound.render(log, chip=chip, end=end)
+    dump, chip, end = pickle.load(sys.stdin.buffer)
+    x = sound.render(dump, chip=chip, end=end)
     sys.stdout.buffer.write(x.astype(np.float32).tobytes())
 
 

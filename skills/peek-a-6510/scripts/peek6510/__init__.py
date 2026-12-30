@@ -1,9 +1,9 @@
 """Commodore 64 development from Python. Import the part you need:
 
     from peek6510 import vice    # run, inspect and debug programs in VICE; standard library only
-    from peek6510 import sound   # SID register logs to sound, measurements and scores
-    from peek6510 import song    # any SID music, to read and learn from
-    from peek6510 import tune    # SID music as text, to compose; also `review`
+    from peek6510 import sound   # SID dumps to sound, measurements and scores
+    from peek6510.transcript import transcribe  # any SID music as text, to learn from
+    from peek6510 import tune    # SID music as text, to compose
     from peek6510 import image   # PNG and JPEG to C64 bitmaps
 
 Load it in a pysess session, which needs no installation:

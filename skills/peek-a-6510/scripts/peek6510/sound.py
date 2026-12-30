@@ -1,7 +1,7 @@
-"""Turn a list of SID register writes into sound, faster than real time, and measure it.
+"""Turn a SID dump, a list of register writes, into sound, faster than real time, and measure it.
 
 Get the list from a .sid file with `run_sid`, or record it in VICE with
-`Vice.launch(sound="x.sidlog")`. Edit it here, render it with a software SID.
+`Vice.launch(sound="x.dump")`. Edit it here, render it with a software SID.
 Guide, limits and other engines: references/sound.md.
 """
 
@@ -26,14 +26,14 @@ NTSC = 1022727
 NTSC_FRAME = 17095
 RATE = 48000
 
-Log = list[tuple[int, int, int]]  # (cycle, register 0..24, value)
+Dump = list[tuple[int, int, int]]  # (cycle, register 0..24, value)
 
 
 class Engine(Protocol):
     """A software SID that keeps its state between calls. `render` and the measurements take
     any callable that returns one, such as the class itself."""
 
-    def run(self, log: Sequence[tuple[int, int, int]], end: int) -> np.ndarray:
+    def run(self, dump: Sequence[tuple[int, int, int]], end: int) -> np.ndarray:
         """Apply the writes and return the samples (-1..1, 48 kHz) up to cycle `end`."""
         ...
 
@@ -61,11 +61,11 @@ class ReSidFp:
         self._device = device
         self._cycle = 0
 
-    def run(self, log: Sequence[tuple[int, int, int]], end: int) -> np.ndarray:
+    def run(self, dump: Sequence[tuple[int, int, int]], end: int) -> np.ndarray:
         """As in `Engine`. Later calls go on from cycle `end`."""
         out: list[int] = []
         write, clock, now = self._sid.write, self._sid.clock, self._cycle
-        for cycle, reg, value in log:
+        for cycle, reg, value in dump:
             if cycle > now:
                 out += clock(cycle - now)
                 now = cycle
@@ -82,15 +82,15 @@ class ReSidFp:
 # 1. Record ------------------------------------------------------------------------------------
 
 
-def read_log(path: str | Path, start: int | None = None, end: int | None = None) -> Log:
-    """Writes of a `.sidlog` between two `Vice.cycle()` values; cycle 0 is `start`.
+def read_dump(path: str | Path, start: int | None = None, end: int | None = None) -> Dump:
+    """Writes of a `.dump` between two `Vice.cycle()` values; cycle 0 is `start`.
 
     The registers as they were at `start` come first. Default: from the first write that is
     not 0, which skips the boot, to the last write.
     """
     rows = np.loadtxt(path, dtype=np.int64, ndmin=2, encoding="utf-8")
     if rows.shape[1] != 3:
-        raise ValueError(f"{path}: not a .sidlog")
+        raise ValueError(f"{path}: not a .dump")
     rows[:, 0] = np.cumsum(rows[:, 0])
     rows = rows[rows[:, 1] < 25]  # some programs also write to the addresses after them
     if start is None:
@@ -104,19 +104,19 @@ def read_log(path: str | Path, start: int | None = None, end: int | None = None)
     ]
 
 
-def save_log(path: str | Path, log: Log, tick: float, clock: int = PAL, title: str = "") -> None:
-    """Write a `.sidlog` as VICE does, after lines with what VICE does not know."""
+def save_dump(path: str | Path, dump: Dump, tick: float, clock: int = PAL, title: str = "") -> None:
+    """Write a `.dump` as VICE does, after lines with what VICE does not know."""
     title = "".join(c for c in title if c.isprintable())
     lines = [f"# title {title}", f"# tick {tick:.12g}", f"# clock {clock}"]
     before = 0
-    for cycle, reg, value in log:
+    for cycle, reg, value in dump:
         lines.append(f"{cycle - before} {reg} {value}")
         before = cycle
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def log_header(path: str | Path) -> dict[str, str]:
-    """`title`, `tick` and `clock` from `save_log`; nothing for a recording from VICE."""
+def dump_header(path: str | Path) -> dict[str, str]:
+    """`title`, `tick` and `clock` from `save_dump`; nothing for a recording from VICE."""
     out = {}
     with Path(path).open(encoding="utf-8") as file:
         for line in file:
@@ -133,7 +133,7 @@ class UnsupportedSid(ValueError):
 
 @dataclass(frozen=True, repr=False)
 class SidRun:
-    """What a tune did in `run_sid`. `log` works with all functions here, as from `read_log`."""
+    """What a tune did in `run_sid`. `dump` works with all functions here, as from `read_dump`."""
 
     title: str
     author: str
@@ -143,7 +143,7 @@ class SidRun:
     chip: int | None  # 6581 or 8580; None: the file does not say, or both
     clock: int  # PAL or NTSC, for `render` and `score`
     tick: int  # cycles between two play calls
-    log: Log = field(compare=False)  # cycle 0 is the first play call; writes of init are there too
+    dump: Dump = field(compare=False)  # cycle 0 is the first play call; has the writes of init too
     play_cycles: list[int] = field(compare=False)  # per play call, without cycles the VIC steals
     memory: bytes = field(compare=False)  # all 64 KB after the last call
 
@@ -151,7 +151,7 @@ class SidRun:
         seconds = len(self.play_cycles) * self.tick / self.clock
         return (
             f"<SidRun {self.title!r} by {self.author!r}, song {self.song} of {self.songs}, "
-            f"{seconds:.1f} s, {len(self.log)} writes, tick {self.tick}, "
+            f"{seconds:.1f} s, {len(self.dump)} writes, tick {self.tick}, "
             f"{'PAL' if self.clock == PAL else 'NTSC'}, chip {self.chip or 'unknown'}>"
         )
 
@@ -235,17 +235,17 @@ def run_sid(path: str | Path, song: int | None = None, seconds: float = 30) -> S
         memory[addr] = value
     memory[0x02A6] = 0 if ntsc else 1  # the KERNAL's PAL flag
     memory[0xDC04], memory[0xDC05] = (0x95, 0x42) if ntsc else (0x25, 0x40)  # its 60 Hz timer
-    log: Log = []
+    dump: Dump = []
     play_cycles: list[int] = []
-    _call(memory, init or load, song - 1, log, 0)
-    log = [(0, reg, value) for _, reg, value in log]
+    _call(memory, init or load, song - 1, dump, 0)
+    dump = [(0, reg, value) for _, reg, value in dump]
     clock = NTSC if ntsc else PAL
     by_timer = speed >> min(song - 1, 31) & 1
     tick = memory.timer() if by_timer else (NTSC_FRAME if ntsc else 19656)
     now = 0
     for n in range(max(1, round(seconds * clock / tick))):
         now = max(now, n * tick)  # a call that takes too long delays the next one
-        play_cycles.append(_call(memory, play, 0, log, now))
+        play_cycles.append(_call(memory, play, 0, dump, now))
         now += play_cycles[-1]
         if by_timer and memory.timer() != tick:
             raise UnsupportedSid("the player changes its own speed (CIA timer) while it plays")
@@ -259,14 +259,14 @@ def run_sid(path: str | Path, song: int | None = None, seconds: float = 30) -> S
         chip=chip,
         clock=clock,
         tick=tick,
-        log=log,
+        dump=dump,
         play_cycles=play_cycles,
         memory=bytes(memory),
     )
 
 
-def _call(memory: _Memory, addr: int, a: int, log: Log, start: int) -> int:
-    """JSR to `addr`, add its SID writes to `log` from cycle `start`, and return its cycles."""
+def _call(memory: _Memory, addr: int, a: int, dump: Dump, start: int) -> int:
+    """JSR to `addr`, add its SID writes to `dump` from cycle `start`, and return its cycles."""
     require("psid")
     from py65.devices.mpu6502 import MPU
 
@@ -285,7 +285,7 @@ def _call(memory: _Memory, addr: int, a: int, log: Log, start: int) -> int:
         cpu.step()
         if memory.writes:
             when = start + cpu.processorCycles - 1  # a write is the last cycle of its instruction
-            log += [(when, reg, value) for reg, value in memory.writes]
+            dump += [(when, reg, value) for reg, value in memory.writes]
             memory.writes.clear()
         if cpu.processorCycles > CALL_LIMIT:
             raise UnsupportedSid(f"the call to ${addr:04X} does not return")
@@ -295,14 +295,14 @@ def _call(memory: _Memory, addr: int, a: int, log: Log, start: int) -> int:
 # 2. Edit --------------------------------------------------------------------------------------
 
 
-def solo(log: Log, voices: Collection[int]) -> Log:
+def solo(dump: Dump, voices: Collection[int]) -> Dump:
     """Keep only these voices (0..2) audible.
 
     The others lose gate, attack, decay, sustain and release, not their waveform or pitch.
     Their oscillators go on, so sync, ring modulation and the filter do not change.
     """
     out = []
-    for cycle, reg, value in log:
+    for cycle, reg, value in dump:
         voice, field = divmod(reg, 7)
         if voice < 3 and voice not in voices and field >= 4:
             value = value & 0xFE if field == 4 else 0
@@ -310,11 +310,11 @@ def solo(log: Log, voices: Collection[int]) -> Log:
     return out
 
 
-def scale_cutoff(log: Log, factor: float) -> Log:
+def scale_cutoff(dump: Dump, factor: float) -> Dump:
     """Multiply all 11-bit cutoffs, to hear another filter tuning."""
     lo = hi = 0
     out = []
-    for cycle, reg, value in log:
+    for cycle, reg, value in dump:
         if reg not in (0x15, 0x16):
             out.append((cycle, reg, value))
             continue
@@ -331,14 +331,14 @@ def scale_cutoff(log: Log, factor: float) -> Log:
 RELEASE = (1, 2, 3, 4, 6, 9, 11, 12, 15, 38, 75, 120, 150, 450, 750, 1200)
 
 
-def fade_end(log: Log) -> int:
-    """The cycle at which the last notes of a log are silent, if their gates are off."""
-    end = log[-1][0]
-    if next((value for _, reg, value in reversed(log) if reg == 24), 15) & 15 == 0:
+def fade_end(dump: Dump) -> int:
+    """The cycle at which the last notes of a dump are silent, if their gates are off."""
+    end = dump[-1][0]
+    if next((value for _, reg, value in reversed(dump) if reg == 24), 15) & 15 == 0:
         return end
     for voice in range(3):
         control = ad = sr = opened = closed = silent = 0
-        for cycle, reg, value in log:
+        for cycle, reg, value in dump:
             if reg == 7 * voice + 4:
                 if value & 1 > control & 1:
                     opened = cycle
@@ -361,19 +361,19 @@ def fade_end(log: Log) -> int:
 
 
 def render(
-    log: Log,
+    dump: Dump,
     chip: int = 8580,
     engine: EngineFactory = ReSidFp,
     clock: int = PAL,
     end: int | None = None,
 ) -> np.ndarray:
-    """Samples (-1..1, 48 kHz) of the log up to cycle `end`, by default until the last notes
+    """Samples (-1..1, 48 kHz) of the dump up to cycle `end`, by default until the last notes
     have faded."""
     if chip not in (6581, 8580):
         raise ValueError("chip must be 6581 or 8580")
     if end is None:
-        end = fade_end(log)
-    return engine(chip, clock).run([row for row in log if row[0] <= end], end)
+        end = fade_end(dump)
+    return engine(chip, clock).run([row for row in dump if row[0] <= end], end)
 
 
 def read_wav(path: str | Path) -> np.ndarray:
@@ -513,19 +513,19 @@ class Note:
         return ("" if self.attack else "~") + name + arp
 
 
-def notes(log: Log, step: int, clock: int = PAL) -> list[Note]:
+def notes(dump: Dump, step: int, clock: int = PAL) -> list[Note]:
     """Notes of all voices on a grid of `step` cycles from cycle 0, which must be on a step.
 
     Slides count as the note where they settle. Vibrato and detune are rounded away.
     """
     found: list[Note] = []
     points = 48  # looks per step
-    looks = np.arange(0, log[-1][0] + step, step / points)
+    looks = np.arange(0, dump[-1][0] + step, step / points)
     looks = looks[: len(looks) // points * points]
     for voice in range(3):
         rows = np.array(
             [(-1, field, 0) for field in (0, 1, 4)]
-            + [(c, reg - 7 * voice, v) for c, reg, v in log if reg - 7 * voice in (0, 1, 4)]
+            + [(c, reg - 7 * voice, v) for c, reg, v in dump if reg - 7 * voice in (0, 1, 4)]
         )
         lo, hi, control = (
             part[np.searchsorted(part[:, 0], looks, "right") - 1, 2]
@@ -604,10 +604,10 @@ def _voice_notes(
     return found
 
 
-def score(log: Log, step: int, bar: int = 16, clock: int = PAL) -> Text:
+def score(dump: Dump, step: int, bar: int = 16, clock: int = PAL) -> Text:
     """The notes as a table, one line per step in which something happens."""
     lines: dict[int, list[str]] = {}
-    for note in notes(log, step, clock):
+    for note in notes(dump, step, clock):
         lines.setdefault(note.step, ["", "", ""])[note.voice] = str(note)
     return Text(
         "\n".join(

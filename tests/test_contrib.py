@@ -48,7 +48,7 @@ def test_events_are_the_notes_that_sound() -> None:
 @pytest.mark.parametrize("late", [0, 7])
 def test_align_two_versions(late: int) -> None:
     a, b = make_page.Source(WALTZ, 20), make_page.Source(WALTZ, 20)
-    a.log = [(cycle + late * a.tick, reg, value) for cycle, reg, value in a.log]
+    a.dump = [(cycle + late * a.tick, reg, value) for cycle, reg, value in a.dump]
     make_page.align(a, b)
     n = 500
     assert (a.states()[:n] == b.states()[:n]).all()
@@ -56,7 +56,7 @@ def test_align_two_versions(late: int) -> None:
 
 def test_bars_move_with_the_sound() -> None:
     a, b = make_page.Source(WALTZ, 20), make_page.Source(WALTZ, 20)
-    b.log = [(cycle + 100 * b.tick, reg, value) for cycle, reg, value in b.log]
+    b.dump = [(cycle + 100 * b.tick, reg, value) for cycle, reg, value in b.dump]
     late = 100 * b.tick / b.clock
     b.bars = [bar + late for bar in b.bars]
     b.labels = [(start + late, length, name) for start, length, name in b.labels]
@@ -71,8 +71,8 @@ def test_short_hit_between_two_looks_is_seen() -> None:
     hit = make_page.Source(WALTZ, 1)
     hit.tick //= 4  # four calls in a frame: every fourth is looked at
     t = hit.tick
-    hit.log = [(0, 1, 28), (0, 6, 0xF4), (0, 4, 0x20)]
-    hit.log += [(41 * t, 4, 0x21), (42 * t, 4, 0x20), (400 * t, 4, 0x20)]
+    hit.dump = [(0, 1, 28), (0, 6, 0xF4), (0, 4, 0x20)]
+    hit.dump += [(41 * t, 4, 0x21), (42 * t, 4, 0x20), (400 * t, 4, 0x20)]
     events = hit.events(0)
     assert len(events) == 1
     assert events[0][0] == pytest.approx(41 * t / hit.clock, abs=0.02)

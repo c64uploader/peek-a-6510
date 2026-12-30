@@ -13,8 +13,8 @@ One Python package, [scripts/peek6510](./scripts/peek6510/), has a module per su
 | Module | For | Guide |
 |---|---|---|
 | `peek6510.vice` | run, inspect and debug programs in VICE | this file |
-| `peek6510.sound` | analyze `.sid` files; SID register logs to sound, measurements, scores | [sound.md](./references/sound.md) |
-| `peek6510.song`, `tune`, `review` | read any SID music, compose SID music as short text, also with other songs as references; check it; save it as `.sid`, `.prg` or `.mp3` | [compose.md](./references/compose.md) for the work, [tune.md](./references/tune.md) for the language |
+| `peek6510.sound` | analyze `.sid` files; SID dumps (register writes) to sound, measurements, scores | [sound.md](./references/sound.md) |
+| `peek6510.transcript`, `tune` | transcribe any SID music to text, as a reference; compose SID music as short text; check it; export it as `.sid`, `.prg` or `.mp3` | [compose.md](./references/compose.md) for the work, [tune.md](./references/tune.md) for the language |
 | `peek6510.image` | PNG or JPEG to C64 bitmaps | [image.md](./references/image.md) |
 
 `sound` and `image` install their packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.

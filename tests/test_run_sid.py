@@ -44,15 +44,15 @@ def test_run(tmp_path: Path) -> None:
     run = so.run_sid(sid(tmp_path), seconds=1)
     assert (run.title, run.author, run.released) == ("Tune", "Mé", "2026")
     assert (run.song, run.songs, run.chip, run.clock, run.tick) == (2, 3, 6581, so.PAL, 19656)
-    assert run.log[0] == (0, 0x18, 1)  # init gets the song from 0
+    assert run.dump[0] == (0, 0x18, 1)  # init gets the song from 0
     # INC 6, LDA 2, STA 4: written in the last cycle
-    assert run.log[1:4] == [(11, 0, 0x45), (17, 1, 0x1D), (23, 4, 0x21)]
-    assert run.log[4] == (19656 + 11, 0, 0x45)
+    assert run.dump[1:4] == [(11, 0, 0x45), (17, 1, 0x1D), (23, 4, 0x21)]
+    assert run.dump[4] == (19656 + 11, 0, 0x45)
     assert run.play_cycles == [30] * 50
     assert run.memory[0x1100] == 50
-    assert str(so.notes(run.log, 2 * run.tick)[0]) == "A4"
+    assert str(so.notes(run.dump, 2 * run.tick)[0]) == "A4"
     assert "song 2 of 3, 1.0 s, 151 writes" in repr(run)
-    assert so.run_sid(sid(tmp_path), song=3, seconds=0.1).log[0] == (0, 0x18, 2)
+    assert so.run_sid(sid(tmp_path), song=3, seconds=0.1).dump[0] == (0, 0x18, 2)
 
 
 def test_ntsc_and_timer_speed(tmp_path: Path) -> None:
@@ -68,7 +68,7 @@ def test_ntsc_and_timer_speed(tmp_path: Path) -> None:
 
 def test_writes_to_ram_under_io_are_not_sound(tmp_path: Path) -> None:
     hidden = bytes.fromhex("a934 8501 8d18d4 a937 8501 60")
-    assert so.run_sid(sid(tmp_path, play=hidden), seconds=0.1).log == [(0, 0x18, 1)]
+    assert so.run_sid(sid(tmp_path, play=hidden), seconds=0.1).dump == [(0, 0x18, 1)]
 
 
 @pytest.mark.parametrize(
@@ -110,7 +110,7 @@ def test_wrong_input(tmp_path: Path) -> None:
 def test_save_as_a_log(tmp_path: Path) -> None:
     run = so.run_sid(sid(tmp_path, flags=0x28), seconds=0.1)
     title = f"{run.title}, {run.author}, {run.released}"
-    so.save_log(tmp_path / "x.sidlog", run.log, run.tick, run.clock, title)
-    assert so.read_log(tmp_path / "x.sidlog", 0) == run.log
-    about = so.log_header(tmp_path / "x.sidlog")
+    so.save_dump(tmp_path / "x.dump", run.dump, run.tick, run.clock, title)
+    assert so.read_dump(tmp_path / "x.dump", 0) == run.dump
+    about = so.dump_header(tmp_path / "x.dump")
     assert about == {"title": "Tune, Mé, 2026", "tick": "17095", "clock": str(so.NTSC)}

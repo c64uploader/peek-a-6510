@@ -16,7 +16,7 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
-from peek6510 import review, sound, tune  # noqa: E402
+from peek6510 import check, sound, tune  # noqa: E402
 
 EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 HEAD = """
@@ -419,9 +419,9 @@ def test_a_slide_and_a_held_note_over_a_tempo_change() -> None:
 def test_some_bars_after_a_tempo_change() -> None:
     pytest.importorskip("pyresidfp")
     t = make("| @c C4:8 | . | .\ntempo 2\n| .:8 | . | .\n| .:8 | . | .\n| C4:8 | . | .")
-    assert t.log(4, 4)[-1][0] // t.tick < 16 + 40  # the bar and the rest of its release
+    assert t.dump(4, 4)[-1][0] // t.tick < 16 + 40  # the bar and the rest of its release
     # From tick 40; the first bar has the click of the volume register
-    got = review.review(t, 2, 4, every=1).loudness
+    got = check.check(t, 2, 4, every=1).loudness
     assert got[3, 3][1] < got[4, 4][1] - 30
 
 
@@ -453,11 +453,11 @@ def test_skip_row_and_restart_and_tuning() -> None:
 
 def test_part_of_a_tune_starts_with_all_registers() -> None:
     t = make("v9 | @a C4:8 | . | .\nv5 | D4:8 | . | .")
-    log = t.log(2, 2)
-    assert {reg for _, reg, _ in log[:25]} == set(range(25))
-    assert (24, 5) in {(reg, value) for _, reg, value in log[:25]}
+    dump = t.dump(2, 2)
+    assert {reg for _, reg, _ in dump[:25]} == set(range(25))
+    assert (24, 5) in {(reg, value) for _, reg, value in dump[:25]}
     with pytest.raises(ValueError, match="bars 1 to 2"):
-        t.log(2, 3)
+        t.dump(2, 3)
 
 
 @pytest.mark.parametrize(
@@ -493,7 +493,7 @@ def test_a_filter_changes_its_type() -> None:
         types("low 100 band")
 
 
-# Review -----------------------------------------------------------------------------------------
+# Check ------------------------------------------------------------------------------------------
 
 
 FAULTY = """
@@ -505,9 +505,9 @@ ins slow tri adsr c9 a8
 """
 
 
-def test_review_finds_clicks_and_lost_notes() -> None:
+def test_check_finds_clicks_and_lost_notes() -> None:
     pytest.importorskip("pyresidfp")
-    result = review.review(make(FAULTY))
+    result = check.check(make(FAULTY))
     assert set(result.clicks) == {("click", 0)}
     assert [(n.voice, n.row) for n in result.quiet] == [(2, 16)]
     assert list(result.loudness) == [(1, 3)]
@@ -515,19 +515,17 @@ def test_review_finds_clicks_and_lost_notes() -> None:
     assert abs(sound.level(result.mix) - result.loudness[1, 3][0]) < 3
 
 
-def test_review_of_some_bars_and_what_a_change_did(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_check_of_some_bars_and_what_a_change_did(monkeypatch: pytest.MonkeyPatch) -> None:
     pytest.importorskip("pyresidfp")
     t = make(FAULTY)
-    before = review.review(t, 2, 3)
+    before = check.check(t, 2, 3)
     assert list(before.loudness) == [(2, 3)]
     assert [(n.voice, n.row) for n in before.quiet] == [(2, 16)]
-    assert review.review(t, 2, 3).diff(before) == "nothing changed"
+    assert check.check(t, 2, 3).diff(before) == "nothing changed"
     jobs = []
-    popen = review.subprocess.Popen
-    monkeypatch.setattr(
-        review.subprocess, "Popen", lambda *a, **k: jobs.append(a) or popen(*a, **k)
-    )
-    after = review.review(t.edit("adsr 09 a8 wave 81 11", "adsr 39 a8"), 2, 3)
+    popen = check.subprocess.Popen
+    monkeypatch.setattr(check.subprocess, "Popen", lambda *a, **k: jobs.append(a) or popen(*a, **k))
+    after = check.check(t.edit("adsr 09 a8 wave 81 11", "adsr 39 a8"), 2, 3)
     assert len(jobs) == 2  # the mix and voice 1; the other voices are in memory
     changes = after.diff(before)
     assert re.search(r"click click \(voice 1\): \d+ dB on 2 notes -> \d+ dB", changes)
@@ -562,15 +560,15 @@ def test_show_and_edit() -> None:
 def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
     pytest.importorskip("pyresidfp")
     t = make("| @a C4:8 | . | .\n| D4:8 | . | .")
-    for name in ("x.tune", "x.wav", "x.sidlog"):
-        t.save(tmp_path / name)
+    for name in ("x.tune", "x.wav", "x.dump"):
+        t.export(tmp_path / name)
     assert tune.load(tmp_path / "x.tune") == t
     assert len(sound.read_wav(tmp_path / "x.wav")) > 0.8 * 48000
-    assert sound.read_log(tmp_path / "x.sidlog", 0) == t.log()
+    assert sound.read_dump(tmp_path / "x.dump", 0) == t.dump()
     with pytest.raises(ValueError, match="use .tune"):
-        t.save(tmp_path / "x.ogg")
+        t.export(tmp_path / "x.ogg")
     if shutil.which("ffmpeg"):
-        t.save(tmp_path / "x.mp3", first=2, last=2)
+        t.export(tmp_path / "x.mp3", first=2, last=2)
         assert (tmp_path / "x.mp3").stat().st_size > 10_000
 
 
@@ -581,12 +579,12 @@ def test_text_prints_without_quotes_in_a_session() -> None:
         assert repr(text) == str(text)
 
 
-def test_a_review_names_a_voice_that_is_hard_to_hear() -> None:
+def test_a_check_names_a_voice_that_is_hard_to_hear() -> None:
     pytest.importorskip("pyresidfp")
     lines = "filter thin high 7ff\nins lead saw adsr 00 f0\nins low tri adsr 00 f0"
     bars = "| @lead C4:8 | . | @low C2:8\n| D4:8 | . | D2:8\n| E4:8 | . | E2:8\n"
-    clear = review.review(make(f"{lines}\n{bars}"))
-    buried = review.review(make(f"{lines} filter thin\n{bars}"))
+    clear = check.check(make(f"{lines}\n{bars}"))
+    buried = check.check(make(f"{lines} filter thin\n{bars}"))
     assert clear.buried == [] and "hard to hear" not in repr(clear)
     assert [(voice, a, b) for voice, a, b, _ in buried.buried] == [(2, 1, 3)]
     assert "hard to hear: voice 3 bars 1-3: " in repr(buried)
@@ -595,26 +593,26 @@ def test_a_review_names_a_voice_that_is_hard_to_hear() -> None:
     rest = "| D4:8 | . | .\n"
     held = f"{lines} filter thin\n{rest * 2}| D4:8 | . | @low C2:8\n" + "| D4:8 | . | >:8\n" * 3
     held = held.replace("D4", "@lead D4")
-    found = review.review(make(held), every=2).buried
+    found = check.check(make(held), every=2).buried
     assert [x[:3] for x in found] == [(2, 3, 4)]
-    assert review.review(make(held), 4, 6, every=3).buried == []
+    assert check.check(make(held), 4, 6, every=3).buried == []
 
 
-def test_review_finds_late_notes() -> None:
+def test_check_finds_late_notes() -> None:
     pytest.importorskip("pyresidfp")
     t = make("ins lead saw adsr 00 f0\n" + "| @lead C4:4 D4:4 E4:4 F4:4 | . | .\n" * 2, bar=16)
-    clear = review.review(t)
+    clear = check.check(t)
     assert clear.late == [] and "late" not in repr(clear)
-    x, start = t.render(), review._sample(t, 20, 0)
+    x, start = t.render(), check._sample(t, 20, 0)
     x[start : start + 1920] = 0  # the first 40 ms of one note
-    ((note, ms),) = review._late(t, x, t.notes, 0)
+    ((note, ms),) = check._late(t, x, t.notes, 0)
     assert note.row == 20 and 35 <= ms <= 45
 
 
-def test_review_ignores_the_next_note_in_a_short_one() -> None:
+def test_check_ignores_the_next_note_in_a_short_one() -> None:
     pytest.importorskip("pyresidfp")
     bars = "| @p C3:2 C5:2 C3:2 C5:2 | . | .\n" + "| C5:4 C5:4 | . | .\n" * 2
-    assert review.review(make("tempo 2\nins p tri adsr 00 f0\n" + bars)).late == []
+    assert check.check(make("tempo 2\nins p tri adsr 00 f0\n" + bars)).late == []
 
 
 CLASHES = {  # the bars, and what clashes
@@ -632,19 +630,19 @@ def test_semitone_clashes(name: str) -> None:
     lines = "ins plk saw adsr 02 00\nins arp saw adsr 00 f0 pitch loop +0:2 +4:2 +7:2\n"
     lines += "ins kick pulse 800 adsr 00 f0 pitch =2000 =0800\n"
     t = make(lines + bars)
-    assert review._clashes(t, 0, 8) == clashes
+    assert check._clashes(t, 0, 8) == clashes
     held = make(lines + bars + "\n| > | > | .")
-    assert all(bar == 2 for bar, *_ in review._clashes(held, 8, 16))
+    assert all(bar == 2 for bar, *_ in check._clashes(held, 8, 16))
 
 
-def test_a_review_starts_without_the_settling_of_the_filter() -> None:
+def test_a_check_starts_without_the_settling_of_the_filter() -> None:
     pytest.importorskip("pyresidfp")
     t = make("filter f low 400 res 0\nins q tri adsr 00 60 filter f\n" + "| @q C3:8 | . | .\n" * 3)
-    levels = [x[0] for x in review.review(t, every=1).loudness.values()]
+    levels = [x[0] for x in check.check(t, every=1).loudness.values()]
     assert abs(levels[0] - levels[1]) < 1.5
 
 
-def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_cancelled_check_stops_its_processes(monkeypatch: pytest.MonkeyPatch) -> None:
     started = []
     popen = subprocess.Popen
 
@@ -652,13 +650,13 @@ def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch)
         started.append(popen([sys.executable, "-c", "import time; time.sleep(60)"], **options))  # type: ignore
         return started[-1]
 
-    monkeypatch.setattr(review, "_cache", {})
-    monkeypatch.setattr(review.subprocess, "Popen", sleeper)
+    monkeypatch.setattr(check, "_cache", {})
+    monkeypatch.setattr(check.subprocess, "Popen", sleeper)
     t = tune.load(EXAMPLES / "slow-waltz.tune")
     threading.Timer(1, os.kill, (os.getpid(), signal.SIGINT)).start()
     begin = time.monotonic()
     with pytest.raises(KeyboardInterrupt):
-        review.review(t, 1, 2)
+        check.check(t, 1, 2)
     assert time.monotonic() - begin < 10
     assert len(started) == 4 and all(p.wait(5) is not None for p in started)
 
@@ -673,11 +671,11 @@ ins a {wave} adsr 00 f0
 | . | . | @a {note}:16 | grain:16
 | . | . | > | plain:16""")
     end = t.at(16) * t.tick
-    log = t.log()
-    after = [(cycle, value) for cycle, reg, value in log if reg == 22 and cycle >= end]
+    dump = t.dump()
+    after = [(cycle, value) for cycle, reg, value in dump if reg == 22 and cycle >= end]
     assert [value for _, value in after] == [0x80]
-    assert not [w for w in t.log(2, 2) if w[1] == 22 and w[2] != 0x80]
-    return [(cycle, value) for cycle, reg, value in t.log(1, 1) if reg == 22]
+    assert not [w for w in t.dump(2, 2) if w[1] == 22 and w[2] != 0x80]
+    return [(cycle, value) for cycle, reg, value in t.dump(1, 1) if reg == 22]
 
 
 @pytest.mark.parametrize("wave", ["tri", "saw", "pulse 800"])
@@ -735,11 +733,11 @@ def test_the_last_notes_fade() -> None:
     assert table[38, 6] == 0  # hard restart before another note
     assert table[38, 13] == 0  # and before a rest
     assert (table[end - 3 :, 6] == 0xA9).all()
-    log = t.log()
-    closed = max(cycle for cycle, reg, _ in log if reg == 4)
-    assert sound.fade_end(log) == closed + 38 * tune.FRAME
+    dump = t.dump()
+    closed = max(cycle for cycle, reg, _ in dump if reg == 4)
+    assert sound.fade_end(dump) == closed + 38 * tune.FRAME
     x = t.render()
-    assert len(x) == pytest.approx(sound.fade_end(log) / sound.PAL * sound.RATE, abs=100)
+    assert len(x) == pytest.approx(sound.fade_end(dump) / sound.PAL * sound.RATE, abs=100)
     after = round(end * tune.FRAME / sound.PAL * sound.RATE)
     assert sound.level(x[after : after + 4800]) > sound.level(x[-4800:]) + 12
     stops = tune.parse(t.text.replace("end fade", "end cut"))
@@ -757,7 +755,7 @@ def test_a_log_with_an_open_gate_ends_with_its_last_write() -> None:
 
 
 @pytest.mark.parametrize(
-    ("log", "end"),
+    ("dump", "end"),
     [
         ([(0, 24, 0)], 0),  # volume 0
         ([(3, 4, 0)], 0),  # no waveform
@@ -766,17 +764,17 @@ def test_a_log_with_an_open_gate_ends_with_its_last_write() -> None:
         ([(2 * 1200, 6, 0xAF)], 2 * 1200),  # a long release in the silence after a note
     ],
 )
-def test_a_silent_voice_does_not_ring(log: sound.Log, end: int) -> None:
-    release = 0xA0 if log[0][0] == 2400 else 0xAF
+def test_a_silent_voice_does_not_ring(dump: sound.Dump, end: int) -> None:
+    release = 0xA0 if dump[0][0] == 2400 else 0xAF
     start = [(0, 24, 15), (0, 5, 0x09), (0, 6, release), (0, 4, 17), (1, 4, 16)]
-    writes = [(cycle * tune.FRAME, reg, value) for cycle, reg, value in [*start, *log]]
-    assert sound.fade_end(writes) <= max(end + 1, log[-1][0]) * tune.FRAME
+    writes = [(cycle * tune.FRAME, reg, value) for cycle, reg, value in [*start, *dump]]
+    assert sound.fade_end(writes) <= max(end + 1, dump[-1][0]) * tune.FRAME
 
 
 def test_a_note_that_decayed_to_nothing_does_not_ring() -> None:
     def ring(ticks: int) -> int:
-        log = [(0, 5, 0x02), (0, 6, 0x0F), (0, 4, 17), (ticks * tune.FRAME, 4, 16)]
-        return sound.fade_end(log) // tune.FRAME - ticks
+        dump = [(0, 5, 0x02), (0, 6, 0x0F), (0, 4, 17), (ticks * tune.FRAME, 4, 16)]
+        return sound.fade_end(dump) // tune.FRAME - ticks
 
     assert (ring(1), ring(20)) == (1200, 0)
 
@@ -784,6 +782,11 @@ def test_a_note_that_decayed_to_nothing_does_not_ring() -> None:
 def test_rests_at_the_end_are_part_of_the_sound() -> None:
     t = tune.parse("tempo 5\nbar 16\nins a tri adsr 09 a0\n| @a C4:4 .:12 | . | .")
     assert len(t.render()) == pytest.approx(t.seconds * sound.RATE, abs=100)
+
+
+def test_a_tune_checks_itself() -> None:
+    t = tune.parse("tempo 5\nbar 16\nins a tri adsr 09 a9\n" + "| @a C4:16 | . | .\n" * 3)
+    assert repr(t.check(2, 3, every=1)) == repr(check.check(t, 2, 3, every=1))
 
 
 def test_a_title() -> None:
@@ -794,5 +797,5 @@ def test_a_title() -> None:
 
 def test_clashes_use_the_note_names_of_the_tune() -> None:
     line = "ins a tri adsr 09 a9\n| @a D#4:32 | @a E4:32 | .\n"
-    assert "D#4-E4" in repr(review.review(tune.parse(line)))
-    assert "Eb4-E4" in repr(review.review(tune.parse(line.replace("D#", "Eb"))))
+    assert "D#4-E4" in repr(check.check(tune.parse(line)))
+    assert "Eb4-E4" in repr(check.check(tune.parse(line.replace("D#", "Eb"))))

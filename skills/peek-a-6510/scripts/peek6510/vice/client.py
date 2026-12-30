@@ -331,15 +331,15 @@ class Vice:
     ) -> Self:
         """Spawn a managed ``x64sc`` instance, wait for Binary Monitor, and connect.
 
-        ``sound=True`` plays audio, ``sound="out.wav"`` records it, and ``sound="out.sidlog"``
-        lists all SID register writes for ``peek6510.sound.read_log()``. Files are complete after
+        ``sound=True`` plays audio, ``sound="out.wav"`` records it, and ``sound="out.dump"``
+        lists all SID register writes for ``peek6510.sound.read_dump()``. Files are complete after
         ``quit()``. Playing and WAV need ``warp=False``.
         """
         suffix = "" if isinstance(sound, bool) else os.path.splitext(sound)[1].lower()
-        if not isinstance(sound, bool) and suffix not in (".wav", ".sidlog"):
-            raise ValueError(f"sound must be a .wav or .sidlog path, not {os.fspath(sound)!r}")
-        if sound and warp and suffix != ".sidlog":
-            raise ValueError("sound needs warp=False, except for a .sidlog")
+        if not isinstance(sound, bool) and suffix not in (".wav", ".dump"):
+            raise ValueError(f"sound must be a .wav or .dump path, not {os.fspath(sound)!r}")
+        if sound and warp and suffix != ".dump":
+            raise ValueError("sound needs warp=False, except for a .dump")
         exe = shutil.which(binary)
         if exe is None:
             raise FileNotFoundError(f"VICE binary not found on PATH: {binary!r}")
@@ -351,7 +351,7 @@ class Vice:
         if not sound:
             cmd += ["-sounddev", "dummy"]
         elif sound is not True:
-            driver = "dump" if suffix == ".sidlog" else "wav"
+            driver = "dump" if suffix == ".dump" else "wav"
             cmd += ["-sounddev", driver, "-soundarg", os.path.abspath(sound)]
         if headless:
             cmd.append("-console")
@@ -1903,7 +1903,7 @@ class Vice:
         return entries
 
     def cycle(self) -> int:
-        """CPU cycles since power-on, for example to cut a part out of a ``.sidlog``."""
+        """CPU cycles since power-on, for example to cut a part out of a ``.dump``."""
         return self._cpu_cycle()
 
     def _cpu_cycle(self, memspace: int = 0) -> int:
