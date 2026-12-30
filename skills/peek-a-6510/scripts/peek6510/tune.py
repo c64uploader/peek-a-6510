@@ -18,6 +18,7 @@ from ._text import Text
 from .sound import Log, np
 
 FM_PERIOD = 160  # cycles between two samples of a filter with `fm`
+BEND = 0.08  # seconds that `/G4` takes to its pitch
 FRAME = 19656  # cycles of a PAL frame, the time between two player calls unless a tune has its own
 WAVES = {"tri": 0x11, "saw": 0x21, "pulse": 0x41, "noise": 0x81}
 PITCHES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
@@ -581,9 +582,8 @@ class Note:
     pitch: int  # as in `midi`
     instrument: Instrument
     ties: list[tuple[int, int]] = field(default_factory=list)  # (rows after `row`, pitch)
-    slides: dict[int, int] = field(
-        default_factory=dict
-    )  # ties that slide: rows after `row`, length
+    # Ties that slide: rows after `row`, and rows of the slide, or None for a quick bend
+    slides: dict[int, int | None] = field(default_factory=dict)
 
     @property
     def end(self) -> int:
@@ -734,14 +734,34 @@ class Tune:
         pairs = enumerate(zip(self.bars, self.bars[1:], strict=False), 1)
         return [n * self.rows_per_bar for n, (a, b) in pairs if a.row_time != b.row_time]
 
-    def slide_step(self, row: int, rows: int, start: int, end: int) -> int:
-        """What a slide adds in a tick, in 1/65536 semitones. It arrives in its last tick."""
+    @property
+    def bend_ticks(self) -> int:
+        """Ticks of a quick bend, if its note is not shorter."""
+        return max(1, round(BEND * sound.PAL / self.tick))
+
+    def slide_steps(self, note: Note) -> dict[int, int]:
+        """The slides of a note: rows after its start, and `_slide_step`."""
+        points = [(0, note.pitch), *note.ties, (note.rows, 0)]
+        out = {}
+        for (_, before), (at, pitch), (stop, _) in zip(
+            points, points[1:], points[2:], strict=False
+        ):
+            if at in note.slides:
+                rows = note.slides[at]
+                most = self.bend_ticks if rows is None else None
+                out[at] = self._slide_step(note.row + at, rows or stop - at, pitch - before, most)
+        return out
+
+    def _slide_step(self, row: int, rows: int, way: int, most: int | None) -> int:
+        """What a slide adds in a tick, in 1/65536 semitones. It arrives in the last tick of these
+        rows, or after `most` ticks."""
         time = self._time(row + rows) - self._time(row)
         ticks = time >> 16
         if time & 0xFFFF == 0 and any(b.row_time & 0xFFFF for b in self.bars):
             ticks -= 1  # the rounding of `at` can take one
-        size = -(-(abs(end - start) << 16) // max(1, ticks))
-        return size if end >= start else -size
+        ticks = max(1, ticks if most is None else min(ticks, most))
+        size = -(-(abs(way) << 16) // ticks)
+        return size if way >= 0 else -size
 
     def at(self, row: int) -> int:
         """First tick of a row, from the start of the tune: rounded, and a half to even."""
@@ -790,8 +810,8 @@ class Tune:
                 s, length = note.instrument, stop - start
                 moves = {self.at(note.row + rows) - start: end for rows, end in note.ties}
                 slides = {
-                    self.at(row) - start: self.slide_step(row, rows, a, b)
-                    for row, rows, a, b in note_slides(note)
+                    self.at(note.row + rows) - start: step
+                    for rows, step in self.slide_steps(note).items()
                 }
                 changes = [
                     self.at(r) - start for r in self.tempo_changes if note.row < r < note.end
@@ -908,16 +928,6 @@ class Tune:
         return sound.render(log, chip=chip, end=(log[-1][0] // self.tick + 1) * self.tick)
 
 
-def note_slides(note: Note) -> list[tuple[int, int, int, int]]:
-    """Row, rows, first and last pitch of the slides in a note."""
-    points = [(0, note.pitch), *note.ties]
-    return [
-        (note.row + at, note.slides[at], before, pitch)
-        for (_, before), (at, pitch) in zip(points, points[1:], strict=False)
-        if at in note.slides
-    ]
-
-
 def _widths(
     spans: Sequence[tuple[int, int, Note]], rows: Collection[int] = ()
 ) -> dict[tuple[int, int], int]:
@@ -1009,7 +1019,7 @@ def load(path: str | Path) -> Tune:
 
 Event = tuple[
     str, int, int, Instrument | Filter | None
-]  # note, tied, slide, filter, > or .; pitch; rows
+]  # note, tied, bend, slide, filter, > or .; pitch; rows
 Cell = list[Event]
 
 
@@ -1258,8 +1268,9 @@ class _Parser:
                 if name in (".", ">"):
                     out.append((name, 0, rows, None))
                 else:
-                    kind = {"~": "tied", "/": "slide"}.get(name[0], "note")
-                    pitch = midi(name[1:] if kind != "note" else name)
+                    sign = "//" if name.startswith("//") else name[0]
+                    kind = {"~": "tied", "/": "bend", "//": "slide"}.get(sign, "note")
+                    pitch = midi(name.removeprefix(sign) if kind != "note" else name)
                     out.append(self.note(kind, pitch, rows, self.current[voice]))
         return self.full(out)
 
@@ -1329,10 +1340,10 @@ def parse(text: str) -> Tune:
                     problems.append(f"line {line.line}: voice {voice + 1}: no note to go on from")
                     last = Note(voice, row, rows, 60, UNKNOWN)
                 else:
-                    if kind in ("tied", "slide"):
+                    if kind != ">":
                         last.ties.append((row - last.row, pitch))
-                    if kind == "slide":
-                        last.slides[row - last.row] = rows
+                    if kind in ("bend", "slide"):
+                        last.slides[row - last.row] = rows if kind == "slide" else None
                     last.rows += rows
                 row += rows
     plays: list[Play] = []

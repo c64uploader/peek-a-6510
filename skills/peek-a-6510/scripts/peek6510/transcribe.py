@@ -54,6 +54,7 @@ class _Hit:
     base: int = 60
     ties: list[tuple[int, int]] = field(default_factory=list)
     slides: dict[int, int] = field(default_factory=dict)  # row of a tie -> rows of its slide
+    bends: set[int] = field(default_factory=set)  # those of them that are quick bends
     instrument: str = ""
 
 
@@ -139,7 +140,7 @@ def read(
         if aims := _aims(line[hit.start : hit.off]):
             line = line.copy()
             hit.glide, line[hit.start : hit.off] = aims
-        _melody(hit, line, states, time)
+        _melody(hit, line, states, time, tune.BEND * sound.PAL / tick)
         if not {hit.base, *(pitch for _, pitch in hit.ties)} <= set(NOTES):
             hit.base, hit.ties, hit.slides = 60, [], {}  # an effect; its table has the pitch
     count = max(hit.row + hit.rows for hit in hits)
@@ -499,8 +500,9 @@ def _aims(line: np.ndarray) -> tuple[int, np.ndarray] | None:
     return (glide, aim) if glide and jumps <= 0.4 * choices[0][0] and choices[0][0] >= 3 else None
 
 
-def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, time: _Time) -> None:
-    """The written pitch of a note, and later pitches without an attack."""
+def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, time: _Time, bend: float) -> None:
+    """The written pitch of a note, and later pitches without an attack. `bend`: ticks of a
+    quick bend."""
     line = pitch[hit.start : hit.off]
     tone = states[hit.start : hit.off, 7 * hit.voice + 4] & 0x80 == 0
     if not tone.any() or np.mean(tone) < 0.4:
@@ -529,6 +531,10 @@ def _melody(hit: _Hit, pitch: np.ndarray, states: np.ndarray, time: _Time) -> No
             inside = (hit.row + left) // time.bar == (hit.row + n - 1) // time.bar
             if n > left and inside and len(way) > 1 and way.min() > -0.1 and way.max() < 3:
                 hit.slides[left] = n - left
+                moves = np.abs(np.diff(line[max(a, 1) - 1 : b + 1])) > 0.05  # can end after its row
+                ticks = int(np.flatnonzero(moves).max(initial=0)) + 1
+                if abs(ticks - bend) <= abs(b - a - ticks):
+                    hit.bends.add(left)
                 n = left
             hit.ties.append((n, value))
 
@@ -1668,8 +1674,10 @@ def _cell_events(hits: list[_Hit], voice: int, bar: int, n: int) -> list[tuple[s
             if hit.row + x < a:
                 out.append(("", f">:{stop - start}"))
             else:
-                tie = ("/" if x in hit.slides else "~") if x else ""
-                size = min(stop - start, hit.slides.get(x, stop - start))
+                tie = ("/" if x in hit.bends else "//" if x in hit.slides else "~") if x else ""
+                size = stop - start
+                if tie == "//":
+                    size = min(size, hit.slides[x])
                 out.append((hit.instrument, f"{tie}{tune.note_name(pitch)}:{size}"))
                 if size < stop - start:
                     out.append(("", f">:{stop - start - size}"))

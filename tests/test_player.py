@@ -70,14 +70,14 @@ def test_the_player_writes_the_registers_of_the_tune(speed: str, tmp_path: Path)
 
 MOVING = """
 D:
-| @high C4:4 /G4:8 >:4 | @wide C2:2 /C5:14 | @sweep A4:16 | wobble:16
+| @high C4:4 //G4:8 >:4 | @wide C2:2 //C5:14 | @sweep A4:16 | wobble:16
 tempo 3.3
-| /C3:16 | >:3 ~E4:1 /D4:12 | /B4:1 /A4:1 /A3:14 | >
+| //C3:16 | >:3 ~E4:1 //D4:12 | //B4:1 //A4:1 //A3:14 | >
 tempo 7
-v9 | > | /C2:16 | @loops C4:4 /G4:12 | >
+v9 | > | //C2:16 | @loops C4:4 //G4:12 | >
 E = D v-2
 tempo 1
-v12 | @wide C4:1 /D4:15 | @high C4:16 | . | .
+v12 | @wide C4:1 //D4:15 | @high C4:16 | . | .
 """
 
 
@@ -106,10 +106,10 @@ ins d tri adsr 09 a8 filter other
 ins e tri adsr 09 a8 pitch +11:3 /-12:9 glide 5
 ins f saw adsr 09 a8 glide 2 now
 ins g tri adsr 09 a8 pitch =4400:2 +12 +0 glide 1 now vib 7 .3 after 4
-| @a C4:4 G4:4 ~C5:4 ~C5:1 /A3:3 | @b C1:2 B7:6 C0:8 | @c C4:4 .:4 E4:4 @d E2:4 | grain:8 plain:8
+| @a C4:4 G4:4 ~C5:4 ~C5:1 //A3:3 | @b C1:2 B7:6 C0:8 | @c C4:4 .:4 E4:4 @d E2:4 | grain:8 plain:8
 | @d C4:2 @a C3:6 .:2 C6:6 | > | @c C2:8 ~C7:8 | .
 | @e C7:8 C1:8 | @e C1:4 C7:6 C1:6 | . | .
-| @f C4:2 C4:2 C7:4 ~C1:4 /E1:4 | @g C1:4 B6:4 @f C1:4 @a C5:4 | @f .:4 E4:4 @g F4:2 G4:6 | ."""
+| @f C4:2 C4:2 C7:4 ~C1:4 //E1:4 | @g C1:4 B6:4 @f C1:4 @a C5:4 | @f .:4 E4:4 @g F4:2 G4:6 | ."""
 
 
 @needs_cl65
@@ -134,7 +134,7 @@ filter f low 600 /180:20 low+high 180:30 loop band /400:40 low 300:200 res a mut
 
 A:
 | @lead A4:4 C5:4 ~E5:8 | @kick C2:2 @soft A3:14 | @slow A2:16 | COLUMN
-| >:6 @odd C3:10 | @slow C4:3 E4:13 | @again C4:5 ~G4:5 /C5:6 | .
+| >:6 @odd C3:10 | @slow C4:3 E4:13 | @again C4:5 ~G4:5 //C5:6 | .
 tempo 2
 v9 | @lead C1:16 | @lead C6:15 .:1 | @odd A3:9 >:3 C1:4 | .
 tempo 1
@@ -181,9 +181,19 @@ def test_the_interrupt_of_filter_fm(tmp_path: Path) -> None:
 
 
 @needs_cl65
+@pytest.mark.parametrize("speed", ["", "tick 4914\n"])
+def test_quick_bends(speed: str, tmp_path: Path) -> None:
+    text = f"{speed}tempo 5\nbar 8\nins a saw adsr 09 a8\nins b tri adsr 09 a8 vib 7 .3 after 4\n"
+    text += "| @a C4:2 /G4:6 | @b C0:4 /B7:2 /C0:2 | @a C5:7 /C2:1\ntempo 1\n"
+    text += "| /C4:1 /C5:1 /E4:6 | /C4:8 | >:8\n| @b C4:7 /G2:1 | > | /C4:8\ntempo 2.5\n"
+    text += "| > | /C4:1 >:7 | /C4:4 .:4\n"
+    assert compare(tune.parse(text), tmp_path / "x.sid") == []
+
+
+@needs_cl65
 def test_a_filter_does_not_touch_the_slides(tmp_path: Path) -> None:
     text = """tempo 5\nbar 16\nfilter pad band 180 /240:60 res f\nins a saw adsr 09 a8
-| @a C4:1 /C6:15 | @a C3:1 /C5:15 | @a C5:1 /C2:15 | .:1 pad:3 pad:12"""
+| @a C4:1 //C6:15 | @a C3:1 //C5:15 | @a C5:1 //C2:15 | .:1 pad:3 pad:12"""
     assert compare(tune.parse(text), tmp_path / "x.sid") == []
 
 
@@ -340,7 +350,7 @@ def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
         ("ins z tri adsr 09 a8 pitch +0.999\n| @z B7:16 | . | .", "only C0 to B7"),
         ("| . | . | .", "no notes"),
         ("tempo 260\nins z tri adsr 09 a8\n| @z C4:16 | . | .", "tempo below 256"),
-        ("ins z tri adsr 09 a8\n| @z C4:8 /C8:8 | . | .", "only C0 to B7"),
+        ("ins z tri adsr 09 a8\n| @z C4:8 //C8:8 | . | .", "only C0 to B7"),
         ("ins z tri adsr 09 a8\n| @z C4:16 | . | .\n"
          + "".join(f"tempo {1 + n / 100}\n| > | . | .\n" for n in range(256)), "256 tempos"),
         ("tempo 255\nbar 300\nins z tri adsr 09 a8\n| @z C4:300 | . | .", "65535 ticks"),

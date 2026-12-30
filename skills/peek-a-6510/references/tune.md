@@ -69,7 +69,8 @@ Use these words, in the text, the code and when you talk to the user:
 | **Tempo** (or speed) | Ticks per row. `tempo 5` at one tick per frame on PAL: 1/10 s per row. The same music at 2x needs `tempo 10`. With a fraction, rows differ by one tick: `tempo 3.25` has rows of 3 and of 4 ticks |
 | **Instrument** | The sound of a note: waveform, ADSR, pulse width and pitch, tick by tick |
 | **Tied note** | A new pitch without a new attack (legato) |
-| **Slide** | A tied note that moves to its pitch step by step (portamento, glide) |
+| **Bend** | A tied note that moves to its pitch quickly, in about 0.08 s, and then stays there |
+| **Slide** | A tied note that moves to its pitch over some rows (portamento) |
 | **Section** | Some bars of all three voices. Not a tracker pattern, which belongs to one voice |
 | **Arpeggio pattern** (`arp`) | The notes of a chord by number, played one after another with a rhythm. Each is a note of its own, with an attack |
 | **Table arpeggio** | The classic SID chord effect: one note whose pitch jumps between the notes of a chord every tick or few. Part of an instrument (`pitch +0 +4 +7 +0 +4 +7`). With `loop` it goes on until the note ends: `pitch loop +0 +4 +7` |
@@ -104,7 +105,7 @@ v10 | @lead D5:24 E5:8 | up Dm | @bass D2:8 @kick C2:4 @bass D2:20
 B = A v+2
 B.2 | G5:16 ~A5:16 | = | =
 End:
-v8 | @echo D5:16 /D4:8 >:8 | up Dm | D2:32
+v8 | @echo D5:16 ~A4:16 | up Dm | D2:32
 | . | . | >
 ```
 
@@ -114,7 +115,8 @@ v8 | @echo D5:16 /D4:8 >:8 | up Dm | D2:32
 |---|---|
 | `Eb4:2` | pitch and length in rows. C4 is middle C, A4 is 440 Hz |
 | `~F4:2` | tied note: new pitch without a new attack |
-| `/G4:8` | slide: from the note before to G4 without a new attack, evenly over all 8. It arrives at the end, so `C4:4 /G4:2 >:6` then holds G4 |
+| `/G4:8` | quick bend: from the note before to G4 without a new attack, in about 0.08 s. G4 is then held for the rest of the 8 rows |
+| `//G4:8` | long slide: evenly over all 8 rows, so it reaches G4 only at the end. An effect, such as a fall or a siren. Not for a melody |
 | `.:2`, `>:2` | rest; hold the note before |
 | `:2 C4 D4 . E4` | one length for all that follow in this voice and bar |
 | `.` or `>` alone | a silent bar; hold through the bar |
@@ -137,7 +139,7 @@ v8 | @echo D5:16 /D4:8 >:8 | up Dm | D2:32
 | `+12 loop +0 +4 +7` | at the end go back to `loop`, until the note ends |
 | `200 loop /a00:100 /200:100` | a slow wobble, 200 ticks long |
 
-A tied note or a slide does not start the tables again.
+A tied note, a bend or a slide does not start the tables again.
 
 ### Instruments
 
@@ -152,13 +154,12 @@ A tied note or a slide does not start the tables again.
 | `gateoff 4` | gate off after 4 ticks: with a slow attack the note stays soft, then fades with its release. Hold it with `>`: before a rest, as before a note, the hard restart cuts the release off |
 | `pitch +12 +7 +0`, `pitch =4400 /=0800:12` | semitones from the note, or fixed frequency registers, such as for a drum that falls to `$0800`. `+0.07` detunes |
 | `vib 11 .1 after 40 rise 30` | a swing of 11 ticks and 0.1 semitones, starts 40 ticks after the note, full 30 ticks later. Without them: `after 20 rise 20` |
-| `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too. Use `now` at one tick per frame, where that tick is long enough to hear as a wrong note. `/G4:8` slides evenly instead, over a length you choose. Not for a melody: there every note would start out of tune. Bend only the few notes that need it, quickly: `/E5:1 >:5` |
 | `hr 3` | ticks of hard restart (gate off, `ADSR` 0) before the next note; 3 is the default. With `hr 0` this note rings on into the next one: use it before a slow attack, which else starts from silence |
 | `filter wah` | its notes go through this filter and start it |
 
 To switch off what an instrument takes from another one or from a default: `gateoff 0`, `vib 0`, `glide 0`, `filter none`, `skip none`.
 
-**To copy how a real player works** there are four more. Tunes read from a song can need them; you can do without them in your own:
+**To copy how a real player works** there are five more. Tunes read from a song can need them. Do not use them in your own:
 
 | Write | For |
 |---|---|
@@ -166,6 +167,7 @@ To switch off what an instrument takes from another one or from a default: `gate
 | `hr 2 0f 00` | in the hard restart, attack-decay is `0f` and sustain-release `00`, not 0 |
 | `vib 8 =c after 20` | each tick adds or takes `$c` in the frequency register, the same at every pitch: 2 ticks up, 4 down, 2 up |
 | `skip row` | pulse width and vibrato stand still on the first tick of each row |
+| `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too |
 
 ### Filter
 
@@ -180,7 +182,7 @@ ins bass saw adsr 0a a8 filter wah
 
 The SID has one filter for all voices. Its type is `low`, `band`, `high` or a sum such as `low+high`. Another type between the cutoffs holds from there on: `low+high 1f8 low 040 /010:6` starts with one bright tick, a click that makes a kick or a bass clear. The cutoff goes from `000` to `7ff`, with loops and ramps; `res` from `0` to `f`. `mute3` silences voice 3.
 
-- **In an instrument:** its notes are filtered and start the cutoff again. The newest note of all voices moves it, voice 1 if two start together. A tied note or a slide does not.
+- **In an instrument:** its notes are filtered and start the cutoff again. The newest note of all voices moves it, voice 1 if two start together. A tied note, a bend or a slide does not.
 - **In the fourth column,** which can be left out: `NAME:8`, `.:8`, `>:8`, as in a voice. It alone decides the cutoff, and which `voices` are filtered (default: all).
 - **Grain:** with `fm 70` at the end of a filter, the output of voice 3 moves the cutoff up by as much as `70` (hex, in steps of 8), about 6,160 times per second: a rough, metallic sound. Hold a low note with `tri` on voice 3, such as C3, and silence it with `mute3`. On a C64 this takes about 40% of the CPU while it plays.
 - **Clicks:** on a 6581 a voice jumps when it goes into the filter or out of it. If its first note has a filter, that happens before the music. In the middle of a tune do it while something loud plays.
@@ -202,7 +204,7 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 
 In 30 real tunes by different players, 60 s of each, half had at least 99.8% of the waveforms and pulse widths, 99% of the cutoffs and 98% of the pitch right. That is with narrower limits than in the table: 5 cents, 16 steps of the pulse width, 8 of the cutoff. The weakest had 83% of the pitch and 68% of the pulse widths.
 
-- Slides are read if the pitch is steady before and after them, and they stay in one bar. A quick one can come back as a tied note.
+- Bends and slides are read if the pitch is steady before and after them, and they stay in one bar. A bend of one or two semitones can come back as a tied note.
 - Bar lines are a guess: 32 or 16 rows from the first note. Pass `bar=24` for a waltz.
 - A tempo that comes back as twice or half the written one is the same music with other row lengths. A warning about the beat means that some notes fit no tempo: read a shorter part.
 - An instrument that plays in several ways comes back as several instruments, such as `pulse3` and `pulse4 = pulse3 ...`.
@@ -225,6 +227,7 @@ In 30 real tunes by different players, 60 s of each, half had at least 99.8% of 
 | `dB` of each voice | Is the voice that leads in front? Does the background stay there? Is the fullest place the one in the plan? |
 | `attack` | Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
 | `almost silent` | Is the note too short for its attack? |
+| Bends and slides | Is each one there for a reason? The reader found only 5 in 17 real songs, none longer than 0.22 s. A melody mostly goes from note to note without them |
 | Voice 1 alone, start to end | What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing |
 | `C64` | Does it build? Is one part much larger than you expect? Many table rows come from effects written out tick by tick: use `loop`, a ramp, `vib` or a sweep. Many instruments that differ a little can often be one |
 | A voice with two jobs | Does one cut off a note of the other that should ring? |
@@ -267,7 +270,7 @@ irq:
 ```
 
 - **Speed:** call `tune_play` every `TICK` cycles (`TICK` is in the data). 19656 is one PAL frame, as here. For other values use a CIA timer.
-- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.3 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`), 25 if all `pitch`, all `pulse` or all cutoff tables together have more than 256 rows, and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
+- **Memory:** the player has 2.5 KB, 0.3 KB more if the tune uses the filter, and 0.2 KB more each for bends and slides, `glide` and `fm`. Northern Water, 2 minutes, has 1.4 KB of data; Clockwork SID, with all its filters and glides, has 4.3 KB. The player also needs 17 bytes of zero page from `TUNE_ZP` (`$02`), 25 if all `pitch`, all `pulse` or all cutoff tables together have more than 256 rows, and 2 KB of RAM from `TUNE_SQUARES` (`$c000`, the start of a page). Leave both alone. To move them, define the names before the `.include` lines.
 - **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `save` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
 - **Time:** the longest call takes about 24 raster lines in Northern Water, 15 on average, and 52 in Clockwork SID, 22 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
 - **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` tables together, 256 in each single `pitch`, `pulse` or cutoff table, 96 filters, 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `t.size` and `save` say which one a tune breaks.

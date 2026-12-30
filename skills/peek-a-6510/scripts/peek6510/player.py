@@ -362,10 +362,7 @@ def _split(tune: Tune, note: Note) -> list[Event]:
     a long one has 255, so that the hard restart fits in it."""
     out: list[Event] = []
     starts = [(0, note.pitch), *note.ties]
-    steps = {
-        row - note.row: tune.slide_step(row, rows, a, b)
-        for row, rows, a, b in language.note_slides(note)
-    }
+    steps = tune.slide_steps(note)
     for (at, pitch), (stop, _) in zip(starts, [*starts[1:], (note.rows, 0)], strict=True):
         kind = (TIE,) if at else ()
         if at in steps:

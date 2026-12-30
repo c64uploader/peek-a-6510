@@ -350,25 +350,36 @@ def semitones(t: tune.Tune, voice: int = 0) -> Any:
 
 
 def test_a_slide_is_even_and_arrives_in_its_last_tick() -> None:
-    line = semitones(make("| @b C4:8 | . | .\n| /G4:8 | . | ."))
+    line = semitones(make("| @b C4:8 | . | .\n| //G4:8 | . | ."))
     assert np.abs(line[:40] - 60).max() < 0.05
     steps = np.diff(line[39:80])
     assert np.abs(steps - 7 / 40).max() < 0.03
     assert abs(line[79] - 67) < 0.02 and line[78] < 66.9
-    down = semitones(make("| @b C4:2 /G3:2 >:2 /C4:2 | . | ."))
+    down = semitones(make("| @b C4:2 //G3:2 >:2 //C4:2 | . | ."))
     assert abs(down[19] - 55) < 0.02 and np.ptp(down[19:30]) < 0.001
     assert abs(down[39] - 60) < 0.02
 
 
 def test_a_slide_starts_from_the_note_before() -> None:
-    t = make("| @b C4:2 ~E4:2 /G4:4 | . | .")
+    t = make("| @b C4:2 ~E4:2 //G4:4 | . | .")
     assert (t.registers(ring=0)[:37, 4] == 0x11).all()  # no attack
     line = semitones(t)
     assert abs(line[19] - 64) < 0.02 and abs(line[20] - 64 - 3 / 20) < 0.03
-    assert "no note to go on from" in problems("| @b .:8 | . | .\n| /G4:8 | . | .")
-    assert "no note to go on from" in problems("| @b C4:4 .:2 /G4:2 | . | .")
-    for word in ("~/G4", "/~G4", "//G4"):
+    assert "no note to go on from" in problems("| @b .:8 | . | .\n| //G4:8 | . | .")
+    assert "no note to go on from" in problems("| @b C4:4 .:2 //G4:2 | . | .")
+    for word in ("~/G4", "/~G4", "///G4"):
         assert "cannot read the note" in problems(f"| @b C4:4 {word}:4 | . | .")
+
+
+def test_a_quick_bend_takes_the_same_time_in_every_note() -> None:
+    line = semitones(make("| @b C4:2 /G4:6 | . | .\n| /C4:1 >:7 | . | ."))
+    assert np.abs(line[10:15] - [61.75, 63.5, 65.25, 67, 67]).max() < 0.03
+    assert np.abs(line[40:45] - [65.25, 63.5, 61.75, 60, 60]).max() < 0.03
+    assert np.ptp(line[13:40]) < 0.001 and np.ptp(line[43:]) < 0.001
+    double = semitones(make("tick 9828\n| @b C4:2 /G4:6 | . | ."))  # the same time, more ticks
+    assert double[16] < 66.5 and abs(double[17] - 67) < 0.02
+    short = semitones(make("tempo 2\n| @b C4:2 /G4:1 /C4:5 | . | ."))  # a note of two ticks
+    assert np.abs(short[4:10] - [63.5, 67, 65.25, 63.5, 61.75, 60]).max() < 0.03
 
 
 def test_the_tempo_changes_at_a_bar() -> None:
@@ -398,7 +409,7 @@ def test_mistakes_in_tempo_changes() -> None:
 
 
 def test_a_slide_and_a_held_note_over_a_tempo_change() -> None:
-    t = make("| @b C4:4 /G4:4 | @b C3:8 | .\ntempo 3\n| /C4:8 | >:8 | .")
+    t = make("| @b C4:4 //G4:4 | @b C3:8 | .\ntempo 3\n| //C4:8 | >:8 | .")
     line = semitones(t)
     assert abs(line[39] - 67) < 0.02 and abs(line[63] - 60) < 0.02
     assert (t.registers(ring=0)[:60, 11] == 0x11).all()
@@ -491,9 +502,19 @@ def test_reading_finds_tied_notes_and_copies() -> None:
 
 
 def test_reading_finds_slides() -> None:
-    body = "| @a C4:4 /G4:2 >:2 | @b C3:8 | .\n| @a E4:1 E4:3 D4:4 | @b G3:8 | .\n"
+    body = "| @a C4:4 //G4:2 >:2 | @b C3:8 | .\n| @a E4:1 E4:3 D4:4 | @b G3:8 | .\n"
     reading = transcribe.read(make(body * 4).log(), bar=8)
-    assert " C4:4 /G4:2 >:2 |" in reading.text
+    assert " C4:4 //G4:2 >:2 |" in reading.text
+    assert reading.match["pitch"] == 100
+
+
+@pytest.mark.parametrize("tempo", [3, 5])
+def test_reading_tells_a_quick_bend_from_a_slide(tempo: int) -> None:
+    body = "| @a C4:8 /G4:8 | @b :1 C3 D3 . E3 C3 D3 . E3 C3 D3 . E3 C3 D3 . E3 | .\n"
+    body += "| @a E4:1 E4:7 //A4:4 >:4 | @b G3:3 A3:13 | .\n"
+    reading = transcribe.read(make(f"tempo {tempo}\n" + body * 4, bar=16).log(), bar=16)
+    assert " C4:8 /G4:8 " in reading.text
+    assert "//A4:4 >:4" in reading.text
     assert reading.match["pitch"] == 100
 
 
