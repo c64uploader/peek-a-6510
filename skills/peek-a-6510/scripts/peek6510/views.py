@@ -27,16 +27,16 @@ START = 24  # ticks from the start of a note in which the sounds view compares n
 # 1. Writes to registers per tick --------------------------------------------------------------
 
 
-def registers(log: Log, tick: int, phase: int = 0) -> tuple[np.ndarray, list[list[int]]]:
+def registers(log: Log, tick: float, phase: int = 0) -> tuple[np.ndarray, list[list[int]]]:
     """Registers at the end of every tick, and the ticks in which each voice has an attack.
 
     `phase`: cycles from the start of the log to the first cut between two ticks."""
-    count = (log[-1][0] - phase) // tick + (phase > 0) + 2
+    count = int((log[-1][0] - phase) // tick) + (phase > 0) + 2
     table = np.zeros((count, 25), np.int64)
     attacks: list[list[int]] = [[], [], []]
     now, f = [0] * 25, 0
     for cycle, reg, value in log:
-        g = max(0, (cycle - phase) // tick + (phase > 0))
+        g = max(0, int((cycle - phase) // tick) + (phase > 0))
         while f < g:
             table[f] = now
             f += 1
@@ -59,20 +59,24 @@ def cutoff(states: np.ndarray) -> np.ndarray:
     return states[:, 21] & 7 | (states[:, 22] & 255) << 3
 
 
-def _quiet(log: Log, tick: int) -> tuple[float, int]:
+def _quiet(log: Log, tick: float) -> tuple[float, int]:
     """The longest part of a tick with hardly any writes: its share of the tick, and its middle."""
     cycles = np.array([cycle for cycle, reg, _ in log if reg < 21]) % tick
-    count = np.bincount(cycles * 100 // tick, minlength=100)
+    if not len(cycles):
+        raise ValueError("no voice is ever written: nothing to read")
+    count = np.bincount((cycles * 100 // tick).astype(int), minlength=100)
     busy = np.flatnonzero(count > 0.002 * len(cycles))
     size, start = max(
         (b - a - 1, a + 1) for a, b in zip(busy, [*busy[1:], busy[0] + 100], strict=True)
     )
-    return size / 100, int((start + size / 2) * tick / 100) % tick
+    return size / 100, int((start + size / 2) * tick / 100 % tick)
 
 
-def _speed(log: Log) -> tuple[int, int]:
+def _speed(log: Log) -> tuple[float, int]:
     """Cycles in a tick, and where to cut: a player writes in bursts, one in each tick."""
-    ticks = [frame // n for frame in (tune.FRAME, sound.NTSC_FRAME) for n in range(1, 9)]
+    frames = (tune.FRAME, sound.NTSC_FRAME)
+    # a part of a frame by the raster beam, or rounded down for a timer
+    ticks = [tick for f in frames for n in range(1, 9) for tick in {f // n, f / n}]
     (share, phase), tick = max((_quiet(log, tick), tick) for tick in ticks)
     if share < 0.3:
         raise ValueError("cannot tell how often the player runs: give `tick`, the cycles between")
@@ -166,7 +170,7 @@ class Song:
     """The views of a register log. Rows and bars count from the first note."""
 
     title: str
-    tick: int  # cycles between two calls of the player
+    tick: float  # cycles between two calls of the player
     clock: int
     bar: int  # rows in a bar
     states: np.ndarray  # 25 registers per tick
@@ -240,22 +244,22 @@ class Song:
                 out[hit.voice].append((hit, note, name, columns))
         return [sorted(notes, key=lambda x: x[0].start) for notes in out]
 
-    def _fixed(self, notes: list[tuple[Hit, int, dict[str, list[str]]]]) -> dict[int, str]:
+    def _frequency(self, hit: Hit, i: int) -> int:
+        low, high = self.states[hit.start + i, 7 * hit.voice : 7 * hit.voice + 2]
+        return int(low | high << 8)
+
+    def _fixed(self, notes: list[tuple[Hit, int, dict[str, list[str]]]]) -> dict[int, int]:
         """Ticks in which notes of different pitch have the same frequency, as in most drums."""
         out = {}
-        for i in range(START):
+        for i in range(1, START):  # the first tick can have the pitch of the note before
             rows = [(hit, note) for hit, note, _ in notes if hit.start + i < hit.stop]
             if not rows:
                 break
-            low = 7 * rows[0][0].voice
-            values = [
-                int(self.states[hit.start + i, low] | self.states[hit.start + i, low + 1] << 8)
-                for hit, _ in rows
-            ]
+            values = [self._frequency(hit, i) for hit, _ in rows]
             value, n = Counter(values).most_common(1)[0]
             same = {note for (_, note), x in zip(rows, values, strict=True) if x == value}
             if len(same) > 1 and n >= 0.8 * len(rows):
-                out[i] = f"={value:04x}"
+                out[i] = value
         return out
 
     # The views
@@ -267,7 +271,7 @@ class Song:
         lines = [
             f"{self.title or 'no title'}: {seconds:.0f} s, "
             f"{self.row(last) // self.bar + 1} bars of {self.bar} rows, {size:.4g} ticks per row, "
-            f"{self.tick} cycles per tick; {near:.0%} of the notes start on a row"
+            f"{self.tick:g} cycles per tick; {near:.0%} of the notes start on a row"
         ]
         if near < 0.9:
             lines.append("The tempo changes, or notes start between rows: bars and rows can be off")
@@ -308,19 +312,22 @@ class Song:
             ]
             fixed = self._fixed(notes)
 
-            def heard(values: list[str], fixed: dict[int, str] = fixed) -> list[str]:
-                return [
-                    value if value == "." else fixed.get(i, value) for i, value in enumerate(values)
-                ]
+            def heard(hit: Hit, values: list[str], fixed: dict[int, int] = fixed) -> list[str]:
+                """With the frequency register where the notes of the sound share it."""
+                out = list(values)
+                for i, value in fixed.items():
+                    if i < len(out) and out[i] != "." and self._frequency(hit, i) == value:
+                        out[i] = f"={value:04x}"
+                return out
 
             for key, values in columns.items():
-                lines.append(f"  {key:7}{fold(heard(values) if key == 'pitch' else values)}")
+                lines.append(f"  {key:7}{fold(heard(hit, values) if key == 'pitch' else values)}")
             for key in ("pitch", "cutoff"):
                 other: Counter[str] = Counter()
-                for _, _, moves in notes:
+                for one, _, moves in notes:
                     a, b = moves.get(key, [])[:START], columns.get(key, [])
                     if key == "pitch":
-                        a, b = heard(a), heard(b)
+                        a, b = heard(one, a), heard(hit, b)
                     if a[1:] != b[1 : len(a)]:  # the first tick often has the value of before
                         other[fold(a, 14)] += 1
                 lines += [f"  {key} of {n} others: {x}" for x, n in other.most_common(4)]
@@ -378,7 +385,7 @@ class Song:
 
 
 def load(
-    music: str | Path | SidRun | Log, tick: int | None = None, bar: int = 16, title: str = ""
+    music: str | Path | SidRun | Log, tick: float | None = None, bar: int = 16, title: str = ""
 ) -> Song:
     """A `.sidlog`, or the result of `run_sid`, `read_log` or `Tune.log`.
 
@@ -391,16 +398,19 @@ def load(
     elif isinstance(music, str | Path):
         path = Path(music)
         about = sound.log_header(path)
+        about = about if "tick" in about else {}
         title = title or about.get("title", path.stem)
         clock = int(about.get("clock", clock))
         log = sound.read_log(path, 0 if about else None)
         if about:
-            tick = int(about["tick"])
+            tick = tick or int(about["tick"])
         elif tick:
             phase = _quiet(log, tick)[1]
         else:
             tick, phase = _speed(log)
-            clock = sound.PAL if tune.FRAME % tick < 9 else sound.NTSC
+            clock = (
+                sound.PAL if tune.FRAME % tick < 9 or tune.FRAME / tick % 1 < 0.01 else sound.NTSC
+            )
     else:
         log = music
         tick, phase = (tick, _quiet(log, tick)[1]) if tick else _speed(log)

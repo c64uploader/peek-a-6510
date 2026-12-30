@@ -17,7 +17,8 @@ from pathlib import Path
 from . import sound
 from ._text import Text
 from .sound import RATE, Log, np
-from .tune import Note, Tune, note_name
+from .tune import FIXED, FRAME, Note, Tune, note_name
+from .views import RELEASE, pitch
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
 
@@ -70,7 +71,8 @@ class Review:
                 f"bar {bar} {note_name(a)}-{note_name(b)} {n} rows"
                 for (bar, a, b), n in self.clashes.items()
             ]
-            out["semitone clashes"] = ", ".join(places[:8] + ["..."] * (len(places) > 8))
+            more = [f"and {len(places) - 8} more in `clashes`"] if len(places) > 8 else []
+            out["semitone clashes"] = ", ".join(places[:8] + more)
         out["C64 (whole tune)"] = self.tune.size
         return out
 
@@ -107,10 +109,11 @@ def review(
     zero = (first - 1) * tune.rows_per_bar
     notes = [n for n in tune.notes if zero <= n.row < last * tune.rows_per_bar]
     loudness, buried = {}, []
+    steady = [_steady(x) for x in (mix, *voices)]
     for n in range(first, last + 1, every):
         stop = min(last, n + every - 1)
         a, b = (_sample(tune, k * tune.rows_per_bar, zero) for k in (n - 1, stop))
-        loudness[n, stop] = tuple(sound.level(x[a:b]) for x in (mix, *voices))
+        loudness[n, stop] = tuple(sound.level(x[a:b]) for x in steady)
         for voice, x in enumerate(voices):
             low = _below(
                 tune, mix, x, [k for k in tune.notes if k.voice == voice], (n - 1, stop), zero
@@ -124,7 +127,7 @@ def review(
         quiet += _quiet(tune, x, mine, zero)
         late += _late(tune, x, mine, zero)
     attacks = _attacks(tune, voices, notes, zero)
-    clashes = _clashes(tune, notes)
+    clashes = _clashes(tune, zero, last * tune.rows_per_bar)
     return Review(tune, first, last, mix, loudness, attacks, clicks, quiet, buried, late, clashes)
 
 
@@ -195,6 +198,16 @@ def _sample(tune: Tune, row: int, zero: int) -> int:
 
 def _db(x: np.ndarray) -> float:
     return 10 * math.log10(float(np.mean(np.square(x))) + 1e-14)
+
+
+def _steady(x: np.ndarray) -> np.ndarray:
+    """Without the slow drift below about 10 Hz, such as the settling at the start of a tune."""
+    size = RATE // 20
+    n = len(x) // size
+    if n < 2:
+        return x
+    means = x[: n * size].reshape(n, size).mean(axis=1)
+    return x - np.interp(np.arange(len(x)), (np.arange(n) + 0.5) * size, means)
 
 
 def _weigh(x: np.ndarray, curve: np.ndarray) -> np.ndarray:
@@ -301,9 +314,9 @@ def _late(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[tuple
     level = np.convolve(power, np.ones(3) / 3, "same")
     found = defaultdict(list)
     for note in notes:
-        a = _sample(tune, note.row, zero) // step
-        part = level[a : a + 20]
-        if len(part) == 20 and part.max() > 0:
+        a, b = (_sample(tune, row, zero) // step for row in (note.row, note.end))
+        part = level[a : min(a + 20, b - 1)]  # not the attack of the next note
+        if len(part) >= 6 and part.max() > 0:
             wait = int(np.argmax(part > part.max() / 4)) * 1000 * step / RATE
             found[note.instrument.name].append((note, wait))
     out = []
@@ -313,19 +326,41 @@ def _late(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[tuple
     return sorted(out, key=lambda item: item[0].row)
 
 
-def _clashes(tune: Tune, notes: list[Note]) -> dict[tuple[int, int, int], int]:
-    """Rows in which two voices hold notes a semitone apart, also in different octaves."""
-    held: dict[int, list[int]] = defaultdict(list)
-    for note in notes:
-        if note.instrument.is_drum:
+def _clashes(tune: Tune, first: int, last: int) -> dict[tuple[int, int, int], int]:
+    """Rows in which two voices hold notes a semitone apart, also in different octaves.
+
+    It takes the pitches from the registers, so a table arpeggio counts with all its notes."""
+    states = tune.registers()
+    lines = [np.round(pitch(states, voice)).astype(int) for voice in range(3)]
+    held: dict[int, list[set[int]]] = defaultdict(list)
+    for note in tune.notes:
+        ins = note.instrument
+        if ins.is_drum or min(ins.pitch[j] for j in (8, 9, 10)) >= FIXED:
             continue
-        moves = [(0, note.pitch), *note.ties]
-        for row in range(note.row, note.end):
-            held[row].append([p for at, p in moves if at <= row - note.row][-1])
+        start, stop = tune.at(note.row), min(tune.at(note.end), len(states))
+        if ins.sr < 0x10:  # it fades to nothing with its decay
+            stop = min(stop, start + RELEASE[ins.ad & 15] * FRAME // tune.tick)
+        control = states[start:stop, 7 * note.voice + 4]
+        heard = (control & 1 > 0) & (control & 0x70 > 0) & (control & 0x88 == 0)
+        heard[:3] = False  # an attack can have other pitches
+        line = lines[note.voice][start:stop]
+        values, ticks = np.unique(line[heard], return_counts=True)
+        # not what a slide passes on its way
+        steady = values[ticks >= max(2, 0.15 * heard.sum())]
+        for row in range(max(note.row, first), min(note.end, last)):
+            part = slice(max(0, tune.at(row) - start), max(0, tune.at(row + 1) - start))
+            if now := set(line[part][heard[part]].tolist()) & set(steady.tolist()):
+                held[row].append(now)
     out: dict[tuple[int, int, int], int] = defaultdict(int)
-    for row, pitches in sorted(held.items()):
-        for i, a in enumerate(pitches):
-            for b in pitches[i + 1 :]:
-                if (a - b) % 12 in (1, 11):
-                    out[row // tune.rows_per_bar + 1, min(a, b), max(a, b)] += 1
-    return dict(out)
+    for row, voices in held.items():
+        pairs = {
+            (min(a, b), max(a, b))
+            for i, one in enumerate(voices)
+            for other in voices[i + 1 :]
+            for a in one
+            for b in other
+            if (a - b) % 12 in (1, 11)
+        }
+        for a, b in pairs:
+            out[row // tune.rows_per_bar + 1, a, b] += 1
+    return dict(sorted(out.items(), key=lambda item: (-item[1], item[0])))

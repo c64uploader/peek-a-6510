@@ -100,6 +100,39 @@ def test_the_speed_of_the_player_is_found(tick: int) -> None:
     assert views.load(log).grid[0] == 5
 
 
+@pytest.mark.parametrize("calls", [2, 3])
+def test_a_player_called_several_times_in_an_ntsc_frame(calls: int) -> None:
+    log = [
+        (frame * sound.NTSC_FRAME + call * sound.NTSC_FRAME // calls + 50, 4, 33)
+        for frame in range(10_800)  # 3 minutes: the calls do not take whole cycles
+        for call in range(calls)
+    ]
+    assert views._speed(log)[0] == pytest.approx(sound.NTSC_FRAME / calls)
+
+
+def test_a_log_without_voices() -> None:
+    with pytest.raises(ValueError, match="no voice"):
+        views.load([(i * 100, 24, i % 16) for i in range(1000)])
+
+
+def test_a_note_that_differs_from_the_fixed_pitch_is_shown() -> None:
+    text = "ins a pulse 800 adsr 09 a8 wave 81 41 pitch =3000 =2000 +0\n"
+    text += "ins b = a pitch =3000 =0800 +0\n"
+    text += "| @a C2:4 G2:4 D2:4 A2:4 | . | .\n| @b E2:9 @a C2:7 | . | .\n"
+    shown = views.load(tune.parse("tempo 5\nbar 16\n" + text).log(), tick=tune.FRAME).sounds()
+    assert "pitch  =3000 =2000" in shown or "others: =3000 =2000" in shown
+    assert "=0800" not in shown and re.search(r"=3000 [+-]\d+(\.\d)? \+0", shown)
+
+
+def test_a_log_with_other_comments_and_a_given_tick(tmp_path: Path) -> None:
+    path = tmp_path / "x.sidlog"
+    tune.parse(SONG).save(path)
+    writes = [line for line in path.read_text().splitlines() if line[0] != "#"]
+    path.write_text("# my recording\n" + "\n".join(writes))
+    assert views.load(path).tick == tune.FRAME
+    assert views.load(path, tick=9828).tick == 9828
+
+
 def test_a_log_without_a_steady_player_needs_a_tick() -> None:
     log = [(i * 1777, i % 21, i % 256) for i in range(3000)]
     with pytest.raises(ValueError, match="give `tick`"):

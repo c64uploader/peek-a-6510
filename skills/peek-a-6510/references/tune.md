@@ -111,7 +111,7 @@ v8 | @echo D5:16 ~A4:16 | up Dm | D2:32
 | Write | For |
 |---|---|
 | `Eb4:2` | pitch and length in rows. C4 is middle C, A4 is 440 Hz |
-| `~F4:2` | tied note: new pitch without a new attack |
+| `~F4:2` | tied note: new pitch without a new attack. It keeps the instrument of the note before |
 | `/G4:8` | quick bend: from the note before to G4 without a new attack, in about 0.08 s. G4 is then held for the rest of the 8 rows |
 | `//G4:8` | long slide: evenly over all 8 rows, so it reaches G4 only at the end. An effect, such as a fall or a siren. Not for a melody |
 | `.:2`, `>:2` | rest; hold the note before |

@@ -611,11 +611,37 @@ def test_review_finds_late_notes() -> None:
     assert note.row == 20 and 35 <= ms <= 45
 
 
-def test_review_finds_semitone_clashes() -> None:
+def test_review_ignores_the_next_note_in_a_short_one() -> None:
     pytest.importorskip("pyresidfp")
-    result = review.review(make("| @a C4:4 E4:4 | @b G3:4 F3:4 | .\n| @a C4:4 ~D4:4 | @b C4:8 | ."))
-    assert result.clashes == {(1, 53, 64): 4}
-    assert "semitone clashes: bar 1 F3-E4 4 rows" in repr(result)
+    bars = "| @p C3:2 C5:2 C3:2 C5:2 | . | .\n" + "| C5:4 C5:4 | . | .\n" * 2
+    assert review.review(make("tempo 2\nins p tri adsr 00 f0\n" + bars)).late == []
+
+
+CLASHES = {  # the bars, and what clashes
+    "tied notes": ("| @c C4:4 ~E4:4 | @c G3:4 F3:4 | .", {(1, 53, 64): 4}),
+    "table arpeggio": ("| @c F4:8 | @arp C4:8 | .", {(1, 64, 65): 7}),
+    "faded": ("| @plk C4:8 | .:4 @c B3:4 | .", {}),
+    "slide": ("| @c C3:2 //C4:4 >:2 | @c G4:8 | .", {}),
+    "drum with a fixed pitch": ("| @kick C3:8 | @c B3:8 | .", {}),
+}
+
+
+@pytest.mark.parametrize("name", CLASHES)
+def test_semitone_clashes(name: str) -> None:
+    bars, clashes = CLASHES[name]
+    lines = "ins plk saw adsr 02 00\nins arp saw adsr 00 f0 pitch loop +0:2 +4:2 +7:2\n"
+    lines += "ins kick pulse 800 adsr 00 f0 pitch =2000 =0800\n"
+    t = make(lines + bars)
+    assert review._clashes(t, 0, 8) == clashes
+    held = make(lines + bars + "\n| > | > | .")
+    assert all(bar == 2 for bar, *_ in review._clashes(held, 8, 16))
+
+
+def test_a_review_starts_without_the_settling_of_the_filter() -> None:
+    pytest.importorskip("pyresidfp")
+    t = make("filter f low 400 res 0\nins q tri adsr 00 60 filter f\n" + "| @q C3:8 | . | .\n" * 3)
+    levels = [x[0] for x in review.review(t, every=1).loudness.values()]
+    assert abs(levels[0] - levels[1]) < 1.5
 
 
 def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch) -> None:
