@@ -25,25 +25,23 @@ Without references, start at step 2.
 Use one session for the whole work: the references, the new tune, its checks and the export. In the same turn, read [music-score.md](./music-score.md), the language of the score that you will write.
 
 ```bash
-pysess new -n tune -t 90 <<'EOF'
+PYSESS_MAX_OUTPUT=0 pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
 from peek6510 import music
 a = music.transcribe("/music/a.sid")
 b = music.transcribe("/music/b.sid")
-print(len(str(a)), len(str(b)))
+print(a, b, sep="\n\n")
 EOF
 ```
 
-Then print each one in its own step, one after another: a session runs one step at a time.
+This one call prints all transcripts. Each has an overview, the sounds and the music, 9,000 to 25,000 characters; `PYSESS_MAX_OUTPUT=0` turns off the 16 KB limit of pysess. If your shell tool cuts the output, write files in the same step, `a.export("/tmp/a.txt")`, and read those.
 
-```bash
-pysess exec tune -c 'print(a)'
-pysess exec tune -c 'print(b)'
+A `.sid` takes about 3 s, one after another. A program recorded in VICE takes about 30 s: record several at the same time, also in this one call:
+
+```python
+f, g = (pysess.bg(music.transcribe, p) for p in ("/music/a.prg", "/music/b.prg"))
+a, b = f.result(), g.result()
 ```
-
-A transcript has an overview, the sounds and the music, 9,000 to 25,000 characters. pysess cuts a step at 16 KB: print a longer one in parts, `print(b.overview(), b.sounds(), sep="\n\n")` and `print(b.music())`.
-
-A `.sid` takes about 3 s, one after another. A program recorded in VICE takes about 30 s: run several at the same time with `f = pysess.bg(music.transcribe, "/music/demo.prg")` for each, `pysess wait tune -t 90` until all are done, then `c = f.result()`.
 
 | Call | For |
 |---|---|
