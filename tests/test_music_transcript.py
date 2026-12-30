@@ -3,6 +3,7 @@
 import re
 import shutil
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -96,6 +97,40 @@ def test_a_recording_from_vice(kind: str, tmp_path: Path, monkeypatch: pytest.Mo
     # the first note can count as another sound, as the player starts in the middle of a tick
     notes, expected = (re.sub(r"/S\d", "", x.music(1)) for x in (found, music.transcribe(t)))
     assert notes.splitlines()[1] == expected.splitlines()[1]
+
+
+def test_the_caller_can_choose_the_emulator(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    if not all(map(shutil.which, ("vsid", "cl65"))):
+        pytest.skip("needs VICE and cl65")
+    path = tmp_path / "x.sid"
+    music.parse("# My Song\n" + SONG).export(path)
+    a, b = (music.transcribe(path, 5, emulator=x) for x in ("py65", "vice"))
+    assert len(b.dump) != len(a.dump)  # it is another recording
+    assert (a.title, a.chip, a.tick) == (b.title, b.chip, b.tick) == ("My Song", 6581, a.tick)
+    assert [len(x) for x in a.hits] == [len(x) for x in b.hits]
+
+    def refuse(*_: object) -> None:
+        raise sound.UnsupportedSid("needs a whole C64")
+
+    monkeypatch.setattr(sound, "run_sid", refuse)
+    with pytest.raises(sound.UnsupportedSid):  # no other emulator than the one asked for
+        music.transcribe(path, 5, emulator="py65")
+
+
+@pytest.mark.parametrize(
+    ("source", "emulator", "message"),
+    [
+        ("x.prg", "py65", "py65 plays only .sid"),
+        ("x.dump", "vice", "need an emulator"),
+        ([(0, 4, 17)], "vice", "need an emulator"),
+        ("x.sid", "vsid", 'use "py65" or "vice"'),
+    ],
+)
+def test_an_emulator_that_does_not_fit(source: Any, emulator: Any, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        music.transcribe(source, emulator=emulator)
 
 
 @pytest.mark.parametrize("tick", [19656, 9828, 4914, 17095])

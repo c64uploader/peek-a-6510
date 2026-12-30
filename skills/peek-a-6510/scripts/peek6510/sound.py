@@ -188,21 +188,29 @@ class _Memory(list[int]):
         return (super().__getitem__(0xDC04) | super().__getitem__(0xDC05) << 8) + 1
 
 
+def sid_about(path: str | Path) -> tuple[str, str, str, int | None]:
+    """Title, author and release of a .sid file, and the chip that it names: 6581, 8580 or None."""
+    raw = Path(path).read_bytes()
+    if raw[:4] not in (b"PSID", b"RSID") or len(raw) < 0x76:
+        raise ValueError(f"{path}: not a .sid file")
+    title, author, released = (
+        raw[at : at + 32].split(b"\0")[0].decode("latin-1") for at in (0x16, 0x36, 0x56)
+    )
+    flags = int.from_bytes(raw[0x76:0x78], "big") if raw[5] >= 2 else 0
+    return title, author, released, {1: 6581, 2: 8580}.get(flags >> 4 & 3)
+
+
 def run_sid(path: str | Path, song: int | None = None, seconds: float = 30) -> SidRun:
     """Run the player in a .sid file for `seconds` of music, on an emulated CPU without VICE.
 
     Songs count from 1; default: the start song of the file. Raises `UnsupportedSid` for tunes
     that need interrupts, ROMs, chip timing, undocumented opcodes or more than one SID.
     """
+    title, author, released, chip = sid_about(path)
     raw = Path(path).read_bytes()
-    if raw[:4] not in (b"PSID", b"RSID") or len(raw) < 0x76:
-        raise ValueError(f"{path}: not a .sid file")
 
     def word(at: int) -> int:
         return int.from_bytes(raw[at : at + 2], "big")
-
-    def text(at: int) -> str:
-        return raw[at : at + 32].split(b"\0")[0].decode("latin-1")
 
     version, offset, load, init, play, songs, first = (word(at) for at in range(4, 18, 2))
     speed = int.from_bytes(raw[0x12:0x16], "big")
@@ -249,11 +257,10 @@ def run_sid(path: str | Path, song: int | None = None, seconds: float = 30) -> S
         now += play_cycles[-1]
         if by_timer and memory.timer() != tick:
             raise UnsupportedSid("the player changes its own speed (CIA timer) while it plays")
-    chip = {1: 6581, 2: 8580}.get(flags >> 4 & 3)
     return SidRun(
-        title=text(0x16),
-        author=text(0x36),
-        released=text(0x56),
+        title=title,
+        author=author,
+        released=released,
         song=song,
         songs=songs,
         chip=chip,

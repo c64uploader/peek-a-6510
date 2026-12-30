@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import Literal
 
 from .. import sound
 from .._text import Text
@@ -407,6 +408,7 @@ class Transcript:
 
 
 SECONDS = 180  # of a source that has no end
+PROGRAMS = (".prg", ".d64", ".crt")
 
 
 def transcribe(
@@ -414,6 +416,7 @@ def transcribe(
     seconds: float | None = None,
     *,
     subtune: int | None = None,
+    emulator: Literal["py65", "vice"] | None = None,
     bar: int | None = None,
     tick: float | None = None,
 ) -> Transcript:
@@ -421,11 +424,20 @@ def transcribe(
     a `Tune`, or what `run_sid` and `read_dump` return.
 
     `seconds`: default 180, or all of a tune or a dump. `subtune`: of a .sid, from 1. `bar`: rows
-    in a bar, default 16. `tick`: cycles between two calls of the player, if they are not found."""
+    in a bar, default 16. `tick`: cycles between two calls of the player, if they are not found.
+    `emulator`: what plays a file. "py65" is fast, but only for a .sid that needs no more than the
+    CPU; "vice" also plays programs. Default: py65 if it can play the file, or else VICE."""
+    if emulator not in (None, "py65", "vice"):
+        raise ValueError(f'emulator {emulator!r}: use "py65" or "vice"')
+    kind = Path(source).suffix.lower() if isinstance(source, str | Path) else ""
+    if emulator and kind not in (".sid", *PROGRAMS):
+        raise ValueError("only .sid, .prg, .d64 and .crt files need an emulator")
+    if emulator == "py65" and kind != ".sid":
+        raise ValueError(f"{source}: py65 plays only .sid files, use VICE")
     title, chip, clock, found = "", None, sound.PAL, None
     if isinstance(source, str | Path):
         path = Path(source)
-        title, kind = path.stem, path.suffix.lower()
+        title = path.stem
         if kind == ".tune":
             source = score.load(path)
         elif kind == ".dump":
@@ -435,11 +447,17 @@ def transcribe(
             found = float(about["tick"]) if "tick" in about else None
             source = sound.read_dump(path, 0 if found else None)
         elif kind == ".sid":
-            try:
-                source = sound.run_sid(path, subtune, seconds or SECONDS)
-            except sound.UnsupportedSid:  # it needs a whole C64
+            *about, chip = sound.sid_about(path)
+            title = ", ".join(filter(None, about))
+            if emulator != "vice":
+                try:
+                    source = sound.run_sid(path, subtune, seconds or SECONDS)
+                except sound.UnsupportedSid:  # it needs a whole C64
+                    if emulator == "py65":
+                        raise
+            if not isinstance(source, SidRun):
                 source = _record(path, seconds or SECONDS, subtune)
-        elif kind in (".prg", ".d64", ".crt"):
+        elif kind in PROGRAMS:
             source = _record(path, seconds or SECONDS)
         else:
             raise ValueError(f"{path}: use .sid, .tune, .dump, .prg, .d64 or .crt")
