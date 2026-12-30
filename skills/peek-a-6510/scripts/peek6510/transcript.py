@@ -342,7 +342,7 @@ class Transcript:
                     lines.append(f"voice {voice + 1} uses {name} from voice {(voice + 2) % 3 + 1}")
         step = max(1, round(size * self.bar))
         for name, x, base in (
-            ("volume", self.states[:, 24] & 15, "d"),  # as in the text of a tune
+            ("volume", self.states[:, 24] & 15, "d"),  # as in a score
             ("cutoff", cutoff(self.states), "x"),
         ):
             top = [f"{x[i : i + step].max():{base}}" for i in range(0, len(x), step)]

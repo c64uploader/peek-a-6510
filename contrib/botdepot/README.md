@@ -30,7 +30,7 @@ Python packages: `numpy`, `pyresidfp` (SID emulator) and, for `.sid` files, `py6
 ## Pipeline
 
 ```text
-x.tune -- read as text ------+
+x.tune -- read the score ----+
                              +--> SID registers --+--> pyresidfp --> ffmpeg --> MP3s --+
 x.sid --- runs in py65 ------+                    |                                    +--> page.html
                                                   +--> notes --------------------------+

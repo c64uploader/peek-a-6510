@@ -1,11 +1,11 @@
 # Compose a SID Tune, with Reference Songs
 
-The user names one or more songs and asks for a new tune. Transcribe these references, compose a new tune as text, check it, and export it for a C64, for SID players or as sound.
+The user names one or more songs and asks for a new tune. Transcribe these references, compose a new tune as a SID score, check it, and export it for a C64, for SID players or as sound.
 
 ```
 .sid .prg .d64 .dump .tune --transcribe--> Transcript --print--> text to read
                                                    +--export---> .txt .dump .wav .mp3
-new tune as text --tune.load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
+new score, .tune --tune.load--> Tune --export--> .tune .sid .prg .mp3 .wav .dump
 ```
 
 The end of a name decides the format. `export` takes several names and returns its object, so calls can be chained: `transcribe("a.sid").export("a.dump", "a.mp3")`.
@@ -14,7 +14,7 @@ Without references, start at step 2.
 
 ## 1. Transcribe the references
 
-Start one session for each song, all in the same turn, together with reading [tune.md](./tune.md), the language that you will write:
+Start one session for each song, all in the same turn, together with reading [tune.md](./tune.md), the language of the score that you will write:
 
 ```bash
 pysess new -n ref1 -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
@@ -73,7 +73,7 @@ The songs belong to their authors: learn from them, but do not publish them or u
 ## 2. Compose
 
 1. **Plan** in a few lines: answer the same questions for your own tune, the sections with their mood, the quietest and the fullest place.
-2. **Write** the whole tune to a file, then load and check it in the same turn. Fix all listed mistakes in one go.
+2. **Write** the whole score to a file, then load and check it in the same turn. Fix all listed mistakes in one go.
 
 - All melodies, bass lines, drum patterns and chord sequences are new. Make your own instruments, with the tricks that fit this tune.
 - If you take over a rhythm, take over what makes it work. A short bass note before the bar line that repeats the old note is a push; the same place with the note of the next chord sounds like a mistake.
@@ -125,5 +125,5 @@ The first comment line of the tune is the title in the `.sid`, at most 31 charac
 
 1. Create the page and link it.
 2. The user marks notes and writes what is wrong. Times and voices are in the comments.
-3. Find the notes in the text, change them, and check the changed bars.
+3. Find the notes in the score, change them, and check the changed bars.
 4. Show a page with both versions, before and after, under a new id.

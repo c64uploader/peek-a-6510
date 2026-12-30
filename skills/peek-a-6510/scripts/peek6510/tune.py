@@ -1,6 +1,6 @@
 """SID music as short text: read it, play it, change it.
 
-One line of text is one bar, or one instrument. `parse` turns the text into a `Tune`,
+One line of a SID score is one bar, or one instrument. `parse` turns the score into a `Tune`,
 which gives the SID registers of every tick, a register dump for `peek6510.sound`, or sound.
 Syntax: references/tune.md. Composing with it: references/compose.md.
 """
@@ -375,7 +375,7 @@ def _parse_filter(name: str, words: Sequence[str]) -> Filter:
     ):
         raise ValueError("`fm` needs its depth, 1 to ff: how far voice 3 moves the cutoff")
     mute = 0x80 if "mute3" in options else 0
-    cutoffs, types = [], []  # a type holds until the next one in the text
+    cutoffs, types = [], []  # a type holds until the next one in the score
     now = _type(words[0])
     for n, word in enumerate(options["cutoff"]):
         if _type(word):
@@ -609,7 +609,7 @@ class Play:
 
 @dataclass(frozen=True)
 class Bar:
-    label: str  # "Hymn.3": section and bar, as in the text
+    label: str  # "Hymn.3": section and bar, as in the score
     volume: int
     line: int
     tempo: float  # ticks per row
@@ -687,18 +687,18 @@ class Tune:
         return Text("\n".join(lines[n - 1] for n in sorted(wanted)))
 
     def edit(self, *changes: str) -> Tune:
-        """The tune with other text: `edit(old, new)`, or `edit(old, new, old, new)` in one go.
+        """The tune with another score: `edit(old, new)`, or `edit(old, new, old, new)` in one go.
 
-        Each `old` must be in the text exactly once."""
+        Each `old` must be in the score exactly once."""
         text = self.text
         for old, new in zip(changes[::2], changes[1::2], strict=True):
             if (count := text.count(old)) != 1:
-                raise ValueError(f"`{old}` is in the text {count} times, not once")
+                raise ValueError(f"`{old}` is in the score {count} times, not once")
             text = text.replace(old, new)
         return parse(text)
 
     def export(self, *paths: str | Path, first: int = 1, last: int | None = None) -> Tune:
-        """Write files, by the end of the name: the text (.tune), sound (.wav, .mp3, .dump),
+        """Write files, by the end of the name: the score (.tune), sound (.wav, .mp3, .dump),
         or a program for a C64 (.prg, .sid, or .inc: the data for player.s).
 
         `first`, `last`: only these bars, for sound."""

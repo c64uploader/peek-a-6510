@@ -141,7 +141,7 @@ class SidRun:
     song: int  # from 1
     songs: int
     chip: int | None  # 6581 or 8580; None: the file does not say, or both
-    clock: int  # PAL or NTSC, for `render` and `score`
+    clock: int  # PAL or NTSC, for `render` and `note_table`
     tick: int  # cycles between two play calls
     dump: Dump = field(compare=False)  # cycle 0 is the first play call; has the writes of init too
     play_cycles: list[int] = field(compare=False)  # per play call, without cycles the VIC steals
@@ -604,7 +604,7 @@ def _voice_notes(
     return found
 
 
-def score(dump: Dump, step: int, bar: int = 16, clock: int = PAL) -> Text:
+def note_table(dump: Dump, step: int, bar: int = 16, clock: int = PAL) -> Text:
     """The notes as a table, one line per step in which something happens."""
     lines: dict[int, list[str]] = {}
     for note in notes(dump, step, clock):

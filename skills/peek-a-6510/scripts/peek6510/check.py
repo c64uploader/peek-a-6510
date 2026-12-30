@@ -78,7 +78,7 @@ class Report:
         return out
 
     def _name(self, number: int) -> str:
-        """Eb4 or D#4, as in the text of the tune."""
+        """Eb4 or D#4, as in the score."""
         name = note_name(number)
         for one, other in (("C#", "Db"), ("Eb", "D#"), ("F#", "Gb"), ("G#", "Ab"), ("Bb", "A#")):
             text = self.tune.text

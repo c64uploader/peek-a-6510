@@ -166,5 +166,5 @@ def test_score() -> None:
     assert voices[0] == [(0, "A4"), (1, "C5"), (3, "off")]
     assert voices[1] == [(0, "A4 0-3-7"), (2, "~G4")]
     assert voices[2] == [(0, "A1"), (1, "noise")]
-    last = so.score(dump, step, bar=2).splitlines()[-1]
+    last = so.note_table(dump, step, bar=2).splitlines()[-1]
     assert [cell.strip() for cell in last.split("|")] == ["bar   2 step  1", "off", "", ""]

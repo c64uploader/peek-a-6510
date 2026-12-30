@@ -16,7 +16,7 @@ A SID only sees register writes. [peek6510.sound](../scripts/peek6510/sound.py) 
 from peek6510 import sound
 run = sound.run_sid("/path/tune.sid", seconds=30)        # song=2 for another; they count from 1
 run                                               # title, song 1 of 19, tick, PAL, chip
-print(sound.score(run.dump, 2 * run.tick, clock=run.clock))   # here: 2 play calls per step
+print(sound.note_table(run.dump, 2 * run.tick, clock=run.clock))   # here: 2 play calls per step
 x = sound.render(run.dump, chip=run.chip or 8580, clock=run.clock)
 max(run.play_cycles), run.memory[0x8000:0x8010]   # CPU load; song data after the run
 ```
@@ -55,7 +55,7 @@ EOF
 | `render(dump, chip, engine, clock)` | sound, until the last notes have faded, or to the cycle `end`; `clock=sound.NTSC` for NTSC |
 | `filter_peak(cutoff, chip)` | what a cutoff value means in Hz |
 | `attack_delays(restart, sr, restart_ad)` | attack delay of 500 notes with random lengths |
-| `score(dump, step)` | the notes as a text table; `notes()` gives them as data |
+| `note_table(dump, step)` | the notes as a text table; `notes()` gives them as data |
 | `read_wav(path)` | a VICE recording, to compare `bands()` with |
 
 A dump is a plain list: write your own to test one sound without a program. `$D41B`/`$D41C` reads and NMIs happened in VICE, so filter FM is in the dump. `solo` cannot undo what the program computed from them.
@@ -86,7 +86,7 @@ Compare bars with each other, with a version you like, or with the other chip: t
 
 | You see | Meaning | Try |
 |---|---|---|
-| 60 and 125 Hz bands 7 to 10 dB lower than in similar bars | bass missing | gate, pitch and envelope of the bass: `score`, `solo` |
+| 60 and 125 Hz bands 7 to 10 dB lower than in similar bars | bass missing | gate, pitch and envelope of the bass: `note_table`, `solo` |
 | One voice alone (`solo`) 10 dB or more below another in the same bands | probably hidden (rule of thumb) | move it an octave, brighter waveform, lower sustain of the louder voice |
 | Level jumps between bars, not in the score | a voice too loud, or a note that died early; the registers can look correct | `solo` each voice, print levels per bar |
 | Bands from 1000 Hz up a few dB low: dark. Bands below 250 Hz low: thin | cutoff or register choice | `scale_cutoff(dump, 1.4)`; only moves the filtered voices, so expect 2 to 3 dB in a full mix |
@@ -98,11 +98,11 @@ Single notes (filter sweep, drum shape, hard restart dip, clipping, spectrogram)
 
 ### Read the notes
 
-`score(dump, step)` shows what any program plays, to check a player against its song data or to study a tune. `step` is the length of one step in cycles, and the dump must start on a step.
+`note_table(dump, step)` shows what any program plays, to check a player against its song data or to study a tune. `step` is the length of one step in cycles, and the dump must start on a step.
 
 ```python
 tick = 4914                          # cycles between two player calls: 200 Hz here, 19656 for one per frame
-print(sound.score(dump, 36 * tick))      # this song: 36 ticks per step
+print(sound.note_table(dump, 36 * tick))      # this song: 36 ticks per step
 ```
 
 ```

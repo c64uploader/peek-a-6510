@@ -204,7 +204,7 @@ def test_tables(words: str, values: list[int]) -> None:
 
 def test_the_example_in_the_guide_is_valid() -> None:
     guide = (EXAMPLES.parent.parent / "references/tune.md").read_text()
-    text = guide.split("## 3. The text")[1].split("```")[1]
+    text = guide.split("## 3. The score")[1].split("```")[1]
     assert list(tune.parse(text).sections) == ["A", "B", "End"]
 
 

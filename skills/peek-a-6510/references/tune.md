@@ -1,17 +1,17 @@
-# Tunes as Text: the Language
+# The SID Score Language
 
-One short text language for SID music. No VICE needed. To compose with it, also with other songs as references: [compose.md](./compose.md).
+A **SID score** is a tune written as short text in a `.tune` file: instruments, chords and bars. No VICE needed. To compose one, also with reference songs: [compose.md](./compose.md).
 
 ```
-text --play--> registers per tick --> sound, or a SID dump
- +--compile--> .prg, .sid, or .inc for your program
+score --play--> registers per tick --> sound, or a SID dump
+  +--compile--> .prg, .sid, or .inc for your program
 ```
 
 | Module | For |
 |---|---|
-| [tune.py](../scripts/peek6510/tune.py) | text to registers, SID dump and sound |
+| [tune.py](../scripts/peek6510/tune.py) | score to registers, SID dump and sound |
 | [check.py](../scripts/peek6510/check.py) | loudness, attacks, clicks, late and lost notes as numbers |
-| [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | text to C64 data, and the player for it |
+| [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | score to C64 data, and the player for it |
 
 Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune). For wild sounds: [clockwork.tune](../examples/tunes/clockwork.tune), with moving filters, ring-modulated bells, drums, table arpeggios, long falls and eight tempos.
 
@@ -26,7 +26,7 @@ r = t.check(); r                               # 10 s for 2 minutes of music
 EOF
 ```
 
-Write the text to a file once. After that, keep `t` in the session, change only what is wrong, and print only what the change did:
+Write the score to a file once. After that, keep `t` in the session, change only what is wrong, and print only what the change did:
 
 ```bash
 pysess exec tune -t 30 <<'EOF'
@@ -41,8 +41,8 @@ pysess exec tune -c 't, r = t2, r2; t.export("/tmp/my.tune", "/tmp/my.mp3")'
 | `t` | length, tempo, sections with their first bar, instruments, and the size on a C64, or why it does not build |
 | `t.size` | only the size: bytes of instruments, tables and notes, and the rows of each table |
 | `t.show("Hymn", "horn")` | the lines of these sections, instruments, filters, chords or arps, instead of the whole file |
-| `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
-| `t.export(path, ...)` | `.tune` text, `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.dump`. `t.export("/tmp/part.wav", first=5, last=12)`: only these bars, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
+| `t.edit(old, new, ...)` | a new tune. Each `old` must be in the score exactly once. Several changes count as one: use it when each alone is a mistake |
+| `t.export(path, ...)` | the score (`.tune`), `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.dump`. `t.export("/tmp/part.wav", first=5, last=12)`: only these bars, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
 | `t.check(5, 12)` | measure only these bars, 1 to 2 s. Compare it with a check of the same bars |
 | `r2.diff(r)` | only the lines that changed |
 | `t.registers()`, `t.dump()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
@@ -50,15 +50,17 @@ pysess exec tune -c 't, r = t2, r2; t.export("/tmp/my.tune", "/tmp/my.mp3")'
 
 - **Time limit:** a step waits 10 s by default. Give a check of the whole tune `-t 30`, or run it beside other work: `f = pysess.bg(t.check)`, then `f.result()`.
 - **Memory:** a check renders the mix and each voice in its own process, and keeps the last eight results. Voices that did not change are not rendered again.
-- **Text in Python:** `tune.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: t.edit("adsr 2d", f"adsr {ad}").check(5, 8) for ad in ("2d", "4d", "6d")}`.
+- **Scores in Python:** `tune.parse(text)` takes any string, so a loop or an f-string can write bars, or try variants: `{ad: t.edit("adsr 2d", f"adsr {ad}").check(5, 8) for ad in ("2d", "4d", "6d")}`.
 - Use absolute paths, and a quoted heredoc for text that has quotes or `|`.
 
 ## 2. Terms
 
-Use these words, in the text, the code and when you talk to the user:
+Use these words, in the score, the code and when you talk to the user:
 
 | Term | Meaning |
 |---|---|
+| **Score** | The text of a tune, in a `.tune` file. The **tune** is the music itself |
+| **Transcript** | Text made from existing music, only for reading |
 | **Frame** | One pass of the raster beam over the screen, always. PAL: 312 lines x 63 cycles = 19656 cycles, about 50 per second. NTSC: 263 x 65 = 17095 cycles, about 60 per second |
 | **Tick** | One call of the player. The registers are recorded once per tick. Normally one tick = one frame, started by the raster IRQ |
 | **Multispeed** | Several ticks per frame, usually started by a CIA timer: 2x, 4x. `tick 9828`, the cycles between two ticks, is 2x |
@@ -71,15 +73,15 @@ Use these words, in the text, the code and when you talk to the user:
 | **Section** | Some bars of all three voices. Not a tracker pattern, which belongs to one voice |
 | **Arpeggio pattern** (`arp`) | The notes of a chord by number, played one after another with a rhythm. Each is a note of its own, with an attack |
 | **Table arpeggio** | The classic SID chord effect: one note whose pitch jumps between the notes of a chord every tick or few. Part of an instrument (`pitch +0 +4 +7 +0 +4 +7`). With `loop` it goes on until the note ends: `pitch loop +0 +4 +7` |
-| **Bar** | One line of the text, `bar` rows long |
+| **Bar** | One line of the score, `bar` rows long |
 | **Beat** | A musical count, not a setting. BPM = 3007 / (tempo x rows per beat) on PAL at one tick per frame: tempo 5 with 4 rows per beat is 150 BPM |
-| **Voice** | One of the three SID channels, 1 to 3 in the text, 0 to 2 in Python |
+| **Voice** | One of the three SID channels, 1 to 3 in the score, 0 to 2 in Python |
 | **Gate** | Bit 0 of the control register. On starts the attack, off starts the release |
 | **Hard restart** | Gate off and `ADSR` 0, or another fixed value, for the last ticks before a note, so that its attack starts on time. `hr` sets the number of ticks |
 
 Trackers use the same words (GoatTracker, SID-Wizard). GoatTracker also counts tempo and hard restart in ticks: multiply both in a multispeed tune. SID-Wizard keeps them per frame.
 
-## 3. The text
+## 3. The score
 
 ```
 tempo 5                       # ticks per row, fractions allowed
