@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -15,7 +16,7 @@ import pytest
 
 np = pytest.importorskip("numpy")
 
-from peek6510 import review, sound, transcribe, tune  # noqa: E402
+from peek6510 import review, sound, tune  # noqa: E402
 
 EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 HEAD = """
@@ -478,123 +479,6 @@ def test_examples_keep_their_registers(path: Path, digest: str) -> None:
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
 
-# Reading ----------------------------------------------------------------------------------------
-
-
-def test_reading_gives_the_written_notes_back() -> None:
-    t = tune.load(EXAMPLES / "northern-water.tune")
-    reading = transcribe.read(t.log(), bar=48)
-    again = tune.parse(reading.text)
-    key = lambda x: {(n.voice, n.row, n.pitch) for n in x.notes}  # noqa: E731
-    assert key(again) == key(t)
-    assert again.tempo == pytest.approx(3.25, abs=1e-3)
-    assert min(reading.match.values()) > 97
-    assert reading.warnings == []
-
-
-def test_reading_finds_tied_notes_and_copies() -> None:
-    # the notes of one row show how long a row is; the reader makes sections of four bars
-    bars = "| @a A4:4 ~B4:4 | @b C4:1 D4:7 | @c D2:4 D2:4\n| C5:8 | up Dm | A2:4 A2:4\n"
-    t = make("A:\n" + bars * 2 + "B = A\nC = A v-3")
-    reading = transcribe.read(t.log(), bar=8)
-    assert "~B4:4" in reading.text
-    assert "\nB = A\nC = A v-3\n" in reading.text
-
-
-def test_reading_finds_slides() -> None:
-    body = "| @a C4:4 //G4:2 >:2 | @b C3:8 | .\n| @a E4:1 E4:3 D4:4 | @b G3:8 | .\n"
-    reading = transcribe.read(make(body * 4).log(), bar=8)
-    assert " C4:4 //G4:2 >:2 |" in reading.text
-    assert reading.match["pitch"] == 100
-
-
-@pytest.mark.parametrize("tempo", [3, 5])
-def test_reading_tells_a_quick_bend_from_a_slide(tempo: int) -> None:
-    body = "| @a C4:8 /G4:8 | @b :1 C3 D3 . E3 C3 D3 . E3 C3 D3 . E3 C3 D3 . E3 | .\n"
-    body += "| @a E4:1 E4:7 //A4:4 >:4 | @b G3:3 A3:13 | .\n"
-    reading = transcribe.read(make(f"tempo {tempo}\n" + body * 4, bar=16).log(), bar=16)
-    assert " C4:8 /G4:8 " in reading.text
-    assert "//A4:4 >:4" in reading.text
-    assert reading.match["pitch"] == 100
-
-
-def test_reading_finds_loops_and_ramps() -> None:
-    lines = (
-        "ins z pulse 5ff-800 step 4 start 600 reset adsr 0a 89 pitch loop +0 +4 +7\n"
-        "ins y saw adsr 0a 68 wave 81 loop 21:4 11:4\nins x tri adsr 0a 79 pitch +12 /+0:12\n"
-    )
-    t = make(lines + "| @z C4:16 | @y A2:16 | @x C3:4 C3:4 C3:4 C3:4\n" * 6, bar=16)
-    reading = transcribe.read(t.log(), bar=16)
-    assert min(reading.match.values()) > 97
-    assert "loop +0 +4 +7" in reading.text or "loop +4 +7 +0" in reading.text
-    assert "wave 81 loop 21:4 11:4" in reading.text
-    assert "pitch +12 /+0:12" in reading.text and " pulse 600 /" in reading.text
-
-
-def test_reading_finds_the_filter() -> None:
-    body = "| @f C2:4 E2:4 | @b C4:8 | @c C3:2 .:6\n| @f G2:8 | @b E4:4 D4:4 | @c C3:2 .:6\n" * 4
-    reading = transcribe.read(make(FILTERS + body).log(), bar=8)
-    found = {ins.filter for ins in reading.tune.instruments.values() if ins.filter}
-    assert [(x.mode[0], x.res, x.cutoff.values[:4]) for x in found] == [
-        (0x10, 8, [0x480, 0x380, 0x280, 0x200])
-    ]
-    assert reading.match["filter"] == 100 and reading.warnings == []
-
-
-def test_reading_writes_the_short_form() -> None:
-    long = [
-        "filter low1 low 400 res 0",
-        "ins a pulse 380-c80 step 40 start 800 adsr 2a c9 vib 8 .1 after 4 hr 2 filter low1",
-        "ins b pulse 380-c80 step 40 start 800 adsr 0a 89 vib 8 .1 after 4 hr 2",
-        "ins c saw adsr 0a 89",
-    ]
-    short = transcribe._compact(long)
-    assert short == [
-        "hr 2",
-        long[0],
-        long[1].replace(" hr 2", ""),
-        "ins b = a adsr 0a 89 filter none",
-        "ins c saw adsr 0a 89 hr 3",
-    ]
-    made = [tune.parse("\n".join([*x, "| @a C4:32 | . | ."])) for x in (long, short)]
-    assert made[0].instruments == made[1].instruments
-
-
-@pytest.mark.parametrize(
-    ("values", "words"),
-    [
-        ([5, 5, 9, 9], "005:2 009"),
-        ([5, 6, 7, 8, 9], "005 /009:4"),
-        ([5, 6, 7, 8, 1], "005 /008:3 001"),
-        ([5, 6, 7, 8, 9, 8, 7, 6] * 3, "005 loop /009:4 /005:4"),
-        ([3, *[5, 6, 7, 8] * 3], "003 loop 005 /008:3"),
-    ],
-)
-def test_reading_writes_ramps(values: list[int], words: str) -> None:
-    assert transcribe._numbers(values, 0) == words
-    played = tune._table("cutoff", words.split(), 0x7FF)
-    assert all(abs(played[j] - value) <= 1 for j, value in enumerate(values))
-
-
-MOVES = {  # what an instrument does, and a word that the reading must have
-    "vibrato that grows": ("saw adsr 09 f9 vib 9 .2 after 12 rise 16", "vib 9 0."),
-    "vibrato with even steps": ("saw adsr 09 f9 vib 8 =c after 10", "vib 8 =c after 10"),
-    "glide": ("saw adsr 09 f9 glide 2", "glide 2"),
-    "glide at once": ("saw adsr 09 f9 glide 3 now", "glide 3 now"),
-    "arpeggio": ("saw adsr 09 f9 pitch loop +0:2 +4:2 +7:2", "pitch loop +0:2 +4:2 +7:2"),
-    "drum": ("wave 81 41 11 adsr 09 f9 pitch =4400 /=0800:12", "pitch =4400 /=08"),
-    "detune": ("saw adsr 09 f9 pitch +0 +0.12", "pitch +0 +0.1"),
-    "gate": ("saw adsr 09 fa gateoff 9 hr 2 0f 00", "gateoff 9"),
-    "restart": ("saw adsr 09 fa hr 2 0f 00", "hr 2 0f 00"),
-    "sweep": ("pulse 380-c80 step 24 start 800 adsr 09 f9", "step 24 start 800"),
-    "slow sweep": ("pulse 600-a00 step 11 every 2 start 700 adsr 09 f9", "every 2 start 700"),
-    "width": ("pulse 400 /900:20 loop /600:10 /900:10 adsr 09 f9", "loop /600:10 /900:10"),
-    "pause": ("pulse 380-c80 step 24 start 800 skip row adsr 09 f9", "start 800 skip row"),
-    "filter": ("saw adsr 09 f9 filter wah", "low 480 /180:20 300 res f"),
-    "filter types": ("saw adsr 09 f9 filter kick", "low+high 1f8:2 low 040 /010:6 band 300 res f"),
-}
-
-
 def test_a_filter_changes_its_type() -> None:
     def types(cutoffs: str) -> list[int]:
         lines = f"filter k {cutoffs} res f mute3\nins z saw adsr 09 a8 filter k\n"
@@ -609,80 +493,6 @@ def test_a_filter_changes_its_type() -> None:
         types("low 100 band")
 
 
-@pytest.mark.parametrize("name", MOVES)
-def test_reading_is_exact(name: str) -> None:
-    instrument, word = MOVES[name]
-    t = tune.parse(
-        "tempo 6\nbar 32\nfilter wah low 480 /180:20 300 res f\n"
-        "filter kick low+high 1f8:2 low 040 /010:6 band 300 res f\n"
-        f"ins a {instrument}\nins b tri adsr 09 a6\n"
-        "v15 | @a C4:8 G4:8 E4:12 .:4 | @b C3:3 D3:5 E3:8 G3:15 A3:1 | .\n"
-        "| @a D4:4 F4:4 A4:16 C4:8 | @b C3:32 | .\n"
-        "| @a C4:4 E4:4 G4:8 C5:16 | @b C3:4 D3:4 E3:8 G3:16 | .\n"
-    )
-    reading = transcribe.read(t.log())
-    assert word in reading.text
-    a, b = t.registers(), reading.tune.registers()
-    size = min(len(a), len(b)) - 30  # without the end
-    for voice in (0, 1):
-        x, y = (table[:size, 7 * voice : 7 * voice + 7] for table in (a, b))
-        on = x[:, 4] & 1 > 0
-        assert (x[on, 4:] == y[on, 4:]).all()
-        cents = 1200 * np.abs(np.log2((x[:, 0] | x[:, 1] << 8) / (y[:, 0] | y[:, 1] << 8)))
-        assert np.mean(cents[on] <= 5) >= 0.98
-        if voice == 0 and "pulse" in instrument:
-            assert (np.abs((x - y)[on, 2] + ((x - y)[on, 3] << 8)) <= 16).all()
-    if "filter" in name:
-        assert (a[:size, 21:] == b[:size, 21:]).all()
-
-
-def test_reading_finds_changes_of_the_tempo() -> None:
-    part = """v15 | @bass C2:4 G2:4 A#2:2 C3:2 G2:4 | @lead :2 C4 D#4 G4 C5 A#4 G4 F4 D4 | .
-v15 | F2:6 G#2:2 C3:4 G#2:4 | @lead :1 C5 D5 D#5 F5 G5:4 F5:3 D#5:1 C5:4 | .
-v12 | C2:8 C3:8 | @lead G4:8 ~G#4:4 ~G4:4 | .
-v12 | C2:8 G2:8 | @lead F4:7 D4:9 | .
-"""
-    text = f"""tempo 5
-bar 16
-ins bass saw adsr 09 a8
-ins lead tri adsr 09 a8
-A:
-{part}tempo 3.5
-B:
-{part}tempo 7
-C = B
-"""
-    made = tune.parse(text)
-    read = transcribe.read(made.log())
-    assert [bar.tempo for bar in read.tune.bars] == [5, 5, 3.5, 3.5, 7, 7]
-    assert "tempo 3.5\nB = A\ntempo 7\nC = A" in read.text
-    assert not read.warnings
-    assert min(read.match.values()) == 100
-
-
-def test_reading_of_a_gate_that_opens_after_the_row() -> None:
-    t = make("| @a C4:2 E4:2 G4:4 | . | @b C2:4 G2:4\n" * 4)
-    states = t.registers()
-    late = states.copy()
-    for start in transcribe._ticks(tune.to_log(states), tune.FRAME, 0)[1][0][1::3]:
-        late[start, 4] &= 0xFE  # voice 1 opens its gate one tick later
-    reading = transcribe.read(tune.to_log(late))
-    assert reading.match["note starts"] == 100 and reading.warnings == []
-
-
-def test_reading_a_player_that_is_called_very_often() -> None:
-    t = make("tick 2100\ntempo 40\n" + "| @a C4:2 D4:2 E4:4 | . | @b C2:4 G2:4\n" * 4)
-    fast = transcribe.read(t.log(), tick=1050)
-    assert fast.tune.tick == 2100 and fast.match["pitch"] > 99
-
-
-def test_reading_keeps_the_speed_of_other_players() -> None:
-    t = make("tick 9828\n" + "| @a C4:2 D4:2 E4:4 | . | @b C2:4 G2:4\n" * 4)
-    again = tune.parse(transcribe.read(t.log(), bar=8, tick=9828).text)
-    assert again.tick == 9828
-    assert again.seconds == pytest.approx(t.seconds, abs=0.1)
-
-
 # Review -----------------------------------------------------------------------------------------
 
 
@@ -693,18 +503,6 @@ ins slow tri adsr c9 a8
 | A3:8 | C4:8 | C3:8
 | A3:8 | C4:8 | C3:1 C3:7
 """
-
-
-def test_reading_a_recording_that_starts_in_a_note() -> None:
-    """The fit can place row 0 before the first tick."""
-    t = make("A:\n| @a C4:4 E4:4 | . | .\n| D4:4 F4:4 | . | .")
-    states = t.registers()
-    hits = [
-        transcribe._Hit(n.voice, max(0, t.at(n.row) - 1), 0, 0)
-        for n in t.notes  # one tick early
-    ]
-    match = transcribe._match(t, states[1:], -1, hits, len(hits))
-    assert match["note starts"] == 100 and match["pitch"] == 100
 
 
 def test_review_finds_clicks_and_lost_notes() -> None:
@@ -742,7 +540,6 @@ def test_everything_prints_short() -> None:
     t = tune.load(EXAMPLES / "northern-water.tune")
     assert len(repr(t)) < 400
     assert repr(t.notes[0]) == "<voice 3 row 0 @pedal D2:48>"
-    assert len(repr(transcribe.read(t.log(), bar=48))) < 800
 
 
 def test_show_and_edit() -> None:
@@ -771,14 +568,16 @@ def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
     assert len(sound.read_wav(tmp_path / "x.wav")) > 0.8 * 48000
     assert sound.read_log(tmp_path / "x.sidlog", 0) == t.log()
     with pytest.raises(ValueError, match="use .tune"):
-        t.save(tmp_path / "x.mp3")
+        t.save(tmp_path / "x.ogg")
+    if shutil.which("ffmpeg"):
+        t.save(tmp_path / "x.mp3", 2, 2)
+        assert (tmp_path / "x.mp3").stat().st_size > 10_000
 
 
 def test_text_prints_without_quotes_in_a_session() -> None:
     t = tune.load(EXAMPLES / "slow-waltz.tune")
     name = next(iter(t.instruments))
-    reading = transcribe.read(t.log(1, 8), tick=t.tick)
-    for text in (t.text, t.show(name), t.edit("tempo", "tempo").text, reading.text):
+    for text in (t.text, t.show(name), t.edit("tempo", "tempo").text):
         assert repr(text) == str(text)
 
 
@@ -799,6 +598,24 @@ def test_a_review_names_a_voice_that_is_hard_to_hear() -> None:
     found = review.review(make(held), every=2).buried
     assert [x[:3] for x in found] == [(2, 3, 4)]
     assert review.review(make(held), 4, 6, every=3).buried == []
+
+
+def test_review_finds_late_notes() -> None:
+    pytest.importorskip("pyresidfp")
+    t = make("ins lead saw adsr 00 f0\n" + "| @lead C4:4 D4:4 E4:4 F4:4 | . | .\n" * 2, bar=16)
+    clear = review.review(t)
+    assert clear.late == [] and "late" not in repr(clear)
+    x, start = t.render(), review._sample(t, 20, 0)
+    x[start : start + 1920] = 0  # the first 40 ms of one note
+    ((note, ms),) = review._late(t, x, t.notes, 0)
+    assert note.row == 20 and 35 <= ms <= 45
+
+
+def test_review_finds_semitone_clashes() -> None:
+    pytest.importorskip("pyresidfp")
+    result = review.review(make("| @a C4:4 E4:4 | @b G3:4 F3:4 | .\n| @a C4:4 ~D4:4 | @b C4:8 | ."))
+    assert result.clashes == {(1, 53, 64): 4}
+    assert "semitone clashes: bar 1 F3-E4 4 rows" in repr(result)
 
 
 def test_a_cancelled_review_stops_its_processes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -881,68 +698,3 @@ def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
 def test_wrong_glide_and_fm(line: str, message: str) -> None:
     with pytest.raises(tune.TuneError, match=message):
         tune.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")
-
-
-def test_reading_keeps_one_note_between_long_rows() -> None:
-    lines = "| @a C4:4 E4:4 G4:8 | . | @b C2:8 G2:8\n" * 6 + "| @a C4:1 D4:3 G4:12 | . | @b C2:16"
-    reading = transcribe.read(make(lines, bar=16).log())
-    assert reading.match["note starts"] == 100 and reading.warnings == []
-
-
-def short_filter(control: int) -> list[tuple[int, int, int]]:
-    """Four notes with the filter on in 3 of their 24 ticks."""
-    states = make("| @a C4:4 D4:4 E4:4 G4:4 | . | .\n", bar=16).registers()
-    for start in transcribe._ticks(tune.to_log(states), tune.FRAME, 0)[1][0]:
-        states[start : start + 3, 22:25] = 0x80, 0x81, control
-    return tune.to_log(states)
-
-
-def test_reading_a_filter_that_is_hardly_on() -> None:
-    reading = transcribe.read(short_filter(0x1F))
-    assert reading.match["filter"] == 0 and "\nfilter" not in reading.text
-
-
-def test_reading_types_of_a_filter() -> None:
-    def words(*ticks: tuple[int, int]) -> str:
-        cutoff, mode = np.array(ticks).T
-        return transcribe._with_types(transcribe._typed(cutoff, mode).tolist())
-
-    assert words((0x400, 0x10), (0x200, 0), (0x300, 0x20)) == "low 400 200 band 300"
-    assert words((0x200, 0), (0x300, 0x20)) == "band 200 300"
-    # no ramp goes from one type to another
-    steps = [(0x7F0, 0x10), (0x7F8, 0x10), (0, 0x20), (8, 0x20), (0x10, 0x20)]
-    assert words(*steps) == "low 7f0 7f8 band 000 008 010"
-    assert "/" not in words((0x100, 0x10), (0x100, 0x20), (0x100, 0x30), (0x100, 0x40))
-
-
-def test_reading_a_note_before_the_first_whole_row() -> None:
-    hit = transcribe._Hit(0, 0, 20, 18)
-    transcribe._place([hit], transcribe._Time(8, -1, [6.0], 40))
-    assert (hit.start, hit.row) == (0, 0)
-
-
-def test_reading_very_high_notes_of_an_ntsc_machine() -> None:
-    states = make("| @a C4:2 E4:2 G4:4 | . | @b C2:4 G2:4\n" * 4).registers()
-    states[:, 0], states[:, 1] = 0, 0xFE
-    log = tune.to_log(states, 17095)
-    run = sound.SidRun("", "", "", 1, 1, None, sound.NTSC, 17095, log, [], b"")
-    reading = transcribe.read(run)
-    assert "voice 1 is too high for a PAL machine in places" in reading.warnings
-    assert min(note.pitch for note in reading.tune.notes if note.voice == 0) >= 107
-
-
-def test_reading_does_not_change_notes_to_save_text() -> None:
-    # one short melody bends into its notes, the other does not
-    t = make(
-        "ins d pulse 800 adsr 09 a8 pitch +0:5 +3:3 +8\n"
-        "ins e = d pitch -1:4 +0\nins f = d pitch +0\n"
-        + "| @f C4:1 D4:1 E4:2 G4:4 | @b C3:8 | .\n" * 8
-        + "| @d C4:4 A#3:4 | @b C3:8 | .\n| @e C4:2 D4:2 G4:4 | @b C3:8 | .\n",
-        bar=8,
-    )
-    reading = transcribe.read(t.log())
-    a, b = t.registers(), reading.tune.registers()
-    size = min(len(a), len(b)) - 30
-    on = a[:size, 4] & 1 > 0
-    x, y = (transcribe._pitch(table[:size], 0)[on] for table in (a, b))
-    assert np.abs(x - y).max() < 0.5

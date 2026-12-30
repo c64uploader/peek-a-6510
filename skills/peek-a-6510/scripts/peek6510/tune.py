@@ -2,7 +2,7 @@
 
 One line of text is one bar, or one instrument. `parse` turns the text into a `Tune`,
 which gives the SID registers of every tick, a register log for `peek6510.sound`, or sound.
-`peek6510.transcribe` writes the same text from a .sid file. Syntax: references/tune.md.
+Syntax: references/tune.md. Composing with it: references/compose.md.
 """
 
 from __future__ import annotations
@@ -687,22 +687,19 @@ class Tune:
         return parse(text)
 
     def save(self, path: str | Path, first: int = 1, last: int | None = None) -> None:
-        """Write the text (.tune), sound (.wav, .sidlog; also for some bars only), or a program
+        """Write the text (.tune), sound (.wav, .mp3, .sidlog; also some bars only), or a program
         for a C64 (.prg, .sid, or .inc: the data for player.s)."""
         path = Path(path)
         if path.suffix == ".tune":
             if first != 1 or last:
                 raise ValueError("a .tune holds all bars")
             path.write_text(self.text)
-        elif path.suffix == ".wav":
+        elif path.suffix in (".wav", ".mp3"):
             x = self.render(first, last)
-            sound.write_wav(path, x / max(float(abs(x).max()), 1e-9) * 0.9)
+            write = sound.write_wav if path.suffix == ".wav" else sound.write_mp3
+            write(path, x / max(float(abs(x).max()), 1e-9) * 0.9)
         elif path.suffix == ".sidlog":
-            log = self.log(first, last)
-            before = [0] + [cycle for cycle, _, _ in log]
-            path.write_text(
-                "".join(f"{c - b} {reg} {v}\n" for b, (c, reg, v) in zip(before, log, strict=False))
-            )
+            sound.save_log(path, self.log(first, last), self.tick, title=path.stem)
         elif path.suffix in (".prg", ".sid", ".inc"):
             from . import player
 
@@ -713,7 +710,7 @@ class Tune:
             else:
                 player.build(self, path)
         else:
-            raise ValueError(f"{path}: use .tune, .wav, .sidlog, .prg, .sid or .inc")
+            raise ValueError(f"{path}: use .tune, .wav, .mp3, .sidlog, .prg, .sid or .inc")
 
     @cached_property
     def _starts(self) -> list[int]:

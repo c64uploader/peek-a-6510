@@ -17,7 +17,7 @@ from pathlib import Path
 from . import sound
 from ._text import Text
 from .sound import RATE, Log, np
-from .tune import Note, Tune
+from .tune import Note, Tune, note_name
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
 
@@ -35,6 +35,8 @@ class Review:
     clicks: dict[tuple[str, int], tuple[float, int]]  # (instrument, voice): dB, notes
     quiet: list[Note]  # 12 dB or more below the other notes of their voice
     buried: list[tuple[int, int, int, float]]  # voice, first bar, last bar, dB below the mix
+    late: list[tuple[Note, float]]  # heard this many ms later than usual for the instrument
+    clashes: dict[tuple[int, int, int], int]  # bar and two pitches a semitone apart: rows
 
     def rows(self) -> dict[str, str]:
         """The table: what is measured, and the result."""
@@ -54,8 +56,28 @@ class Review:
             out["almost silent"] = f"{len(places)}: {', '.join(places[:5])}{more}"
         for voice, a, b, db in self.buried:
             out[f"hard to hear: voice {voice + 1} bars {a}-{b}"] = f"{db:.0f} dB below the mix"
+        found = defaultdict(list)
+        for note, ms in self.late:
+            found[note.instrument.name, note.voice].append((note, ms))
+        for (name, voice), notes in found.items():
+            delay = max(ms for _, ms in notes)
+            places = [self._place(note) for note, _ in notes[:5]] + ["..."] * (len(notes) > 5)
+            out[f"late {name} (voice {voice + 1})"] = (
+                f"{len(notes)} of its notes, up to {delay:.0f} ms: {', '.join(places)}"
+            )
+        if self.clashes:
+            places = [
+                f"bar {bar} {note_name(a)}-{note_name(b)} {n} rows"
+                for (bar, a, b), n in self.clashes.items()
+            ]
+            out["semitone clashes"] = ", ".join(places[:8] + ["..."] * (len(places) > 8))
         out["C64 (whole tune)"] = self.tune.size
         return out
+
+    def _place(self, note: Note) -> str:
+        bar, row = divmod(note.row, self.tune.rows_per_bar)
+        rest = not any(x.voice == note.voice and x.end == note.row for x in self.tune.notes)
+        return f"bar {bar + 1} row {row}" + (" after a rest" if rest else "")
 
     def __repr__(self) -> str:
         head = f"bars {self.first}-{self.last}; dB: all | voice 1 2 3; attack: next to voice 1"
@@ -95,13 +117,15 @@ def review(
             )
             if low > BURIED:
                 buried.append((voice, n, stop, low))
-    clicks, quiet = {}, []
+    clicks, quiet, late = {}, [], []
     for voice, x in enumerate(voices):
         mine = [note for note in notes if note.voice == voice]
         clicks |= _clicks(tune, x, mine, sound.level(mix), zero)
         quiet += _quiet(tune, x, mine, zero)
+        late += _late(tune, x, mine, zero)
     attacks = _attacks(tune, voices, notes, zero)
-    return Review(tune, first, last, mix, loudness, attacks, clicks, quiet, buried)
+    clashes = _clashes(tune, notes)
+    return Review(tune, first, last, mix, loudness, attacks, clicks, quiet, buried, late, clashes)
 
 
 Job = tuple[Log, int, int]  # log, chip, end
@@ -264,3 +288,44 @@ def _quiet(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[Note
         levels.append(_db(part - part.mean()))
     middle = float(np.median(levels)) if levels else 0.0
     return [note for note, db in zip(notes, levels, strict=True) if db < middle - 12]
+
+
+def _late(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[tuple[Note, float]]:
+    """Notes heard more than 12 ms later than most of their instrument.
+
+    The envelope of the SID can start late if the note before it was released a tick too early."""
+    step = RATE // 200
+    size = len(x) // step
+    # the change from sample to sample, as an offset of the filter is not a sound
+    power = np.abs(np.diff(x, append=x[-1:])[: size * step]).reshape(size, step).mean(axis=1)
+    level = np.convolve(power, np.ones(3) / 3, "same")
+    found = defaultdict(list)
+    for note in notes:
+        a = _sample(tune, note.row, zero) // step
+        part = level[a : a + 20]
+        if len(part) == 20 and part.max() > 0:
+            wait = int(np.argmax(part > part.max() / 4)) * 1000 * step / RATE
+            found[note.instrument.name].append((note, wait))
+    out = []
+    for heard in found.values():
+        usual = float(np.median([ms for _, ms in heard]))
+        out += [(note, ms - usual) for note, ms in heard if ms > usual + 12]
+    return sorted(out, key=lambda item: item[0].row)
+
+
+def _clashes(tune: Tune, notes: list[Note]) -> dict[tuple[int, int, int], int]:
+    """Rows in which two voices hold notes a semitone apart, also in different octaves."""
+    held: dict[int, list[int]] = defaultdict(list)
+    for note in notes:
+        if note.instrument.is_drum:
+            continue
+        moves = [(0, note.pitch), *note.ties]
+        for row in range(note.row, note.end):
+            held[row].append([p for at, p in moves if at <= row - note.row][-1])
+    out: dict[tuple[int, int, int], int] = defaultdict(int)
+    for row, pitches in sorted(held.items()):
+        for i, a in enumerate(pitches):
+            for b in pitches[i + 1 :]:
+                if (a - b) % 12 in (1, 11):
+                    out[row // tune.rows_per_bar + 1, min(a, b), max(a, b)] += 1
+    return dict(out)

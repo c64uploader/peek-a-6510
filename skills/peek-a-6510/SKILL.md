@@ -14,7 +14,7 @@ One Python package, [scripts/peek6510](./scripts/peek6510/), has a module per su
 |---|---|---|
 | `peek6510.vice` | run, inspect and debug programs in VICE | this file |
 | `peek6510.sound` | analyze `.sid` files; SID register logs to sound, measurements, scores | [sound.md](./references/sound.md) |
-| `peek6510.tune`, `transcribe`, `review` | compose SID music as short text, and play it on a C64; read any `.sid` file as the same text; check a tune | [tune.md](./references/tune.md) |
+| `peek6510.tune`, `views`, `review` | compose SID music as short text, also with other songs as references; check it; save it as `.sid`, `.prg` or `.mp3` | [compose.md](./references/compose.md) for the work, [tune.md](./references/tune.md) for the language |
 | `peek6510.image` | PNG or JPEG to C64 bitmaps | [image.md](./references/image.md) |
 
 `sound` and `image` install their packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.
@@ -135,6 +135,6 @@ Constants: `JOY_UP`, `JOY_DOWN`, `JOY_LEFT`, `JOY_RIGHT`, `JOY_FIRE`. Attributes
 
 ## 6. References
 
-Music and sound effects: [sid.md](./references/sid.md). Composing and reading tunes: [tune.md](./references/tune.md). Capturing sound or video: [vice-recording.md](./references/vice-recording.md). Pictures from PNG or JPEG: [image.md](./references/image.md). A photo with a main subject that must be sharp: [image-redraw.md](./references/image-redraw.md). New pictures and logos drawn by Nano Banana (Google Gemini): [image-nano-banana.md](./references/image-nano-banana.md). Graphics modes, bad lines, FLI, sprites: [vic.md](./references/vic.md).
+Music and sound effects: [sid.md](./references/sid.md). Composing tunes, also with other songs as references: [compose.md](./references/compose.md). Capturing sound or video: [vice-recording.md](./references/vice-recording.md). Pictures from PNG or JPEG: [image.md](./references/image.md). A photo with a main subject that must be sharp: [image-redraw.md](./references/image-redraw.md). New pictures and logos drawn by Nano Banana (Google Gemini): [image-nano-banana.md](./references/image-nano-banana.md). Graphics modes, bad lines, FLI, sprites: [vic.md](./references/vic.md).
 
 Check [references/](./references/) for topic guides (e.g. open borders, raster tricks) before implementing specialized C64 effects.

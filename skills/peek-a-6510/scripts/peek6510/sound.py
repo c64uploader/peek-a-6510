@@ -7,6 +7,8 @@ Guide, limits and other engines: references/sound.md.
 
 from __future__ import annotations
 
+import subprocess
+import tempfile
 import wave
 from collections.abc import Callable, Collection, Iterable, Sequence
 from dataclasses import dataclass, field
@@ -21,6 +23,7 @@ import numpy as np  # noqa: E402
 
 PAL = 985248
 NTSC = 1022727
+NTSC_FRAME = 17095
 RATE = 48000
 
 Log = list[tuple[int, int, int]]  # (cycle, register 0..24, value)
@@ -85,7 +88,7 @@ def read_log(path: str | Path, start: int | None = None, end: int | None = None)
     The registers as they were at `start` come first. Default: from the first write that is
     not 0, which skips the boot, to the last write.
     """
-    rows = np.loadtxt(path, dtype=np.int64, ndmin=2)
+    rows = np.loadtxt(path, dtype=np.int64, ndmin=2, encoding="utf-8")
     if rows.shape[1] != 3:
         raise ValueError(f"{path}: not a .sidlog")
     rows[:, 0] = np.cumsum(rows[:, 0])
@@ -98,6 +101,29 @@ def read_log(path: str | Path, start: int | None = None, end: int | None = None)
     return [(0, reg, state[reg]) for reg in order] + [
         (int(cycle) - start, int(reg), int(value)) for cycle, reg, value in part
     ]
+
+
+def save_log(path: str | Path, log: Log, tick: int, clock: int = PAL, title: str = "") -> None:
+    """Write a `.sidlog` as VICE does, after lines with what VICE does not know."""
+    title = "".join(c for c in title if c.isprintable())
+    lines = [f"# title {title}", f"# tick {tick}", f"# clock {clock}"]
+    before = 0
+    for cycle, reg, value in log:
+        lines.append(f"{cycle - before} {reg} {value}")
+        before = cycle
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def log_header(path: str | Path) -> dict[str, str]:
+    """`title`, `tick` and `clock` from `save_log`; nothing for a recording from VICE."""
+    out = {}
+    with Path(path).open(encoding="utf-8") as file:
+        for line in file:
+            if not line.startswith("# "):
+                break
+            key, _, value = line[2:].strip().partition(" ")
+            out[key] = value
+    return out
 
 
 class UnsupportedSid(ValueError):
@@ -119,6 +145,11 @@ class SidRun:
     log: Log = field(compare=False)  # cycle 0 is the first play call; writes of init are there too
     play_cycles: list[int] = field(compare=False)  # per play call, without cycles the VIC steals
     memory: bytes = field(compare=False)  # all 64 KB after the last call
+
+    def save(self, path: str | Path) -> None:
+        """Write the register writes as a `.sidlog`."""
+        title = f"{self.title}, {self.author}, {self.released}"
+        save_log(path, self.log, self.tick, self.clock, title)
 
     def __repr__(self) -> str:
         seconds = len(self.play_cycles) * self.tick / self.clock
@@ -214,7 +245,7 @@ def run_sid(path: str | Path, song: int | None = None, seconds: float = 30) -> S
     log = [(0, reg, value) for _, reg, value in log]
     clock = NTSC if ntsc else PAL
     by_timer = speed >> min(song - 1, 31) & 1
-    tick = memory.timer() if by_timer else (17095 if ntsc else 19656)
+    tick = memory.timer() if by_timer else (NTSC_FRAME if ntsc else 19656)
     now = 0
     for n in range(max(1, round(seconds * clock / tick))):
         now = max(now, n * tick)  # a call that takes too long delays the next one
@@ -330,6 +361,15 @@ def write_wav(path: str | Path, x: np.ndarray) -> None:
         w.setsampwidth(2)
         w.setframerate(RATE)
         w.writeframes((np.clip(x, -1, 1) * 32767).astype("<i2").tobytes())
+
+
+def write_mp3(path: str | Path, x: np.ndarray, rate: int = 192) -> None:
+    """Needs `ffmpeg`. `rate`: kbit/s."""
+    with tempfile.TemporaryDirectory() as folder:
+        wav = Path(folder, "x.wav")
+        write_wav(wav, x)
+        command = ["ffmpeg", "-v", "error", "-y", "-i", wav, "-ac", "1", "-b:a", f"{rate}k", path]
+        subprocess.run(command, check=True)
 
 
 # 4. Measure -----------------------------------------------------------------------------------

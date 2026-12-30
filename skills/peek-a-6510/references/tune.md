@@ -1,18 +1,16 @@
-# Tunes as Text: Read, Compose, Check, Play
+# Tunes as Text: the Language
 
-One short text language for SID music, in both directions. No VICE needed. A tune also becomes a C64 program or data for your own.
+One short text language for SID music. No VICE needed. To compose with it, also with other songs as references: [compose.md](./compose.md).
 
 ```
-.sid file or VICE log --read--> text --play--> registers per tick --> sound, or a .sidlog
-                                 ^ write or change it here
-                                 +--compile--> .prg, .sid, or .inc for your program
+text --play--> registers per tick --> sound, or a .sidlog
+ +--compile--> .prg, .sid, or .inc for your program
 ```
 
 | Module | For |
 |---|---|
 | [tune.py](../scripts/peek6510/tune.py) | text to registers, register log and sound |
-| [transcribe.py](../scripts/peek6510/transcribe.py) | registers of any player to text |
-| [review.py](../scripts/peek6510/review.py) | loudness, attacks, clicks and lost notes as numbers |
+| [review.py](../scripts/peek6510/review.py) | loudness, attacks, clicks, late and lost notes as numbers |
 | [player.py](../scripts/peek6510/player.py), [player.s](../scripts/peek6510/player.s) | text to C64 data, and the player for it |
 
 Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [slow-waltz.tune](../examples/tunes/slow-waltz.tune). For wild sounds: [clockwork.tune](../examples/tunes/clockwork.tune), with moving filters, ring-modulated bells, drums, table arpeggios, long falls and eight tempos.
@@ -22,7 +20,7 @@ Complete tunes: [northern-water.tune](../examples/tunes/northern-water.tune), [s
 ```bash
 pysess new -n tune -t 90 <<'EOF'
 pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import review, sound, transcribe, tune
+from peek6510 import review, sound, tune
 t = tune.load("/tmp/my.tune")                  # a mistake stops here, with a list of all mistakes
 r = review.review(t); r                        # 10 s for 2 minutes of music
 EOF
@@ -44,12 +42,11 @@ pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav"
 | `t.size` | only the size: bytes of instruments, tables and notes, and the rows of each table |
 | `t.show("Hymn", "horn")` | the lines of these sections, instruments, filters, chords or arps, instead of the whole file |
 | `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
-| `t.save(path)` | `.tune` text, `.wav` sound or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 6 |
+| `t.save(path)` | `.tune` text, `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
 | `review.review(t, 5, 12)` | measure only these bars, 1 to 2 s. Compare it with a review of the same bars |
 | `r2.diff(r)` | only the lines that changed |
 | `t.registers()`, `t.log()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
 | `t.notes`, `t.bars` | data for your own checks: `[n for n in t.notes if n.voice == 0 and n.pitch > 84]` |
-| `transcribe.read("/path/x.sid", song=2, seconds=60)` | a `.sid` or `.sidlog` file as text: `.tune`, `.text`, `.match`, `.warnings` |
 
 - **Time limit:** a step waits 10 s by default. Give a review of the whole tune `-t 30`, or run it beside other work: `f = pysess.bg(review.review, t)`, then `f.result()`.
 - **Memory:** a review renders the mix and each voice in its own process, and keeps the last eight results. Voices that did not change are not rendered again.
@@ -148,10 +145,10 @@ A tied note, a bend or a slide does not start the tables again.
 | Option | For |
 |---|---|
 | `tri`, `saw`, `noise`, `pulse 800` | the waveform; for `pulse` also a width, or a table such as `pulse 700 600 500` |
-| `pulse 380-c80 step 12 every 2 start 800` | a sweep: the width goes up and down between the limits, by `$12` every second tick, and on from note to note; with `reset` it starts again at `$800` with each note |
+| `pulse 380-c80 step 12 every 2 start 800` | a sweep. One step must fit between the limits and `000` or `fff`: `050-fb0 step 40`. The width goes up and down between the limits, by `$12` every second tick, and on from note to note; with `reset` it starts again at `$800` with each note |
 | `adsr 2d 58` | attack-decay and sustain-release. A note always rises to full level first, however low its sustain is |
-| `wave 81 41` | control register tick by tick: noise click, then pulse. For a drum it can stand in place of the waveform. Sync (`43`) and ring modulation (`15`) take the pitch of another voice: voice 1 that of 3, 2 of 1, 3 of 2. Do not use them where that voice plays drums: each hit changes the tone |
-| `gateoff 4` | gate off after 4 ticks: with a slow attack the note stays soft, then fades with its release. Hold it with `>`: before a rest, as before a note, the hard restart cuts the release off |
+| `wave 81 41` | control register tick by tick: noise click, then pulse. For a drum it can stand in place of the waveform. With a pulse width, write that first: `pulse 800 wave 81 41`. Sync (`43`) and ring modulation (`15`) take the pitch of another voice: voice 1 that of 3, 2 of 1, 3 of 2. Do not use them where that voice plays drums: each hit changes the tone |
+| `gateoff 4` | gate off after 4 ticks, counted from the start of the note. The `wave` table stops there too: if the waveform changes after that, leave `gateoff` out and write even values, `wave 81 11 81 41 80`. Use: with a slow attack the note stays soft, then fades with its release. Hold it with `>`: before a rest, as before a note, the hard restart cuts the release off |
 | `pitch +12 +7 +0`, `pitch =4400 /=0800:12` | semitones from the note, or fixed frequency registers, such as for a drum that falls to `$0800`. `+0.07` detunes |
 | `vib 11 .1 after 40 rise 30` | a swing of 11 ticks and 0.1 semitones, starts 40 ticks after the note, full 30 ticks later. Without them: `after 20 rise 20` |
 | `hr 3` | ticks of hard restart (gate off, `ADSR` 0) before the next note; 3 is the default. With `hr 0` this note rings on into the next one: use it before a slow attack, which else starts from silence |
@@ -159,13 +156,13 @@ A tied note, a bend or a slide does not start the tables again.
 
 To switch off what an instrument takes from another one or from a default: `gateoff 0`, `vib 0`, `glide 0`, `filter none`, `skip none`.
 
-**To copy how a real player works** there are five more. Tunes read from a song can need them. Do not use them in your own:
+**To copy how a real player works** there are five more. Of these, only `hr` with values is useful in your own tunes:
 
 | Write | For |
 |---|---|
 | `tuning +35` | a line at the top: all notes 35 cents higher |
-| `hr 2 0f 00` | in the hard restart, attack-decay is `0f` and sustain-release `00`, not 0 |
-| `vib 8 =c after 20` | each tick adds or takes `$c` in the frequency register, the same at every pitch: 2 ticks up, 4 down, 2 up |
+| `hr 2 0f 00` | in the hard restart, attack-decay is `0f` and sustain-release `00`, not 0. `hr 1 0f 00` leaves almost no gap between the notes of a melody |
+| `vib 8 =c after 20` | each tick adds or takes `$c` in the frequency register, the same at every pitch: 2 ticks up, 4 down, 2 up. Without `rise` |
 | `skip row` | pulse width and vibrato stand still on the first tick of each row |
 | `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too |
 
@@ -188,54 +185,7 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 - **Clicks:** on a 6581 a voice jumps when it goes into the filter or out of it. If its first note has a filter, that happens before the music. In the middle of a tune do it while something loud plays.
 - The default 6581 lets nothing through below about `020`, an 8580 still does: check both.
 
-## 4. Read a tune
-
-`transcribe.read` looks only at the registers, so it works with every player that `run_sid` can run, and with VICE logs. It finds the tempo and its changes, the notes, the instruments and the filter, and writes bars that come again as copies.
-
-`match` and the first lines of the text say how well it reproduces the original. Read them first:
-
-| Line | Counts as right |
-|---|---|
-| `note starts` | an attack within one tick |
-| `pitch` | within half a semitone, so vibrato and detune do not count |
-| `waveform`, `envelope` | the same register values |
-| `filter` | the same voices, and the cutoff within `$40` |
-| `pulse width` | within `$80`. Can be low if several instruments share one sweep |
-
-In 30 real tunes by different players, 60 s of each, half had at least 99.8% of the waveforms and pulse widths, 99% of the cutoffs and 98% of the pitch right. That is with narrower limits than in the table: 5 cents, 16 steps of the pulse width, 8 of the cutoff. The weakest had 83% of the pitch and 68% of the pulse widths.
-
-- Bends and slides are read if the pitch is steady before and after them, and they stay in one bar. A bend of one or two semitones can come back as a tied note.
-- Bar lines are a guess: 32 or 16 rows from the first note. Pass `bar=24` for a waltz.
-- A tempo that comes back as twice or half the written one is the same music with other row lengths. A warning about the beat means that some notes fit no tempo: read a shorter part.
-- An instrument that plays in several ways comes back as several instruments, such as `pulse3` and `pulse4 = pulse3 ...`.
-- To read a part of a VICE log, pass `sound.read_log(path, start, end)`. If the program does not play once per PAL frame, also pass `tick=` with the cycles between two ticks.
-- Look around before you print the text. With `d = transcribe.read(...)`, `d.tune` gives the sections and instruments, `d.tune.show("A", "B")` two of them.
-- Someone else's tune stays someone else's. Study the text, but do not publish it or use its melodies.
-
-**To learn from a tune,** read it in this order: `tempo` and the ADSR of each instrument, the bass voice, how voice 2 fills gaps, then which sections are copies and what changes when they return.
-
-## 5. Compose
-
-1. **Plan** in a few lines: the main idea and where it returns or changes, the sections with their mood, the job of each voice in each section, the quietest and the fullest place, and how each instrument should come across.
-2. **Write** the whole tune, then `load` it. Fix all listed mistakes in one go.
-3. **Compare the review with the plan** (below). Change only what is wrong, one kind of thing at a time, and see in the `diff` that it did what you wanted.
-4. **Ask the user to listen.** The numbers find faults. They do not say if the music is good.
-
-| Look at | Ask |
-|---|---|
-| `click` | Is this instrument meant to have a hard attack? If not, look at its first ticks: another waveform or a pitch jump there is heard on every note |
-| `dB` of each voice | Is the voice that leads in front? Does the background stay there? Is the fullest place the one in the plan? |
-| `attack` | Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
-| `hard to hear` | A voice more than 12 dB below the mix while it plays. The listener misses its notes. Often a filter removes them: a band-pass or high-pass on a bass, a low cutoff on a high voice. Change the filter, the waveform or the sustain, or give the voice another part |
-| `almost silent` | Is the note too short for its attack? |
-| Bends and slides | Is each one there for a reason? The reader found only 5 in 17 real songs, none longer than 0.22 s. A melody mostly goes from note to note without them |
-| Voice 1 alone, start to end | What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing |
-| `C64` | Does it build? Is one part much larger than you expect? Many table rows come from effects written out tick by tick: use `loop`, a ramp, `vib` or a sweep. Many instruments that differ a little can often be one |
-| A voice with two jobs | Does one cut off a note of the other that should ring? |
-
-A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: review and render it with `chip=8580` as well before you call a tune finished.
-
-## 6. Play on a C64
+## 4. Play on a C64
 
 `t.save("x.prg")` writes a program that plays the tune, `t.save("x.sid")` a file for SID players. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
 

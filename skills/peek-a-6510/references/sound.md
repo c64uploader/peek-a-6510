@@ -25,7 +25,7 @@ max(run.play_cycles), run.memory[0x8000:0x8010]   # CPU load; song data after th
 
 `UnsupportedSid` says why a tune needs VICE: RSID, own interrupts, two SIDs, undocumented opcodes, ROM calls, or reads of the raster line, timers or `$D41B`. There are no ROMs: a player that reads ROM *data* gets zeros without an error. `play_cycles` leaves out the cycles that the VIC-II steals.
 
-For the whole tune as text that you can change and play again, with its sounds: [tune.md](./tune.md).
+To learn from a song, with its sounds and music as short text files: [compose.md](./compose.md).
 
 ### Record any program in VICE
 
@@ -48,7 +48,7 @@ EOF
 
 | Call | For |
 |---|---|
-| `run_sid(path, song, seconds)` | a `.sid` file: `.log`, `.tick`, `.clock`, `.chip`, `.memory`, `.play_cycles` |
+| `run_sid(path, song, seconds)` | a `.sid` file: `.log`, `.tick`, `.clock`, `.chip`, `.memory`, `.play_cycles`; `.save("x.sidlog")` |
 | `read_log(path, start, end)` | a part between two `v.cycle()` values |
 | `solo(log, {0, 2})` | only these voices, with sync, ring modulation and filter intact |
 | `scale_cutoff(log, 0.75)` | the same music with another filter tuning |

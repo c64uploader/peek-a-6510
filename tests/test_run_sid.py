@@ -105,3 +105,11 @@ def test_wrong_input(tmp_path: Path) -> None:
     other.write_bytes(b"\x01\x08")
     with pytest.raises(ValueError, match=r"not a \.sid"):
         so.run_sid(other)
+
+
+def test_save_as_a_log(tmp_path: Path) -> None:
+    run = so.run_sid(sid(tmp_path, flags=0x28), seconds=0.1)
+    run.save(tmp_path / "x.sidlog")
+    assert so.read_log(tmp_path / "x.sidlog", 0) == run.log
+    about = so.log_header(tmp_path / "x.sidlog")
+    assert about == {"title": "Tune, Mé, 2026", "tick": "17095", "clock": str(so.NTSC)}
