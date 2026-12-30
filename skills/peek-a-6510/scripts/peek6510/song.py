@@ -1,12 +1,18 @@
-"""What a song writes to the SID, as short text files to read and learn from.
+"""Music from anywhere, as short text to read and learn from.
 
-The views group, count and fold repeats. They work on a list of register writes, so it does not
-matter where a song comes from, and they do not say what a sound or a note is for.
-How to read them: references/compose.md.
+    print(song.load("a.sid"))                     # its tempo, sounds and notes
+    song.load("demo.prg").save("a.txt", "a.mp3")  # recorded in VICE
+
+A song is the list of its writes to the SID, so it does not matter where it comes from. The text
+groups, counts and folds repeats. It does not say what a sound or a note is for.
+How to read it: references/compose.md.
 """
 
 from __future__ import annotations
 
+import shutil
+import subprocess
+import tempfile
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -16,7 +22,9 @@ from pathlib import Path
 from . import sound, tune
 from ._text import Text
 from .sound import Log, SidRun, np
+from .tune import Tune
 
+FRAMES = {sound.PAL: tune.FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
 FILTERS = ("off", "low", "band", "low+band", "high", "low+high", "band+high", "low+band+high")
 # PAL frames until a voice is silent after its gate, by the last digit of `adsr`
 RELEASE = (1, 2, 3, 4, 6, 9, 11, 12, 15, 38, 75, 120, 150, 450, 750, 1200)
@@ -27,16 +35,14 @@ START = 24  # ticks from the start of a note in which the sounds view compares n
 # 1. Writes to registers per tick --------------------------------------------------------------
 
 
-def registers(log: Log, tick: float, phase: int = 0) -> tuple[np.ndarray, list[list[int]]]:
-    """Registers at the end of every tick, and the ticks in which each voice has an attack.
-
-    `phase`: cycles from the start of the log to the first cut between two ticks."""
-    count = int((log[-1][0] - phase) // tick) + (phase > 0) + 2
+def registers(log: Log, tick: float) -> tuple[np.ndarray, list[list[int]]]:
+    """Registers at the end of every tick, and the ticks in which each voice has an attack."""
+    count = int(log[-1][0] // tick) + 2
     table = np.zeros((count, 25), np.int64)
     attacks: list[list[int]] = [[], [], []]
     now, f = [0] * 25, 0
     for cycle, reg, value in log:
-        g = max(0, int((cycle - phase) // tick) + (phase > 0))
+        g = int(cycle // tick)
         while f < g:
             table[f] = now
             f += 1
@@ -61,26 +67,31 @@ def cutoff(states: np.ndarray) -> np.ndarray:
 
 def _quiet(log: Log, tick: float) -> tuple[float, int]:
     """The longest part of a tick with hardly any writes: its share of the tick, and its middle."""
-    cycles = np.array([cycle for cycle, reg, _ in log if reg < 21]) % tick
-    if not len(cycles):
-        raise ValueError("no voice is ever written: nothing to read")
+    gates = (cycle for cycle, reg, value in log if reg in (4, 11, 18) and value & 1)
+    start = next(gates, None)  # before the first note, the player only sets up the SID
+    if start is None:
+        raise ValueError("no note is ever played: nothing to read")
+    cycles = np.array([cycle for cycle, reg, _ in log if reg < 21 and cycle >= start]) % tick
     count = np.bincount((cycles * 100 // tick).astype(int), minlength=100)
-    busy = np.flatnonzero(count > 0.002 * len(cycles))
+    busy = np.flatnonzero(count > 0.01 * len(cycles))
     size, start = max(
         (b - a - 1, a + 1) for a, b in zip(busy, [*busy[1:], busy[0] + 100], strict=True)
     )
     return size / 100, int((start + size / 2) * tick / 100 % tick)
 
 
-def _speed(log: Log) -> tuple[float, int]:
-    """Cycles in a tick, and where to cut: a player writes in bursts, one in each tick."""
-    frames = (tune.FRAME, sound.NTSC_FRAME)
-    # a part of a frame by the raster beam, or rounded down for a timer
-    ticks = [tick for f in frames for n in range(1, 9) for tick in {f // n, f / n}]
-    (share, phase), tick = max((_quiet(log, tick), tick) for tick in ticks)
+def _speed(log: Log) -> tuple[float, int, int]:
+    """Cycles in a tick, where to cut, and the clock: a player writes in bursts, one in a tick."""
+    choices = [
+        (*_quiet(log, tick), tick, clock)
+        for clock, frame in FRAMES.items()
+        for n in range(1, 9)
+        for tick in {frame // n, frame / n}  # for a timer, or a part of a frame by the raster
+    ]
+    share, phase, tick, clock = max(choices)
     if share < 0.3:
         raise ValueError("cannot tell how often the player runs: give `tick`, the cycles between")
-    return tick, phase
+    return tick, phase, clock
 
 
 def _grid(starts: list[int]) -> tuple[float, float, float]:
@@ -167,17 +178,62 @@ class Hit:
 
 @dataclass(frozen=True, repr=False)
 class Song:
-    """The views of a register log. Rows and bars count from the first note."""
+    """What a song does. `print(song)` shows all of it but the single notes.
+
+    Rows and bars count from the first note."""
 
     title: str
+    log: Log
     tick: float  # cycles between two calls of the player
     clock: int
+    chip: int
     bar: int  # rows in a bar
-    states: np.ndarray  # 25 registers per tick
-    hits: list[list[Hit]]  # by voice
+
+    def __post_init__(self) -> None:
+        if sum(map(len, self.hits)) < 4:
+            raise ValueError("fewer than four notes: nothing to read")
 
     def __repr__(self) -> str:
         return self.overview()
+
+    def __str__(self) -> str:
+        parts = (self.overview(), "SOUNDS", self.sounds(), "MUSIC", self.music())
+        return "\n\n".join(map(str, parts))
+
+    def save(self, *paths: str | Path) -> Song:
+        """Write files, by the end of the name: .txt (as `print`), .sidlog, .wav or .mp3."""
+        for path in map(Path, paths):
+            if path.suffix == ".txt":
+                path.write_text(f"{self}\n", encoding="utf-8")
+            elif path.suffix == ".sidlog":
+                sound.save_log(path, self.log, self.tick, self.clock, self.title)
+            elif path.suffix in (".wav", ".mp3"):
+                sound.save(path, sound.render(self.log, self.chip, clock=self.clock))
+            else:
+                raise ValueError(f"{path}: use .txt, .sidlog, .wav or .mp3")
+        return self
+
+    @cached_property
+    def _table(self) -> tuple[np.ndarray, list[list[int]]]:
+        return registers(self.log, self.tick)
+
+    @property
+    def states(self) -> np.ndarray:
+        """25 registers per tick."""
+        return self._table[0]
+
+    @cached_property
+    def hits(self) -> list[list[Hit]]:
+        """The attacks of each voice."""
+        out = []
+        for voice, starts in enumerate(self._table[1]):
+            gate = self.states[:, 7 * voice + 4] & 1
+            hits = []
+            for a, b in zip(starts, [*starts[1:], len(gate)], strict=False):
+                closed = np.flatnonzero(gate[a:b] == 0)
+                hits.append(Hit(voice, a, b, a + int(closed[0]) if len(closed) else b))
+            out.append(hits)
+        return out
 
     @cached_property
     def grid(self) -> tuple[float, float, float]:
@@ -262,7 +318,7 @@ class Song:
                 out[i] = value
         return out
 
-    # The views
+    # As text
 
     def overview(self) -> Text:
         size, _, near = self.grid
@@ -376,65 +432,78 @@ class Song:
                 lines.append((bar, v, hit.start, text))
         return Text("\n".join(text for *_, text in sorted(lines)))
 
-    def save(self, folder: str | Path) -> None:
-        """Write all views into a folder: overview.txt, sounds.txt, music.txt and notes.txt."""
-        folder = Path(folder)
-        folder.mkdir(parents=True, exist_ok=True)
-        for name in ("overview", "sounds", "music", "notes"):
-            (folder / f"{name}.txt").write_text(f"{getattr(self, name)()}\n", encoding="utf-8")
+
+SECONDS = 180  # of a source that has no end
 
 
 def load(
-    music: str | Path | SidRun | Log, tick: float | None = None, bar: int = 16, title: str = ""
+    source: str | Path | Tune | SidRun | Log,
+    seconds: float | None = None,
+    *,
+    subtune: int | None = None,
+    bar: int | None = None,
+    tick: float | None = None,
 ) -> Song:
-    """A `.sidlog`, or the result of `run_sid`, `read_log` or `Tune.log`.
+    """Music from anywhere: a .sid, .tune or .sidlog, a program for VICE (.prg, .d64, .crt),
+    a `Tune`, or what `run_sid` and `read_log` return.
 
-    `tick`: cycles between two calls of the player. Needed only for a recording from VICE of a
-    player that runs at an unusual speed. `bar`: rows in a bar, such as 12 or 24 for a waltz."""
-    clock, phase = sound.PAL, 0
-    if isinstance(music, SidRun):
-        title = title or f"{music.title}, {music.author}, {music.released}"
-        log, tick, clock = music.log, music.tick, music.clock
-    elif isinstance(music, str | Path):
-        path = Path(music)
-        about = sound.log_header(path)
-        about = about if "tick" in about else {}
-        title = title or about.get("title", path.stem)
-        clock = int(about.get("clock", clock))
-        log = sound.read_log(path, 0 if about else None)
-        if about:
-            tick = tick or int(about["tick"])
-        elif tick:
-            phase = _quiet(log, tick)[1]
+    `seconds`: default 180, or all of a tune or a log. `subtune`: of a .sid, from 1. `bar`: rows
+    in a bar, default 16. `tick`: cycles between two calls of the player, if they are not found."""
+    title, chip, clock, found = "", None, sound.PAL, None
+    if isinstance(source, str | Path):
+        path = Path(source)
+        title, kind = path.stem, path.suffix.lower()
+        if kind == ".tune":
+            source = tune.load(path)
+        elif kind == ".sidlog":
+            about = sound.log_header(path)
+            title = about.get("title", title)
+            clock = int(about.get("clock", clock))
+            found = float(about["tick"]) if "tick" in about else None
+            source = sound.read_log(path, 0 if found else None)
+        elif kind == ".sid":
+            try:
+                source = sound.run_sid(path, subtune, seconds or SECONDS)
+            except sound.UnsupportedSid:  # it needs a whole C64
+                source = _record(path, seconds or SECONDS, subtune)
+        elif kind in (".prg", ".d64", ".crt"):
+            source = _record(path, seconds or SECONDS)
         else:
-            tick, phase = _speed(log)
-            clock = (
-                sound.PAL if tune.FRAME % tick < 9 or tune.FRAME / tick % 1 < 0.01 else sound.NTSC
-            )
+            raise ValueError(f"{path}: use .sid, .tune, .sidlog, .prg, .d64 or .crt")
+    if isinstance(source, SidRun):
+        title = f"{source.title}, {source.author}, {source.released}"
+        log, chip, clock, found = source.log, source.chip, source.clock, source.tick
+    elif isinstance(source, Tune):
+        log, found, bar = source.log(), source.tick, bar or source.rows_per_bar
     else:
-        log = music
-        tick, phase = (tick, _quiet(log, tick)[1]) if tick else _speed(log)
-    states, attacks = registers(log, tick, phase)
-    hits = []
-    for voice, starts in enumerate(attacks):
-        gate = states[:, 7 * voice + 4] & 1
-        ends = zip(starts, [*starts[1:], len(states)], strict=False)
-        closed = [(a, b, a + int(np.argmin(gate[a:b]))) for a, b in ends]
-        hits.append([Hit(voice, a, b, off if not gate[off] else b) for a, b, off in closed])
-    if sum(map(len, hits)) < 4:
-        raise ValueError("fewer than four notes: nothing to read")
-    return Song(title, tick, clock, bar, states, hits)
+        log = source
+    if tick or not found:  # a recording: cut it where the player is silent
+        if tick:
+            _, phase = _quiet(log, tick)
+        else:
+            tick, phase, clock = _speed(log)
+        log = [(int(cycle - phase + tick), reg, value) for cycle, reg, value in log]
+    else:
+        tick = found
+    if seconds:
+        log = [write for write in log if write[0] < seconds * clock]
+    return Song(title, log, tick, clock, chip or 8580, bar or 16)
 
 
-def write(logs: Sequence[str | Path], folder: str | Path) -> Text:
-    """Views of several `.sidlog` files, each in a folder with its name. Returns the overviews."""
-    out = []
-    for path in map(Path, logs):
-        song = load(path)
-        song.save(Path(folder) / path.stem)
-        sizes = ", ".join(
-            f"{file.name} {file.stat().st_size:,}"
-            for file in sorted((Path(folder) / path.stem).glob("*.txt"))
-        )
-        out.append(f"{Path(folder) / path.stem}: {sizes} bytes\n{song.overview()}")
-    return Text("\n\n".join(out))
+def _record(path: Path, seconds: float, subtune: int | None = None) -> Log:
+    """What a program or a .sid file writes in VICE, faster than real time."""
+    emulator = "vsid" if path.suffix.lower() == ".sid" else "x64sc"
+    if not shutil.which(emulator):
+        raise FileNotFoundError(f"{path.name} needs VICE, and `{emulator}` is not on the PATH")
+    wait = 1 if emulator == "vsid" else 8  # until the program has loaded
+    options = ["-tune", str(subtune)] if subtune else []
+    options += ["-autostartprgmode", "1", "-autostart"] if emulator == "x64sc" else []
+    with tempfile.TemporaryDirectory() as folder:
+        log = Path(folder, "x.sidlog")
+        command = [emulator, "-default", "-console", "-warp", "-sounddev", "dump", "-soundarg"]
+        command += [str(log), "-limitcycles", str(round((seconds + wait) * sound.PAL))]
+        # VICE ends with an error code at the limit
+        subprocess.run([*command, *options, str(path.resolve())], capture_output=True)
+        if not log.exists() or not log.stat().st_size:
+            raise RuntimeError(f"{path.name} played nothing in VICE")
+        return sound.read_log(log)

@@ -17,21 +17,21 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from peek6510 import sound, tune, views
+from peek6510 import song, sound, tune
 
 TEMPLATE = Path(__file__).with_name("timeline.html")
 MAX_BYTES = 10_000_000  # the most that BotDepot shows
 
 
 class Source:
-    """A .tune or .sid file: its registers at each call of the player, and its sound."""
+    """Any file of `song.load`: its registers at each call of the player, and its sound."""
 
     def __init__(self, path: Path, seconds: float | None) -> None:
         self.bars: list[float] = []
         self.labels: list[tuple[float, float, str]] = []
-        if path.suffix == ".sid":
-            run = sound.run_sid(path, seconds=seconds or 60)
-            self.title, self.log, self.tick, self.clock = run.title, run.log, run.tick, run.clock
+        if path.suffix != ".tune":
+            a = song.load(path, seconds or 60)
+            self.title, self.log, self.tick, self.clock = a.title, a.log, a.tick, a.clock
             self.seconds = seconds or 60.0
         else:
             t = tune.load(path)
@@ -50,7 +50,7 @@ class Source:
                     self.labels.append((a, min(b, self.seconds) - a, name))
 
     def states(self) -> np.ndarray:
-        return views.registers(self.log, self.tick, 0)[0]
+        return song.registers(self.log, self.tick)[0]
 
     def skip(self, ticks: int) -> None:
         """Leave out silence at the start; what was written in it still counts."""
@@ -70,13 +70,13 @@ class Source:
         control, count = states[:, 7 * voice + 4], np.arange(len(states))
         # From every tick, so that a gate open only between two looks counts too
         opened = np.maximum.accumulate(np.where(control & 1, count, -(10**6)))
-        release = np.array(views.RELEASE)[states[:, 7 * voice + 6] & 15]
+        release = np.array(song.RELEASE)[states[:, 7 * voice + 6] & 15]
         release = release / 50 * self.clock / self.tick
         heard = count - opened <= release * 0.6 + step
         heard &= (control & 0xF0 > 0) & (control & 8 == 0)
         states, control, heard = states[::step], control[::step], heard[::step]
         dt = step * self.tick / self.clock
-        pitch = np.round(views.pitch(states, voice) * 2) / 2
+        pitch = np.round(song.pitch(states, voice) * 2) / 2
         out: list[list[Any]] = []
         for i in np.flatnonzero(heard):
             value = None if control[i] & 0x80 else float(pitch[i])

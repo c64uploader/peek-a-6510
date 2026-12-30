@@ -16,9 +16,9 @@ from pathlib import Path
 
 from . import sound
 from ._text import Text
+from .song import RELEASE, pitch
 from .sound import RATE, Log, np
 from .tune import FIXED, FRAME, Note, Tune, note_name
-from .views import RELEASE, pitch
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
 

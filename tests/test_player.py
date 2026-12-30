@@ -326,6 +326,7 @@ def test_a_program_and_a_sid_file(tmp_path: Path) -> None:
     assert (tmp_path / "x.prg").read_bytes()[:2] == b"\x01\x08"  # loads at $0801
     head = (tmp_path / "x.sid").read_bytes()
     assert head[:4] == b"PSID" and head[0x16:0x36].rstrip(b"\0") == b"Small test"
+    assert head[0x78:0x7A] == b"\xcc\x04"  # where a SID player may put its own code
 
 
 @needs_cl65
@@ -369,4 +370,4 @@ def test_what_the_player_cannot_play(line: str, message: str, tmp_path: Path) ->
 
 def test_a_part_of_a_tune_is_no_program(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="holds all bars"):
-        tune.parse(SMALL).save(tmp_path / "x.prg", 1, 2)
+        tune.parse(SMALL).save(tmp_path / "x.prg", last=2)

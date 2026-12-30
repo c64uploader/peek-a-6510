@@ -1,39 +1,42 @@
 # Compose a SID Tune, with Songs as References
 
-The user names one or more songs and asks for a new tune. You read what these songs write to the SID chip, find out how they make their sounds and why the music works, and write a new tune as text. The language is in [tune.md](./tune.md): read it before step 3.
+The user names one or more songs and asks for a new tune. Read what these songs write to the SID chip, then write a new tune as text and save it as a file for a C64, a SID player or as sound.
 
 ```
-.sid ---- run_sid --+
-program - VICE -----+--> .sidlog --> views --> notes.md --> new.tune --> .sid .prg .mp3
-.tune --- save -----+                (read)    (write)      (write)       page to comment on
+.sid .prg .d64 .sidlog .tune --song.load--> Song --print--> text to read
+                                             +--save-----> .txt .sidlog .wav .mp3
+new tune as text --tune.load--> Tune --save--> .tune .sid .prg .mp3 .wav .sidlog
 ```
 
-Without references, start at step 3.
+The end of a name decides the format. `save` takes several names and returns its object, so calls can be chained: `song.load("a.sid").save("a.sidlog", "a.mp3")`.
 
-## 1. Songs to files
+Without references, start at step 2.
+
+## 1. Read the songs
+
+Start one session for each song, all in the same turn, together with reading [tune.md](./tune.md), the language that you will write:
 
 ```bash
-pysess new -n tune -t 90 <<'EOP'
-pysess.import_file("<skill-dir>/scripts/peek6510")
-from peek6510 import review, sound, tune, views
-sound.run_sid("/music/a.sid", seconds=180).save("/tmp/refs/a.sidlog")      # song=2 for another one
-sound.run_sid("/music/b.sid", seconds=180).save("/tmp/refs/b.sidlog")
-views.write(["/tmp/refs/a.sidlog", "/tmp/refs/b.sidlog"], "/tmp/refs")
-EOP
+pysess new -n ref1 -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
+from peek6510 import song; s = song.load("/music/a.sid"); print(s)'
 ```
 
-If the user names a folder, put `refs` there. The folder of the logs must exist. If `run_sid` raises `UnsupportedSid`, or the music is part of a program, demo or game, record it with `Vice.launch(sound="x.sidlog")`: [sound.md](./sound.md). In a game, record a part without sound effects.
+This prints what you need to learn from a song: an overview, its sounds and its music, 9,000 to 25,000 characters. If your tool cuts long output, use `s.save("/tmp/a.txt")` and read the file.
 
-`write` prints the overviews and makes a folder for each song:
+| Call | For |
+|---|---|
+| `song.load("a.sid")` | the first 180 s. `song.load("a.sid", 60)`: 60 s. `subtune=2`: another tune of the file |
+| `song.load("demo.prg")` | also `.d64` and `.crt`: recorded in VICE, which also plays a `.sid` that needs a whole C64. 180 s of music take 15 to 30 s |
+| `song.load("x.sidlog")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
+| `s` | the overview: length, tempo, waveforms of each voice, volume and cutoff bar by bar |
+| `s.sounds(1)`, `s.music(1)` | only voice 1. Notes that start alike are one sound: `S1`, `S2` |
+| `s.notes(9, 10)` | every note of bars 9 and 10: length, ticks with the gate on, waveforms, pitch |
+| `s.save("a.txt", "a.sidlog", "a.mp3")` | the printed text, the register writes, the sound |
+| `song.load(t)` | your own tune, seen the same way |
 
-| File | Shows | Read |
-|---|---|---|
-| `overview.txt` | length, tempo, waveforms of each voice, volume and cutoff bar by bar | all |
-| `sounds.txt` | notes that start alike are one sound, `S1`, `S2` and so on. A long note of each sound, tick by tick, and how other notes differ | all |
-| `music.txt` | the notes of each voice by bar, as `row:note/sound`. `= bar 5 +2` is bar 5, two semitones higher | all |
-| `notes.txt` | one line for each note: length, ticks with the gate on, waveforms, pitch | only some bars. It is long: `grep -E '^(9\|10)\.' notes.txt` gives bars 9 and 10 |
+`load` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines.
 
-In Python, `s = views.load("a.sidlog")` has the same: `s.sounds(1)` for voice 1, `s.notes(9, 10)`. For a waltz use `views.load(path, bar=24)`, then `s.save("/tmp/refs/a")` writes the files again. Pass `tick=`, the cycles between two calls of the player, if `load` asks for it, or if a VICE recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines. The numbers of the sounds belong to one log only.
+In the music, `4:C2/S1` is a C2 with sound S1 on row 4. `= bar 5 +2` is bar 5, two semitones higher.
 
 ### Notation
 
@@ -57,23 +60,20 @@ In Python, `s = views.load("a.sidlog")` has the same: `s.sounds(1)` for voice 1,
 | another pitch after the gate is off | a quiet second note in the release, often from the chord | `pitch +0:6 -9`, with `gateoff 6` |
 | pitch that moves at the end of a note | a fall, or a slide into the next note | `//C3:4` |
 
-## 2. Study
+### What to look for
 
-Write `notes.md` next to the views, at most about 80 lines for all songs, with bar numbers. Next time, read this file first.
-
-- **Sounds:** for each important sound one line that says what makes it work.
+- **Sounds:** what makes each one work?
 - **Voices:** what does each voice do, and when does it change its job? How do the voices leave room for each other, in time and in pitch?
 - **Main idea:** how is it built, how does it come back, and what is changed then?
 - **Form:** what happens every 1, 2, 4 and 8 bars? What announces a new part?
 - **Harmony:** how do bass and chords move together? Where is tension, and how is it resolved?
-- What would be lost if you took it away?
 
 The songs belong to their authors: learn from them, but do not publish them or use their melodies.
 
-## 3. Write
+## 2. Write
 
-1. **Plan** in a few lines: answer the questions of step 2 for your own tune, the sections with their mood, the quietest and the fullest place.
-2. **Write** the whole tune, then `load` it. Fix all listed mistakes in one go.
+1. **Plan** in a few lines: answer the same questions for your own tune, the sections with their mood, the quietest and the fullest place.
+2. **Write** the whole tune to a file, then load and review it in the same turn. Fix all listed mistakes in one go.
 
 - All melodies, bass lines, drum patterns and chord sequences are new. Make your own instruments, with the tricks that fit this tune.
 - If you take over a rhythm, take over what makes it work. A short bass note before the bar line that repeats the old note is a push; the same place with the note of the next chord sounds like a mistake.
@@ -81,10 +81,17 @@ The songs belong to their authors: learn from them, but do not publish them or u
 - A table arpeggio needs an instrument for each chord shape, and the note is its lowest tone: `+0 +4 +7` on C is C major, `+0 +3 +8` on E is C major too, `+0 +5 +9` on G as well. Work out the tones of each chord before you write it.
 - Keep `hr 3`, the default. For a melody that should flow without gaps use `hr 1 0f 00` in that instrument.
 
-## 4. Check and improve
+## 3. Check and improve
 
 ```bash
-pysess exec tune -t 30 -c 't = tune.load("/tmp/new.tune"); r = review.review(t); r'
+pysess new -n tune -t 90 -c 'pysess.import_file("<skill-dir>/scripts/peek6510")
+from peek6510 import review, tune; t = tune.load("/out/new.tune"); r = review.review(t); r'
+```
+
+Then change only what is wrong and look at what the change did:
+
+```bash
+pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = review.review(t2); r2.diff(r)'
 ```
 
 `review.review(t, 5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4, and `chip=8580` with the other chip. Compare the review with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for reviews with the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
@@ -104,10 +111,10 @@ Then read the tune again as a listener, bar by bar. What does every phrase do: s
 
 A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: check the 8580 as well.
 
-## 5. Give it to the user
+## 4. Give it to the user
 
-```python
-t.save("/out/new.sid"); t.save("/out/new.prg"); t.save("/out/new.mp3")
+```bash
+pysess exec tune -t 30 -c 't2.save("/out/new.tune", "/out/new.sid", "/out/new.prg", "/out/new.mp3")'
 ```
 
 The first comment line of the tune is the title in the `.sid`, at most 31 characters. `.sid` is for SID players, `.prg` runs on a C64 or in VICE; both need `cl65` (cc65). `.mp3` needs `ffmpeg`; `.wav` needs nothing. Ask the user to listen.

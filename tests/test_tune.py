@@ -570,7 +570,7 @@ def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="use .tune"):
         t.save(tmp_path / "x.ogg")
     if shutil.which("ffmpeg"):
-        t.save(tmp_path / "x.mp3", 2, 2)
+        t.save(tmp_path / "x.mp3", first=2, last=2)
         assert (tmp_path / "x.mp3").stat().st_size > 10_000
 
 

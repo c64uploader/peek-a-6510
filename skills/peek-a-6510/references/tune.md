@@ -33,7 +33,7 @@ pysess exec tune -t 30 <<'EOF'
 t2 = t.edit("adsr 2d 58", "adsr 4d 58", "D5:6 E5:2", "D5:4 E5:4")     # old, new, old, new
 r2 = review.review(t2); r2.diff(r)
 EOF
-pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav")'
+pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune", "/tmp/my.mp3")'
 ```
 
 | Call | For |
@@ -42,7 +42,7 @@ pysess exec tune -c 't, r = t2, r2; t.save("/tmp/my.tune"); t.save("/tmp/my.wav"
 | `t.size` | only the size: bytes of instruments, tables and notes, and the rows of each table |
 | `t.show("Hymn", "horn")` | the lines of these sections, instruments, filters, chords or arps, instead of the whole file |
 | `t.edit(old, new, ...)` | a new tune. Each `old` must be in the text exactly once. Several changes count as one: use it when each alone is a mistake |
-| `t.save(path)` | `.tune` text, `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.sidlog`. `t.save("/tmp/part.wav", 5, 12)`: only bars 5 to 12, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
+| `t.save(path, ...)` | `.tune` text, `.wav` or `.mp3` sound (`.mp3` needs `ffmpeg`), or `.sidlog`. `t.save("/tmp/part.wav", first=5, last=12)`: only these bars, 1 s. For the C64: `.prg`, `.sid`, `.inc`, see section 4 |
 | `review.review(t, 5, 12)` | measure only these bars, 1 to 2 s. Compare it with a review of the same bars |
 | `r2.diff(r)` | only the lines that changed |
 | `t.registers()`, `t.log()`, `t.render()` | an array with 25 registers per tick; writes for `peek6510.sound`; samples. End the step with an assignment: they are long |
@@ -187,7 +187,7 @@ The SID has one filter for all voices. Its type is `low`, `band`, `high` or a su
 
 ## 4. Play on a C64
 
-`t.save("x.prg")` writes a program that plays the tune, `t.save("x.sid")` a file for SID players. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
+`t.save("x.prg")` writes a program that plays the tune, `t.save("x.sid")` a file for SID players. A SID player puts its own code into `$cc00-$cfff`, which the file names as free. Both need `cl65` (cc65). The player writes the same registers as `t.registers()` in every tick.
 
 For your own program, copy `player.s` next to it and save the data with `t.save("tune.inc")`:
 

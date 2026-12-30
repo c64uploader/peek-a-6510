@@ -92,6 +92,7 @@ def read_log(path: str | Path, start: int | None = None, end: int | None = None)
     if rows.shape[1] != 3:
         raise ValueError(f"{path}: not a .sidlog")
     rows[:, 0] = np.cumsum(rows[:, 0])
+    rows = rows[rows[:, 1] < 25]  # some programs also write to the addresses after them
     if start is None:
         start = int(rows[np.argmax(rows[:, 2] > 0), 0])
     before = rows[rows[:, 0] < start]
@@ -103,10 +104,10 @@ def read_log(path: str | Path, start: int | None = None, end: int | None = None)
     ]
 
 
-def save_log(path: str | Path, log: Log, tick: int, clock: int = PAL, title: str = "") -> None:
+def save_log(path: str | Path, log: Log, tick: float, clock: int = PAL, title: str = "") -> None:
     """Write a `.sidlog` as VICE does, after lines with what VICE does not know."""
     title = "".join(c for c in title if c.isprintable())
-    lines = [f"# title {title}", f"# tick {tick}", f"# clock {clock}"]
+    lines = [f"# title {title}", f"# tick {tick:.12g}", f"# clock {clock}"]
     before = 0
     for cycle, reg, value in log:
         lines.append(f"{cycle - before} {reg} {value}")
@@ -145,11 +146,6 @@ class SidRun:
     log: Log = field(compare=False)  # cycle 0 is the first play call; writes of init are there too
     play_cycles: list[int] = field(compare=False)  # per play call, without cycles the VIC steals
     memory: bytes = field(compare=False)  # all 64 KB after the last call
-
-    def save(self, path: str | Path) -> None:
-        """Write the register writes as a `.sidlog`."""
-        title = f"{self.title}, {self.author}, {self.released}"
-        save_log(path, self.log, self.tick, self.clock, title)
 
     def __repr__(self) -> str:
         seconds = len(self.play_cycles) * self.tick / self.clock
@@ -370,6 +366,12 @@ def write_mp3(path: str | Path, x: np.ndarray, rate: int = 192) -> None:
         write_wav(wav, x)
         command = ["ffmpeg", "-v", "error", "-y", "-i", wav, "-ac", "1", "-b:a", f"{rate}k", path]
         subprocess.run(command, check=True)
+
+
+def save(path: str | Path, x: np.ndarray) -> None:
+    """A .wav or .mp3, as loud as it can be."""
+    write = write_wav if Path(path).suffix == ".wav" else write_mp3
+    write(path, x / max(float(abs(x).max()), 1e-9) * 0.9)
 
 
 # 4. Measure -----------------------------------------------------------------------------------

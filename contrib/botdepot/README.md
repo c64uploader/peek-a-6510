@@ -120,14 +120,14 @@ All times are in seconds from the start of the page.
 | `versions` | yes | One or two versions, see below. The first of two is the reference. Both use the same timeline |
 | `labels` | no | `{"section": "text"}`: other names for sections of the tune. Default: the section names, if there are at least two. Use them to say what a part is |
 | `highlights` | no | List of places to point out, see below. Use them for what the user must not miss, and only a few on a page |
-| `seconds` | no | Length of the page. Default: the whole tune, or 60 for a `.sid` file |
+| `seconds` | no | Length of the page. Default: the whole tune, or 60 for other files |
 
 Fields of a version:
 
 | Field | Required | Value |
 |---|---|---|
 | `name` | with two versions | Text of the button, one short word |
-| `tune` | yes | Path of a `.tune` or `.sid` file. The script creates notes, sound, voices and levels from it |
+| `tune` | yes | Path of a `.tune`, `.sid`, `.sidlog` or `.prg` file. The script creates notes, sound, voices and levels from it |
 
 Fields of a highlight. Highlights must not overlap:
 

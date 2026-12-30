@@ -686,31 +686,31 @@ class Tune:
             text = text.replace(old, new)
         return parse(text)
 
-    def save(self, path: str | Path, first: int = 1, last: int | None = None) -> None:
-        """Write the text (.tune), sound (.wav, .mp3, .sidlog; also some bars only), or a program
-        for a C64 (.prg, .sid, or .inc: the data for player.s)."""
-        path = Path(path)
-        if path.suffix == ".tune":
-            if first != 1 or last:
-                raise ValueError("a .tune holds all bars")
-            path.write_text(self.text)
-        elif path.suffix in (".wav", ".mp3"):
-            x = self.render(first, last)
-            write = sound.write_wav if path.suffix == ".wav" else sound.write_mp3
-            write(path, x / max(float(abs(x).max()), 1e-9) * 0.9)
-        elif path.suffix == ".sidlog":
-            sound.save_log(path, self.log(first, last), self.tick, title=path.stem)
-        elif path.suffix in (".prg", ".sid", ".inc"):
-            from . import player
+    def save(self, *paths: str | Path, first: int = 1, last: int | None = None) -> Tune:
+        """Write files, by the end of the name: the text (.tune), sound (.wav, .mp3, .sidlog),
+        or a program for a C64 (.prg, .sid, or .inc: the data for player.s).
 
-            if first != 1 or last:
-                raise ValueError(f"a {path.suffix} holds all bars")
-            if path.suffix == ".inc":
-                path.write_text(player.data(self))
+        `first`, `last`: only these bars, for sound."""
+        for path in map(Path, paths):
+            kind = path.suffix
+            if kind in (".wav", ".mp3"):
+                sound.save(path, self.render(first, last))
+            elif kind == ".sidlog":
+                sound.save_log(path, self.log(first, last), self.tick, title=path.stem)
+            elif kind not in (".tune", ".prg", ".sid", ".inc"):
+                raise ValueError(f"{path}: use .tune, .wav, .mp3, .sidlog, .prg, .sid or .inc")
+            elif first != 1 or last:
+                raise ValueError(f"a {kind} holds all bars")
+            elif kind == ".tune":
+                path.write_text(self.text)
             else:
-                player.build(self, path)
-        else:
-            raise ValueError(f"{path}: use .tune, .wav, .mp3, .sidlog, .prg, .sid or .inc")
+                from . import player
+
+                if kind == ".inc":
+                    path.write_text(player.data(self))
+                else:
+                    player.build(self, path)
+        return self
 
     @cached_property
     def _starts(self) -> list[int]:
