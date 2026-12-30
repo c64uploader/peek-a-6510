@@ -13,18 +13,18 @@ Features:
 
 | File | Description |
 |---|---|
-| [`tune_page.py`](tune_page.py) | Creates a page from one or two `.tune` or `.sid` files |
-| [`timeline.html`](timeline.html) | Page template. Also usable for other timeline data, such as builds, traces and schedules |
+| [`make_page.py`](make_page.py) | Creates a page from a JSON file |
+| [`timeline.html`](timeline.html) | Page template, used by `make_page.py` |
 
 ## Requirements
 
 | Program | Purpose |
 |---|---|
 | BotDepot | Displays the page and the comments |
-| [uv](https://docs.astral.sh/uv/) | Runs `tune_page.py` and installs its Python packages |
+| [uv](https://docs.astral.sh/uv/) | Runs `make_page.py` and installs its Python packages |
 | [ffmpeg](https://ffmpeg.org/) with MP3 support | Encodes the audio (macOS: `brew install ffmpeg`) |
 
-Python packages: `numpy`, `pyresidfp` (SID emulator) and, for `.sid` files, `py65` (6502 emulator). VICE and cc65 are not required. `timeline.html` requires only BotDepot.
+Python packages: `numpy`, `pyresidfp` (SID emulator) and, for `.sid` files, `py65` (6502 emulator). VICE and cc65 are not required. Pages without sound do not need `ffmpeg`.
 
 ## Pipeline
 
@@ -49,26 +49,113 @@ The page plays the MP3s and does not contain a SID emulator. Create the page aga
 
 > Show me `my.tune` before and after your change on one page.
 
-## Usage: tunes
+## Usage
 
-From the root of the repository:
+1. Write a JSON file, described below. Paths in it are relative to the JSON file.
+2. Create the page, from the root of the repository:
 
-```bash
-uv run --all-extras contrib/botdepot/tune_page.py page.html my.tune
-uv run --all-extras contrib/botdepot/tune_page.py page.html original.sid read.tune --seconds 60 --labels Original Read
+   ```bash
+   uv run --all-extras contrib/botdepot/make_page.py page.json page.html
+   ```
+
+3. Submit `page.html` with BotDepot's `submit_file` tool and link it in the reply.
+
+The script reports unknown and missing fields. Do not edit `page.html` or `timeline.html`.
+
+## JSON examples
+
+One tune:
+
+```json
+{
+  "name": "Copper Comet",
+  "versions": [{ "tune": "copper-comet.tune" }]
+}
 ```
 
-When comparing two files, give the reference first. Both must be versions of the same tune with the same tempo. The script aligns their start. Submit the page with BotDepot's `submit_file` tool and link it in the reply.
+Two versions of a tune, with buttons to switch and compare:
 
-## Usage: other data
+```json
+{
+  "name": "Copper Comet",
+  "versions": [
+    { "name": "Before", "tune": "copper-comet.tune" },
+    { "name": "After", "tune": "copper-comet-2.tune" }
+  ]
+}
+```
 
-The comment at the top of `timeline.html` documents the data format and contains Python code for filling in the template. Do not change anything below the line "END OF WHAT YOU FILL IN".
+More than two variants of a short part: write them one after another into one `.tune` file, each as its own section, here `V1` to `V3`, and label the sections:
+
+```json
+{
+  "name": "Copper Comet snare",
+  "versions": [{ "tune": "snares.tune" }],
+  "labels": { "V1": "1: current", "V2": "2: longer noise", "V3": "3: lower tone" }
+}
+```
+
+Data other than a tune, without sound:
+
+```json
+{
+  "name": "CI build",
+  "lanes": ["Runner 1", "Runner 2"],
+  "unit": "GB",
+  "scale": 2,
+  "skip": 30,
+  "versions": [{
+    "events": [
+      [[0, 95, 2.1, "compile"], [95, 240, 3.4, "test"]],
+      [[10, 60, 0.8, "lint"]]
+    ]
+  }]
+}
+```
+
+## JSON format
+
+All times are in seconds from the start of the timeline.
+
+| Field | Required | Value |
+|---|---|---|
+| `name` | yes | Title of the page. Each comment starts with it, so keep it short |
+| `versions` | yes | One or two versions, see below. The first of two is the reference. Both use the same timeline |
+| `labels` | no | Names above the lanes. For a tune: `{"section": "text"}` renames sections, which must start before `seconds`. Default: the section names, if there are at least two. For any data: a list of `[start, length, "text"]` |
+| `seconds` | no | Length of the page. Default: the whole tune, 60 for a `.sid` file, or the end of the last event or sound |
+| `lanes` | without a tune | Lane names from top to bottom, 1 to 6. Default for a tune: `Voice 1` to `Voice 3` |
+| `bars` | no | Times of vertical lines. Default for a `.tune` file: its bars |
+| `skip` | no | Seconds moved by the skip buttons and arrow keys. Default: 2 |
+| `scale` | no | Pixels per second. Default: 90. Choose it so that seconds × scale is 1,000 to 12,000 |
+| `unit` | no | Unit of the event values, shown in tooltips |
+| `oneScale` | no | `true`: the same value has the same height in all lanes. Default: each lane is scaled to its own values |
+| `clockFrom` | no | Time of day at the start, in seconds after midnight. The timeline then shows the time of day |
+| `same` | no | Limits below which Compare treats events as equal. Default: `{"value": 0.5, "time": 0.02}` |
+
+Fields of a version that is a tune:
+
+| Field | Required | Value |
+|---|---|---|
+| `name` | with two versions | Text of the button, one short word |
+| `tune` | yes | Path of a `.tune` or `.sid` file. The script creates notes, sound, voices and levels from it |
+
+Fields of any other version:
+
+| Field | Required | Value |
+|---|---|---|
+| `name` | with two versions | Text of the button, one short word |
+| `events` | yes | One list per lane with `[start, length, value]` or `[start, length, value, "name"]`, or the path of a JSON file with these lists. `value` sets the height; `null` draws a small mark at the bottom of the lane. A name is written on the event |
+| `audio` | no | Path of a sound file that ffmpeg can read |
+| `parts` | no | One sound file per lane, in the order of the lanes. Adds mute, solo and levels. Requires `audio` |
+
+Generate long event lists with a script and refer to the file in `events`.
 
 ## Notes
 
 - Create a separate page for each tune.
+- Two versions of a tune need the same tempo. The script aligns their start.
 - Submitting a page with an existing id deletes the comments on the open page. Use a new id, or ask the user first.
 - Comment format: `my Original 0:17.7-0:20.4 Voice 2: too high`. Times are relative to the start of the page.
 - Selections without a comment are not sent.
 - Noise has no pitch and is drawn at the bottom of the lane.
-- Compare only checks notes. It ignores pitch differences up to half a semitone, and does not show differences in filter, pulse width or loudness.
+- In a tune, Compare only checks notes. It ignores pitch differences up to half a semitone, and does not show differences in filter, pulse width or loudness.
