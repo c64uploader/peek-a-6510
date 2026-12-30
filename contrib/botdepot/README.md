@@ -36,7 +36,7 @@ x.sid --- runs in py65 ------+                    |                             
                                                   +--> notes --------------------------+
 ```
 
-1. The script calculates the SID register writes of the tune. For a `.sid` file it runs the player code in `py65`.
+1. The script calculates the SID register writes of the tune. For a `.sid` file it runs the player code in `py65`. If that fails, use a `.dump` instead: `music.transcribe("x.sid", emulator="vsid").export("x.dump")`.
 2. `pyresidfp` emulates an 8580 SID and renders four audio tracks: the full mix and each voice separately.
 3. `ffmpeg` encodes the tracks as MP3.
 4. The script extracts the notes from the register writes and the levels from the voice tracks.

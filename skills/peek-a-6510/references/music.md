@@ -48,8 +48,8 @@ A `.sid` takes about 3 s, one after another. A program recorded in VICE takes ab
 | Call | For |
 |---|---|
 | `music.transcribe("a.sid")` | the first 180 s. `music.transcribe("a.sid", 60)`: 60 s. `subtune=2`: another tune of the file |
-| `music.transcribe("demo.prg")` | also `.d64` and `.crt`: recorded in VICE, which also plays a `.sid` that needs a whole C64 |
-| `music.transcribe("a.sid", emulator="vice")` | optional, for a `.sid`: `"py65"` or `"vice"`. Default: automatic |
+| `music.transcribe("demo.prg")` | also `.d64` and `.crt`: recorded in VICE |
+| `music.transcribe("a.sid", emulator="vsid")` | the SID player of VICE, a whole C64, slower. Use it if the default, `py65`, says that it cannot play the file |
 | `music.transcribe("x.dump")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
 | `a` | the overview: length, tempo, waveforms of each voice, volume and cutoff bar by bar |
 | `a.sounds(1)`, `a.music(1)` | only voice 1. Notes that start alike are one sound: `S1`, `S2` |

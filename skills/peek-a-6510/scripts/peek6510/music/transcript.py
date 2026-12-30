@@ -408,7 +408,12 @@ class Transcript:
 
 
 SECONDS = 180  # of a source that has no end
-PROGRAMS = (".prg", ".d64", ".crt")
+EMULATORS = {  # that can play a kind of file, the default first
+    ".sid": ("py65", "vsid"),
+    ".prg": ("x64sc",),
+    ".d64": ("x64sc",),
+    ".crt": ("x64sc",),
+}
 
 
 def transcribe(
@@ -416,7 +421,7 @@ def transcribe(
     seconds: float | None = None,
     *,
     subtune: int | None = None,
-    emulator: Literal["py65", "vice"] | None = None,
+    emulator: Literal["py65", "vsid", "x64sc"] | None = None,
     bar: int | None = None,
     tick: float | None = None,
 ) -> Transcript:
@@ -425,15 +430,13 @@ def transcribe(
 
     `seconds`: default 180, or all of a tune or a dump. `subtune`: of a .sid, from 1. `bar`: rows
     in a bar, default 16. `tick`: cycles between two calls of the player, if they are not found.
-    `emulator`: what plays a file. "py65" is fast, but only for a .sid that needs no more than the
-    CPU; "vice" also plays programs. Default: py65 if it can play the file, or else VICE."""
-    if emulator not in (None, "py65", "vice"):
-        raise ValueError(f'emulator {emulator!r}: use "py65" or "vice"')
+    `emulator`: for a .sid "py65", the default, only a CPU and fast, or "vsid", a whole C64 from
+    VICE. Programs always use "x64sc"."""
     kind = Path(source).suffix.lower() if isinstance(source, str | Path) else ""
-    if emulator and kind not in (".sid", *PROGRAMS):
-        raise ValueError("only .sid, .prg, .d64 and .crt files need an emulator")
-    if emulator == "py65" and kind != ".sid":
-        raise ValueError(f"{source}: py65 plays only .sid files, use VICE")
+    fitting = EMULATORS.get(kind, ())
+    if emulator and emulator not in fitting:
+        use = " or ".join(fitting) or "no emulator"
+        raise ValueError(f"emulator {emulator!r} does not fit: {kind or 'this source'} uses {use}")
     title, chip, clock, found = "", None, sound.PAL, None
     if isinstance(source, str | Path):
         path = Path(source)
@@ -449,15 +452,14 @@ def transcribe(
         elif kind == ".sid":
             *about, chip = sound.sid_about(path)
             title = ", ".join(filter(None, about))
-            if emulator != "vice":
+            if emulator == "vsid":
+                source = _record(path, seconds or SECONDS, subtune)
+            else:
                 try:
                     source = sound.run_sid(path, subtune, seconds or SECONDS)
-                except sound.UnsupportedSid:  # it needs a whole C64
-                    if emulator == "py65":
-                        raise
-            if not isinstance(source, SidRun):
-                source = _record(path, seconds or SECONDS, subtune)
-        elif kind in PROGRAMS:
+                except sound.UnsupportedSid as e:
+                    raise sound.UnsupportedSid(f'{e}; try emulator="vsid"') from None
+        elif kind in EMULATORS:
             source = _record(path, seconds or SECONDS)
         else:
             raise ValueError(f"{path}: use .sid, .tune, .dump, .prg, .d64 or .crt")

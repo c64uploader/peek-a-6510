@@ -82,17 +82,12 @@ def test_the_same_text_from_a_recording(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("kind", ["prg", "sid"])
-def test_a_recording_from_vice(kind: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_recording_from_vice(kind: str, tmp_path: Path) -> None:
     if not all(map(shutil.which, ("x64sc", "vsid", "cl65"))):
         pytest.skip("needs VICE and cl65")
     path = tmp_path / f"x.{kind}"
     t = music.parse(SONG).export(path)
-
-    def refuse(*_: object) -> None:
-        raise sound.UnsupportedSid
-
-    monkeypatch.setattr(sound, "run_sid", refuse)
-    found = music.transcribe(path, 5)
+    found = music.transcribe(path, 5, emulator="vsid" if kind == "sid" else "x64sc")
     assert found.tick == registers.FRAME
     # the first note can count as another sound, as the player starts in the middle of a tick
     notes, expected = (re.sub(r"/S\d", "", x.music(1)) for x in (found, music.transcribe(t)))
@@ -106,7 +101,7 @@ def test_the_caller_can_choose_the_emulator(
         pytest.skip("needs VICE and cl65")
     path = tmp_path / "x.sid"
     music.parse("# My Song\n" + SONG).export(path)
-    a, b = (music.transcribe(path, 5, emulator=x) for x in ("py65", "vice"))
+    a, b = (music.transcribe(path, 5, emulator=x) for x in ("py65", "vsid"))
     assert len(b.dump) != len(a.dump)  # it is another recording
     assert (a.title, a.chip, a.tick) == (b.title, b.chip, b.tick) == ("My Song", 6581, a.tick)
     assert [len(x) for x in a.hits] == [len(x) for x in b.hits]
@@ -115,17 +110,17 @@ def test_the_caller_can_choose_the_emulator(
         raise sound.UnsupportedSid("needs a whole C64")
 
     monkeypatch.setattr(sound, "run_sid", refuse)
-    with pytest.raises(sound.UnsupportedSid):  # no other emulator than the one asked for
-        music.transcribe(path, 5, emulator="py65")
+    with pytest.raises(sound.UnsupportedSid, match='C64; try emulator="vsid"'):
+        music.transcribe(path, 5)  # never another emulator without asking
 
 
 @pytest.mark.parametrize(
     ("source", "emulator", "message"),
     [
-        ("x.prg", "py65", "py65 plays only .sid"),
-        ("x.dump", "vice", "need an emulator"),
-        ([(0, 4, 17)], "vice", "need an emulator"),
-        ("x.sid", "vsid", 'use "py65" or "vice"'),
+        ("x.prg", "py65", ".prg uses x64sc"),
+        ("x.dump", "vsid", ".dump uses no emulator"),
+        ([(0, 4, 17)], "vsid", "this source uses no emulator"),
+        ("x.sid", "x64sc", ".sid uses py65 or vsid"),
     ],
 )
 def test_an_emulator_that_does_not_fit(source: Any, emulator: Any, message: str) -> None:
