@@ -8,6 +8,7 @@ import shutil
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).parents[1]
@@ -24,10 +25,10 @@ def data_of(page: str) -> dict:
 
 
 def test_fill_leaves_the_rest_of_the_template() -> None:
-    page = tune_page.fill({"name": "A </script> & B"}, [b"one", b"two"])
+    page = tune_page.fill({"name": "A </script> & B"}, {"audio0": b"one", "audio0-1": b"two"})
     assert data_of(page) == {"name": "A </script> & B"}
     assert "<title>A &lt;/script&gt; &amp; B</title>" in page
-    assert re.findall(r'(?m)^<script id="(audio\d)"', page) == ["audio0", "audio1"]
+    assert re.findall(r'(?m)^<script id="(audio.*?)"', page) == ["audio0", "audio0-1"]
     rest = "END OF WHAT YOU FILL IN. Everything"
     assert page.split(rest)[1] == tune_page.TEMPLATE.read_text().split(rest)[1]
 
@@ -38,10 +39,10 @@ def test_instructions_of_the_template_work(monkeypatch: pytest.MonkeyPatch) -> N
     assert found
     code = "\n".join(line[4:] for line in found[1].splitlines())
     monkeypatch.chdir(tune_page.TEMPLATE.parent)
-    names: dict = {"NAME": "X", "DATA": {"name": "X"}, "MP3S": [b"one"]}
+    names: dict = {"NAME": "X", "DATA": {"name": "X"}, "MP3S": {"audio0": b"one"}}
     exec(code, names)
     page = names["page"].replace('{"name": "X"}', '{"name":"X"}')
-    assert page == tune_page.fill({"name": "X"}, [b"one"])
+    assert page == tune_page.fill({"name": "X"}, {"audio0": b"one"})
 
 
 def test_events_are_the_notes_that_sound() -> None:
@@ -85,9 +86,26 @@ def test_short_hit_between_two_looks_is_seen() -> None:
     assert events[0][0] == pytest.approx(41 * t / hit.clock, abs=0.02)
 
 
+def test_levels() -> None:
+    size = tune_page.sound.RATE // 20
+    tone = np.sin(np.arange(10 * size) * 0.1)
+    silent = np.full(10 * size, 0.3)  # a constant is no sound
+    ((loud, half, none),) = tune_page.levels([[tone, tone / 2, silent]])
+    assert len(loud) == len(half) == len(none) == 10
+    assert set(none) == {"0"}
+    assert "z" in loud and set(loud) <= {"y", "z"}
+    assert set(half) <= {"t", "u"}  # 6 dB are 5 steps
+    assert tune_page.levels([[silent]]) == [["0" * 10]]
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="needs ffmpeg")
 def test_page_of_two_versions() -> None:
     pytest.importorskip("pyresidfp")
-    data = data_of(tune_page.make([WALTZ, WALTZ], seconds=2, name="Waltz"))
+    page = tune_page.make([WALTZ, WALTZ], seconds=2, name="Waltz")
+    data = data_of(page)
     assert [v["name"] for v in data["versions"]] == ["Original", "New"]
     assert data["versions"][0]["events"] == data["versions"][1]["events"]
+    ids = re.findall(r'(?m)^<script id="(audio.*?)"', page)
+    assert ids == [i for v in data["versions"] for i in (v["audio"], *v["parts"])]
+    lengths = {len(text) for v in data["versions"] for text in v["levels"]}
+    assert lengths <= {40, 41}  # 20 a second, and perhaps a rest

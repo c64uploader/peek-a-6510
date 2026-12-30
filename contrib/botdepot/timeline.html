@@ -20,6 +20,10 @@ Do not edit anything below the line "END OF WHAT YOU FILL IN". One subject for e
       name     A short word for the button, such as "Original".
       seconds  The length. A little more than the end of the last event.
       audio    The id of its sound from FILL 3. Without sound leave it out in every version: Play is hidden.
+      parts    Optional. A list with the id of the sound of each lane alone, also from FILL 3. Adds M (mute) and
+               S (solo) to the lanes. Together they must sound like `audio`, at the same loudness.
+      levels   Optional. How loud each lane is: one text for each, with 20 characters a second from 0 (silent)
+               to 9 and a to z (the loudest of all lanes and versions). Adds a level meter to the lanes.
       events   One list for each lane, sorted by start: [start, length, value] or [start, length, value, "name"].
                `value` is the height in the lane, such as a pitch in semitones, a size or a level.
                null: it has no height, such as a drum hit; it is drawn small and grey at the bottom.
@@ -38,11 +42,11 @@ Do not edit anything below the line "END OF WHAT YOU FILL IN". One subject for e
                time line. 1,000 to 12,000 is good: 90 for a tune of two minutes, 0.4 for a build of an hour.
     skip       Optional. Seconds that the skip buttons and arrow keys move, 2 by default.
 
-  FILL 3  the sounds: one line for each version, or none. They replace the empty line there:
+  FILL 3  the sounds: one line for each `audio` and each of the `parts`, or none. They replace the empty line there:
           <script id="audio0" type="text/plain">BASE64 OF AN MP3</script>
           Both versions equally loud, else the louder one seems better. Mono at 72 to 128 kbit/s.
 
-Fill it in with a script, never by hand. In Python, with NAME, DATA and MP3S (a list of bytes, may be empty):
+Fill it in with a script, never by hand. In Python, with NAME, DATA and MP3S (the bytes of each sound by its id, may be empty):
 
     import base64, html, json, re
     page = open("timeline.html").read()
@@ -51,7 +55,7 @@ Fill it in with a script, never by hand. In Python, with NAME, DATA and MP3S (a 
         page, n = re.subn(r"(?ms)^" + re.escape(start) + r".*?</\w+>$", lambda _: new, page); assert n == 1, start
     fill("<title>", f"<title>{html.escape(NAME)}</title>")
     fill('<script id="data"', '<script id="data" type="application/json">' + json.dumps(DATA).replace("<", "\\u003c") + "</script>")
-    fill('<script id="audio"', "\n".join(f'<script id="audio{i}" type="text/plain">{base64.b64encode(m).decode()}</script>' for i, m in enumerate(MP3S)))
+    fill('<script id="audio"', "\n".join(f'<script id="{i}" type="text/plain">{base64.b64encode(m).decode()}</script>' for i, m in MP3S.items()))
 
 The file may have at most 10 MB. To check it, submit it and look at it once, about 520 pixels wide; without
 BotDepot it opens too, but its buttons and colors are not right.
@@ -109,7 +113,15 @@ Submitting a page again under the same id deletes the comments in the open one: 
   #follow { position: absolute; top: 0; right: 0; width: 28px; min-height: 21px; padding: 0; border: 0; border-radius: 0; background: var(--bd-surface); color: var(--bd-text-muted); }
   #follow[aria-pressed=true] { color: var(--bd-accent); }
   #follow svg { width: 14px; height: 14px; }
-  .lane { position: absolute; left: 8px; font-size: 11px; color: var(--bd-text-muted); pointer-events: none; }
+  .lane { position: absolute; left: 0; width: 100%; font-size: 11px; color: var(--bd-text-muted); pointer-events: none; }
+  .lane.off { background: color-mix(in srgb, var(--bd-surface) 72%, transparent); }
+  .lane span { position: absolute; left: 12px; top: 1px; display: flex; gap: 2px; align-items: center; height: 18px; }
+  .lane button { width: 18px; min-height: 18px; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--bd-text-muted); font-size: 11px; pointer-events: auto; }
+  .lane button:first-of-type { margin-left: 6px; }
+  .lane button:hover { color: var(--bd-text); }
+  .lane button[aria-pressed=true] { background: var(--bd-accent); color: var(--bd-canvas); }
+  .meter { position: absolute; left: 3px; top: 3px; bottom: 3px; width: 4px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, var(--bd-text) 10%, transparent); }
+  .meter i { position: absolute; inset: 0; transform: scaleY(0); transform-origin: bottom; will-change: transform; }
   .line { position: absolute; left: 0; top: 0; width: 2px; height: 100%; background: var(--bd-text); opacity: 0.75; pointer-events: none; will-change: transform; }
 
   .place { position: absolute; background: color-mix(in srgb, var(--bd-accent) 10%, transparent); border-top: 2px solid color-mix(in srgb, var(--bd-accent) 55%, transparent); pointer-events: none; }
@@ -164,7 +176,7 @@ const TWO = versions.length === 2, SOUND = versions.every((v) => v.audio), LENGT
 const RULER = 22, TOP = RULER + 4, NAMED = versions.some((v) => v.events.flat().some((e) => e[3])), LANE = Math.min(96, Math.max(NAMED ? 64 : 44, 288 / lanes.length)), H = TOP + lanes.length * LANE, TILE = 900;
 
 let ver = 0, peek = null, compare = false, marks = [], draft = null, chosen = null, colors; // `peek`: the version looked at for a moment
-let now = 0, playing = false, part = null, ctx, sound, nodes = [], startedAt = 0, timer, turn = 0;
+let now = 0, playing = false, part = null, ctx, sound, apart, own = [], nodes = [], startedAt = 0, timer, turn = 0;
 let left = 0, wide = 0, stick = true, parted = false, held = null, drag = null, tap = null; // `stick`: the view follows the sound; `parted`: the user turned that off with the button; `held`: both, from before a mark was chosen
 
 const two = (n) => String(n).padStart(2, "0");
@@ -187,22 +199,33 @@ function dress(b, name, label) { b.innerHTML = icon(name); b.title = label; b.se
 function iconButton(name, label, act) { const b = dress(document.createElement("button"), name, label); b.onclick = act; return b; }
 const face = (n) => dress($("play"), n, n === "pause" ? "Pause (space)" : "Play (space)");
 
-// ---- Sound: both versions run at once and one is heard, so switching keeps the place
+// ---- Sound: both versions run at once and one is heard, so switching keeps the place. With a lane muted, the sounds
+// of the single lanes run too, in place of the whole; they are read only when that happens first
 const bytes = (id) => Uint8Array.from(atob($(id).textContent.trim()), (c) => c.charCodeAt(0)).buffer;
 function silence() { for (const { node } of nodes) { node.stop(); node.disconnect(); } nodes = []; }
-function hearOnly(n) { nodes.forEach((x, i) => x.gain.gain.setTargetAtTime(+(i === n), ctx.currentTime, 0.03)); }
+const muted = new Set(), solo = new Set(), split = () => muted.size + solo.size > 0, audible = (l) => (solo.size ? solo.has(l) : !muted.has(l));
+const gainOf = (x) => +(x.ver === (peek ?? ver) && (split() && own.length ? x.lane !== null && audible(x.lane) : x.lane === null));
+function mix(at = ctx.currentTime) { for (const x of nodes) x.gain.gain.setTargetAtTime(gainOf(x), at, 0.015); }
+const read = async (id, ver, lane = null) => ({ buffer: await ctx.decodeAudioData(bytes(id)), ver, lane });
+async function readParts() { own = await (apart ??= Promise.all(versions.flatMap((v, n) => v.parts.map((id, l) => read(id, n, l))))); }
+function run({ buffer, ver, lane }, at, from, quiet = false) {
+  const node = ctx.createBufferSource(), gain = ctx.createGain(), x = { node, gain, ver, lane }; node.buffer = buffer; gain.gain.value = quiet ? 0 : gainOf(x);
+  node.connect(gain).connect(ctx.destination); node.start(at, Math.min(from, buffer.duration)); nodes.push(x);
+}
+async function sift(set, l) { // press M or S of a lane
+  if (!set.delete(l)) set.add(l); heads();
+  if (split() && ctx && !own.length) { await readParts(); if (playing && !nodes.some((x) => x.lane !== null)) { const at = ctx.currentTime + 0.03; for (const x of own) run(x, at, at - startedAt, true); mix(at); return; } }
+  if (ctx) mix();
+}
 async function play(only = null) { // `only`: a mark, to play just that
   if (!SOUND) return;
   ctx ??= new AudioContext(); const mine = ++turn; face("wait"); await ctx.resume();
-  sound ??= Promise.all(versions.map((v) => ctx.decodeAudioData(bytes(v.audio))));
-  const list = await sound; if (mine !== turn) return;
+  sound ??= Promise.all(versions.map((v, n) => read(v.audio, n)));
+  const list = await sound; if (split()) await readParts(); if (mine !== turn) return;
   part = only;
   if (now > LENGTH - 0.3) now = 0;
   const at = ctx.currentTime + 0.03; if (!chosen || only) attach(true);
-  nodes = list.map((buffer, n) => {
-    const node = ctx.createBufferSource(), gain = ctx.createGain(); node.buffer = buffer; gain.gain.value = +(n === (peek ?? ver));
-    node.connect(gain).connect(ctx.destination); node.start(at, Math.min(now, buffer.duration)); return { node, gain };
-  });
+  for (const x of [...list, ...own]) run(x, at, now);
   startedAt = at - now; playing = true; face("pause"); timer = setInterval(follow, 50);
 }
 function stop() { turn++; now = Math.min(where(), LENGTH); playing = false; part = null; clearInterval(timer); silence(); face("play"); follow(); }
@@ -216,7 +239,27 @@ function follow() {
   const x = t * PPS; if (playing && !stick && !parted && x >= left && x <= left + wide) attach(true); // the line came into view
   if (!drag && stick && (x < left || x > left + wide - 2)) { $("view").scrollLeft = Math.max(0, x - 30); scrolled(); }
   $("head").style.transform = `translateX(${x}px)`; $("head2").style.transform = `translateX(${(t / LENGTH) * $("strip").clientWidth}px)`;
+  meters(t);
   if ($("time").textContent !== clock(t)) $("time").textContent = clock(t);
+}
+
+// ---- Lanes: name, mute, solo and level
+const bars = [], loud = lanes.map(() => 0);
+function heads() {
+  const parts = SOUND && versions.every((v) => v.parts), levels = SOUND && versions.every((v) => v.levels);
+  if (!$("names").children.length) $("names").append(...lanes.map((name, l) => {
+    const d = document.createElement("div"), s = document.createElement("span"); d.style.cssText = `top:${TOP + l * LANE + 1}px;height:${LANE - 1}px`; s.append(name); d.append(s);
+    if (levels) { const m = document.createElement("div"), i = document.createElement("i"); m.className = "meter"; m.append(i); d.append(m); bars.push(i); }
+    if (parts) for (const [letter, word, set] of [["M", "Mute", muted], ["S", "Solo", solo]]) { const b = document.createElement("button"); b.textContent = letter; b.title = `${word} ${name}`; b.setAttribute("aria-label", b.title); b.onclick = () => sift(set, l); s.append(b); }
+    return d;
+  }));
+  [...$("names").children].forEach((d, l) => { d.className = audible(l) ? "lane" : "lane off"; d.querySelectorAll("button").forEach((b, i) => b.setAttribute("aria-pressed", (i ? solo : muted).has(l))); });
+}
+function meters(t) { // up at once, down in about half a second
+  bars.forEach((bar, l) => {
+    const level = playing && audible(l) ? (parseInt(versions[peek ?? ver].levels[l][Math.floor(t * 20)], 36) || 0) / 35 : 0, next = playing ? Math.max(level, loud[l] - 0.1) : 0;
+    if (next !== loud[l]) { loud[l] = next; bar.style.transform = `scaleY(${next.toFixed(3)})`; }
+  });
 }
 
 // ---- Comparison. An event becomes [start, length, value, name, differs]. One with a name is the same or not as a whole;
@@ -248,6 +291,7 @@ const range = lanes.map((_, l) => { // heights in each lane; of many, without th
 function paint() {
   const s = getComputedStyle(document.body), c = (n) => s.getPropertyValue(`--bd-${n}`).trim();
   colors = { lane: ["category-1", "category-2", "category-4", "category-3"].map(c), version: [c("category-2"), c("category-1")], text: c("text-muted"), line: c("border"), ink: c("text"), paper: c("canvas") };
+  bars.forEach((bar, l) => { bar.style.background = colors.lane[l % 4]; });
 }
 function pen(c, w = c.clientWidth, h = c.clientHeight) { const r = devicePixelRatio || 1; c.width = w * r; c.height = h * r; const g = c.getContext("2d"); g.scale(r, r); return [g, w, h]; }
 const layers = [{ id: "tiles", drawn: new Map() }, { id: "other", drawn: new Map() }];
@@ -306,12 +350,12 @@ function choices() {
   const key = (color, words) => { const s = document.createElement("span"), d = document.createElement("span"); s.className = "legend"; d.className = "dot"; d.style.background = color; s.append(d, words); return s; };
   $("hint").replaceChildren(...(compare ? [key(colors.version[0], `only in ${versions[0].name}`), key(colors.version[1], `only in ${versions[1].name}`), key(colors.text, "the same in both")] : []));
 }
-function show(n) { clearTimeout(hover); clearTimeout(gone); ver = n; peek = null; $("roll").className = "still"; hearOnly(n); choices(); draw(); $("roll").offsetWidth; $("roll").className = ""; }
+function show(n) { clearTimeout(hover); clearTimeout(gone); ver = n; peek = null; $("roll").className = "still"; mix(); choices(); draw(); $("roll").offsetWidth; $("roll").className = ""; }
 let hover, gone;
 function look(n) { // the other version while the pointer is on its button; null goes back
   clearTimeout(hover); if (n === peek) return; clearTimeout(gone);
   if (n === null) { peek = null; $("roll").className = ""; gone = setTimeout(() => clear(layers[1]), 200); } else { peek = n; clear(layers[1]); tiles(); $("roll").className = "peek"; }
-  hearOnly(peek ?? ver);
+  mix();
 }
 $("versions").onpointerover = (e) => { const n = [...$("versions").children].indexOf(e.target.closest("button")); clearTimeout(hover); if (e.pointerType === "mouse" && n >= 0 && n !== ver) hover = setTimeout(look, 120, n); else look(null); };
 $("versions").onpointerout = (e) => { if (!e.relatedTarget?.closest?.("#versions button")) look(null); };
@@ -423,6 +467,5 @@ let resize; onresize = () => { clearTimeout(resize); resize = setTimeout(draw, 2
 
 $("name").textContent = DATA.name; $("play").hidden = $("follow").hidden = !SOUND; dress($("follow"), "follow", "Follow the playback"); attach(true); $("compare").innerHTML = `${icon("layers")} Compare`;
 dress($("back"), "back", `Back ${SKIP} seconds (left arrow)`); dress($("ahead"), "ahead", `Forward ${SKIP} seconds (right arrow)`); face("play");
-$("names").replaceChildren(...lanes.map((name, l) => { const s = document.createElement("span"); s.className = "lane"; s.style.top = `${TOP + l * LANE + 1}px`; s.textContent = name; return s; }));
-paint(); choices(); rows(); draw();
+heads(); paint(); choices(); rows(); draw();
 </script>

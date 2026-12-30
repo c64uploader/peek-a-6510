@@ -13,6 +13,7 @@ import re
 import subprocess
 import tempfile
 from base64 import b64encode
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -74,17 +75,40 @@ class Source:
                 out.append([int(i), 1, value])
         return [[round(a * dt, 4), round(n * dt, 4), value] for a, n, value in out]
 
-    def mp3(self, rate: int) -> bytes:
-        x = sound.render(self.log, clock=self.clock, end=int(self.seconds * self.clock))
-        loud, peak = float(np.sqrt(np.mean(x**2))), float(np.abs(x).max())
-        if peak > 0:
-            x = x * min(0.13 / loud, 0.95 / peak)  # equally loud, to compare fairly
-        with tempfile.TemporaryDirectory() as d:
-            wav, out = Path(d, "x.wav"), Path(d, "x.mp3")
-            sound.write_wav(wav, x)
-            command = ["ffmpeg", "-v", "error", "-i", wav, "-ac", "1", "-b:a", f"{rate}k", out]
-            subprocess.run(command, check=True)
-            return out.read_bytes()
+    def sounds(self) -> list[np.ndarray]:
+        """All voices together, then each alone; equally loud in all sources, to compare fairly."""
+        logs = [self.log, *(sound.solo(self.log, [voice]) for voice in range(3))]
+        with ProcessPoolExecutor(4) as pool:
+            end = int(self.seconds * self.clock)
+            jobs = [pool.submit(sound.render, log, clock=self.clock, end=end) for log in logs]
+            tracks = [job.result() for job in jobs]
+        loud = float(np.sqrt(np.mean(tracks[0] ** 2)))
+        peak = max(float(np.abs(x).max()) for x in tracks)  # one voice can be higher than all
+        return [x * min(0.13 / loud, 0.95 / peak) for x in tracks] if loud > 0 else tracks
+
+
+def levels(versions: list[list[np.ndarray]]) -> list[list[str]]:
+    """How loud each voice is, 20 times a second: from 0, silent, to z, in steps of 1.2 dB."""
+    size = sound.RATE // 20
+    power = [
+        [[float(np.std(x[i : i + size])) for i in range(0, len(x), size)] for x in voices]
+        for voices in versions
+    ]
+    top = max(1e-4, *(p for voices in power for voice in voices for p in voice))  # less is silence
+    steps = [
+        [np.clip(np.round(35 + 20 * np.log10(np.array(p) / top + 1e-9) / 1.2), 0, 35) for p in v]
+        for v in power
+    ]
+    return [["".join(np.base_repr(int(n), 36).lower() for n in p) for p in v] for v in steps]
+
+
+def mp3(x: np.ndarray, rate: int) -> bytes:
+    with tempfile.TemporaryDirectory() as d:
+        wav, out = Path(d, "x.wav"), Path(d, "x.mp3")
+        sound.write_wav(wav, x)
+        command = ["ffmpeg", "-v", "error", "-i", wav, "-ac", "1", "-b:a", f"{rate}k", out]
+        subprocess.run(command, check=True)
+        return out.read_bytes()
 
 
 def align(a: Source, b: Source) -> None:
@@ -103,12 +127,12 @@ def align(a: Source, b: Source) -> None:
     (a if late > 0 else b).skip(abs(late))
 
 
-def fill(data: dict[str, Any], sounds: list[bytes]) -> str:
+def fill(data: dict[str, Any], sounds: dict[str, bytes]) -> str:
     """The template with its three places filled in."""
     page = TEMPLATE.read_text()
     audio = (
-        f'<script id="audio{i}" type="text/plain">{b64encode(mp3).decode()}</script>'
-        for i, mp3 in enumerate(sounds)
+        f'<script id="{name}" type="text/plain">{b64encode(mp3).decode()}</script>'
+        for name, mp3 in sounds.items()
     )
     text = json.dumps(data, separators=(",", ":")).replace("<", "\\u003c")
     places = {
@@ -138,11 +162,15 @@ def make(
         align(*sources)
     title = name or sources[0].title
     names = labels if len(sources) == 2 else (title,)
-    versions = [
+    tracks = [s.sounds() for s in sources]
+    meters = levels([voices for _, *voices in tracks])
+    versions: list[dict[str, Any]] = [
         {
             "name": label,
             "seconds": round(s.seconds, 2),
             "audio": f"audio{i}",
+            "parts": [f"audio{i}-{voice}" for voice in range(3)],
+            "levels": meters[i],
             "events": [s.events(voice) for voice in range(3)],
         }
         for i, (label, s) in enumerate(zip(names, sources, strict=True))
@@ -154,7 +182,12 @@ def make(
         "bars": sources[-1].bars or sources[0].bars,
     }
     rate = 72 if max(s.seconds for s in sources) > 80 else 128
-    page = fill(data, [s.mp3(rate) for s in sources])
+    alone = 56 if sum(s.seconds for s in sources) < 160 else 40  # two minutes twice must fit
+    sounds = {}
+    for version, (whole, *voices) in zip(versions, tracks, strict=True):
+        sounds[version["audio"]] = mp3(whole, rate)
+        sounds |= {part: mp3(x, alone) for part, x in zip(version["parts"], voices, strict=True)}
+    page = fill(data, sounds)
     if len(page) > MAX_BYTES:
         raise ValueError(f"the page has {len(page) / 1e6:.1f} MB, more than 10: use --seconds")
     return page

@@ -6,6 +6,7 @@ A page shows what happens over time in lanes, such as the three voices of a tune
 
 - play, scroll, and skip with the arrow keys
 - switch between two versions at the same moment, or hold the pointer on the other version's button to see and hear it for a moment
+- mute (**M**) or solo (**S**) a voice, and see how loud each voice is
 - press **Compare** to lay both over each other: what is the same turns grey
 - drag over notes, or along the time line for all voices, to select a part, then press Enter to write a comment that goes back to the agent
 
