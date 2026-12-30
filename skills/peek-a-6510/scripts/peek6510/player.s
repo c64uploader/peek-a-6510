@@ -1212,8 +1212,10 @@ later:
 :   lda n_kind,x
     cmp #K_TIE
     beq count
+.if RING
     cmp #K_END
-    beq @fade
+    beq @ring
+.endif
     lda i_restart,y
     cmp left_lo,x
     bcs @hard
@@ -1222,11 +1224,13 @@ later:
     and #$fe
     sta sh_ctl,x
     jmp count
-@fade:                          ; no note follows: this one keeps its release
+.if RING
+@ring:                          ; no note follows: this one keeps its release
     lda left_lo,x
     cmp #1
     beq @off
     bne count
+.endif
 @hard:
     lda i_off,y                 ; last value of the control table, gate off
     sta sh_ctl,x

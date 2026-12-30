@@ -111,7 +111,7 @@ Then read the tune again as a listener, bar by bar. What does every phrase do: s
 
 A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: check the 8580 as well.
 
-Notes that last to the end of the last bar ring on with their release. Write a rest after them to stop them there.
+A tune stops at once at the end of its last bar. To let the last notes ring on with their release, write `end ring` at the top.
 
 ## 4. Give it to the user
 

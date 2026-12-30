@@ -627,6 +627,7 @@ class Tune:
     text: str = field(default=Text(), compare=False)
     plays: list[Play] = field(default_factory=list)
     tuning: int = 0  # cents
+    ring: bool = False  # the last notes ring after the end of the tune
 
     def __repr__(self) -> str:
         places = ", ".join(f"{name} {n}" for name, n in self.sections.items())
@@ -823,7 +824,7 @@ class Tune:
                 ]
                 # not before the last tie or change of the tempo
                 restart = min(s.hard_restart, length - max([0, *moves, *changes]))
-                if stop == end - 1:  # no note follows: this one keeps its release
+                if self.ring and stop == end - 1:  # no note follows: this one keeps its release
                     restart = 0
                 pitch, target, slide = note.pitch << 16, note.pitch << 16, 0
                 swing = swung = 0  # of the vibrato: steps of the frequency register, and its ticks
@@ -1052,6 +1053,7 @@ _NO_FILTER = Filter("", _ZERO, _ZERO)  # stands in for an instrument with a mist
 class _Parser:
     def __init__(self) -> None:
         self.tempo, self.bar, self.tick, self.tuning = 3.0, 32, FRAME, 0
+        self.ring = False
         self.defaults: Options = {}
         self.options: dict[str, Options] = {}  # of each instrument
         self.instruments: dict[str, Instrument] = {}
@@ -1085,6 +1087,8 @@ class _Parser:
             if self.sections:
                 raise ValueError("`tuning` must come before the music")
             self.tuning = int(words[1])
+        elif words == ["end", "ring"]:
+            self.ring = True
         elif head in _OPTIONS and not (head == "filter" and len(words) > 2):
             for option, values in _options(words).items():
                 if option in _NO_DEFAULT:
@@ -1386,4 +1390,5 @@ def parse(text: str) -> Tune:
         Text(text),
         plays,
         parser.tuning,
+        parser.ring,
     )
