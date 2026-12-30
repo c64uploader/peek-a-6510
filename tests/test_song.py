@@ -172,3 +172,14 @@ def test_a_long_tune_is_short_to_read() -> None:
     a = song.load(tune.load(EXAMPLES / "northern-water.tune").log(), tick=tune.FRAME, bar=48)
     assert len(repr(a)) < 1500
     assert len(a.music()) < 8000
+
+
+def test_titles_and_volume(tmp_path: Path) -> None:
+    text = "# My song\n" + SONG
+    assert song.load(tune.parse(text)).title == "My song"
+    tune.parse(text).save(tmp_path / "x.sidlog")
+    assert song.load(tmp_path / "x.sidlog").title == "My song"
+    if shutil.which("cl65"):
+        tune.parse(text).save(tmp_path / "x.sid")
+        assert song.load(tmp_path / "x.sid", 5).title == "My song"
+    assert re.search(r"highest volume in each bar: 1\d", song.load(log_of()).overview())

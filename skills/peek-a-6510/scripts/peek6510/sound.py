@@ -327,6 +327,26 @@ def scale_cutoff(log: Log, factor: float) -> Log:
 # 3. Render ------------------------------------------------------------------------------------
 
 
+# Frames of 19656 cycles until a voice is silent after its gate, by the last digit of `adsr`
+RELEASE = (1, 2, 3, 4, 6, 9, 11, 12, 15, 38, 75, 120, 150, 450, 750, 1200)
+
+
+def fade_end(log: Log) -> int:
+    """The cycle at which the last notes of a log are silent, if their gates are off."""
+    end = log[-1][0]
+    for voice in range(3):
+        opened, closed, release = False, 0, 0
+        for cycle, reg, value in log:
+            if reg == 7 * voice + 4:
+                closed = cycle if opened and not value & 1 else closed
+                opened = bool(value & 1)
+            elif reg == 7 * voice + 6:
+                release = RELEASE[value & 15]
+        if closed and not opened:
+            end = max(end, closed + release * 19656)
+    return end
+
+
 def render(
     log: Log,
     chip: int = 8580,
@@ -334,11 +354,12 @@ def render(
     clock: int = PAL,
     end: int | None = None,
 ) -> np.ndarray:
-    """Samples (-1..1, 48 kHz) of the log up to cycle `end`, by default its last write."""
+    """Samples (-1..1, 48 kHz) of the log up to cycle `end`, by default until the last notes
+    have faded."""
     if chip not in (6581, 8580):
         raise ValueError("chip must be 6581 or 8580")
     if end is None:
-        end = log[-1][0]
+        end = fade_end(log)
     return engine(chip, clock).run([row for row in log if row[0] <= end], end)
 
 

@@ -239,15 +239,13 @@ def _header(tune: Tune, init: int) -> bytes:
     def text(value: str) -> bytes:
         return value.encode("latin-1", "replace")[:31].ljust(32, b"\0")
 
-    first = tune.text.lstrip().split("\n")[0]
-    title = first.removeprefix("#").strip() if first.startswith("#") else ""
     numbers = (2, 0x7C, 0, init, 0x1000, 1, 1)
     head = b"PSID" + b"".join(n.to_bytes(2, "big") for n in numbers) + (1).to_bytes(4, "big")
     flags = (0b01_01_00).to_bytes(2, "big")
     # $cc00-$cfff, after the tables of player.s: a SID player puts its own code there. Without
     # this it chooses the memory after the data, where the variables are.
     free = b"\xcc\x04"
-    return head + text(title) + text("") + text("") + flags + free + bytes(2) + b"\x00\x10"
+    return head + text(tune.title) + text("") + text("") + flags + free + bytes(2) + b"\x00\x10"
 
 
 # The voices ---------------------------------------------------------------------------------------

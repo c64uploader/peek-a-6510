@@ -54,7 +54,7 @@ In the music, `4:C2/S1` is a C2 with sound S1 on row 4. `= bar 5 +2` is bar 5, t
 | a small swing up and down after a while | late vibrato | `vib 10 .3 after 20` |
 | one or two ticks of `81`, then a tone | a noise click for a hard attack | `wave 81 41 pitch =2000 +0` |
 | the same after which the gate closes at once, on notes with different sustain | plucks with echoes: the sustain sets the level | `ins pl pulse 800 wave 81 41:5 40 adsr 00 d9`, `ins echo = pl adsr 00 69` |
-| `=1f04 =0752 =049c +0` at the start | a kick, with the bass note after it in the same voice | `pitch =1f04 =0752 =049c +0` |
+| `=1f04 =0752 =049c +0` at the start | a kick, with the bass note after it in the same voice | `ins kick pulse 800 wave 81 41:3 21 adsr 09 a8 pitch =1f04 =0752 =049c +0` |
 | noise and tones in turn | snare or another drum | `wave` and `pitch` tables |
 | a cutoff that starts high and falls | filter pluck | a `filter` in the instrument |
 | another pitch after the gate is off | a quiet second note in the release, often from the chord | `pitch +0:6 -9`, with `gateoff 6` |
@@ -94,7 +94,7 @@ Then change only what is wrong and look at what the change did:
 pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = review.review(t2); r2.diff(r)'
 ```
 
-`review.review(t, 5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4, and `chip=8580` with the other chip. Compare the review with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for reviews with the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
+`review.review(t, 5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4. `review.review(t, chip=8580).diff(r)` prints what is different on the other chip. Compare the review with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for reviews with the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
 
 | Look at | Ask |
 |---|---|
@@ -103,13 +103,15 @@ pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = review.
 | `late` | Notes heard later than others of the instrument. A few ms after a rest are normal with a slow attack. In a phrase, use `hr 3`: the envelope of the SID can start up to 33 ms late after a shorter hard restart |
 | `semitone clashes` | The longest first, with the notes of table arpeggios; `r.clashes` has all. Wanted, such as B over a C chord, a passing note, or a mistake? |
 | `click` | Is this instrument meant to have a hard attack? If not, look at its first ticks: another waveform or a pitch jump there is heard on every note |
-| `attack` | Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
+| `attack` | How loud the start of a note gets, and how fast, compared with the instruments of voice 1: `+6 dB in 10 ms` is louder than those. Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |
 | `almost silent` | Is the note too short for its attack? |
 | `C64` | Does it build? Is one part much larger than you expect? Many table rows come from effects written out tick by tick: use `loop`, a ramp, `vib` or a sweep |
 
 Then read the tune again as a listener, bar by bar. What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing. Where a voice has two jobs, does one cut off a note of the other that should ring?
 
 A bright waveform sounds louder than a soft one at the same dB. The default chip is the 6581: check the 8580 as well.
+
+The last notes fade with their release if they last to the end of the last bar. Write a rest after them to stop earlier.
 
 ## 4. Give it to the user
 

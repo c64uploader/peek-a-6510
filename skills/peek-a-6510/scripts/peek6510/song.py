@@ -26,8 +26,6 @@ from .tune import Tune
 
 FRAMES = {sound.PAL: tune.FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
 FILTERS = ("off", "low", "band", "low+band", "high", "low+high", "band+high", "low+band+high")
-# PAL frames until a voice is silent after its gate, by the last digit of `adsr`
-RELEASE = (1, 2, 3, 4, 6, 9, 11, 12, 15, 38, 75, 120, 150, 450, 750, 1200)
 ALIKE = 12  # ticks in which two notes must have the same waveforms to count as one sound
 START = 24  # ticks from the start of a note in which the sounds view compares notes
 
@@ -343,8 +341,11 @@ class Song:
                 if (control & bit).any():
                     lines.append(f"voice {voice + 1} uses {name} from voice {(voice + 2) % 3 + 1}")
         step = max(1, round(size * self.bar))
-        for name, x in (("volume", self.states[:, 24] & 15), ("cutoff", cutoff(self.states))):
-            top = [f"{x[i : i + step].max():x}" for i in range(0, len(x), step)]
+        for name, x, base in (
+            ("volume", self.states[:, 24] & 15, "d"),  # as in the text of a tune
+            ("cutoff", cutoff(self.states), "x"),
+        ):
+            top = [f"{x[i : i + step].max():{base}}" for i in range(0, len(x), step)]
             lines.append(f"highest {name} in each bar: {fold(top)}")
         return Text("\n".join(lines))
 
@@ -471,9 +472,10 @@ def load(
         else:
             raise ValueError(f"{path}: use .sid, .tune, .sidlog, .prg, .d64 or .crt")
     if isinstance(source, SidRun):
-        title = f"{source.title}, {source.author}, {source.released}"
+        title = ", ".join(filter(None, (source.title, source.author, source.released)))
         log, chip, clock, found = source.log, source.chip, source.clock, source.tick
     elif isinstance(source, Tune):
+        title = source.title or title
         log, found, bar = source.log(), source.tick, bar or source.rows_per_bar
     else:
         log = source

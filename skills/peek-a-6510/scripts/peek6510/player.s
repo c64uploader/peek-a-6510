@@ -113,7 +113,8 @@ JUMP    = 127                   ; ticks of a table row: go to the row in its val
 STREAMS = 3 + FILTER_COLUMN + SKIPS ; three voices, the filters of the fourth column, the rows
 K_NOTE  = 0
 K_TIE   = 1
-K_REST  = 2                     ; also after the end of the voice
+K_REST  = 2
+K_END   = 3                     ; a rest too, after the end of the voice
 
 .segment "BSS"
 tune_bss:
@@ -1211,13 +1212,21 @@ later:
 :   lda n_kind,x
     cmp #K_TIE
     beq count
+    cmp #K_END
+    beq @fade
     lda i_restart,y
     cmp left_lo,x
     bcs @hard
+@off:
     lda sh_ctl,x                ; last tick, without a hard restart
     and #$fe
     sta sh_ctl,x
     jmp count
+@fade:                          ; no note follows: this one keeps its release
+    lda left_lo,x
+    cmp #1
+    beq @off
+    bne count
 @hard:
     lda i_off,y                 ; last value of the control table, gate off
     sta sh_ctl,x
@@ -1560,7 +1569,7 @@ read_event:
     sta pending,x
     rts
 @finished:                      ; silent from here: rests without an end
-    lda #K_REST
+    lda #K_END
     sta n_kind,x
     lda #$ff
     sta n_lo,x

@@ -52,7 +52,7 @@ EOF
 | `read_log(path, start, end)` | a part between two `v.cycle()` values |
 | `solo(log, {0, 2})` | only these voices, with sync, ring modulation and filter intact |
 | `scale_cutoff(log, 0.75)` | the same music with another filter tuning |
-| `render(log, chip, engine, clock)` | sound; `clock=sound.NTSC` for NTSC |
+| `render(log, chip, engine, clock)` | sound, until the last notes have faded, or to the cycle `end`; `clock=sound.NTSC` for NTSC |
 | `filter_peak(cutoff, chip)` | what a cutoff value means in Hz |
 | `attack_delays(restart, sr, restart_ad)` | attack delay of 500 notes with random lengths |
 | `score(log, step)` | the notes as a text table; `notes()` gives them as data |

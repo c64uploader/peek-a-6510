@@ -36,7 +36,8 @@ class Source:
         else:
             t = tune.load(path)
             self.title, self.log, self.tick, self.clock = path.stem, t.log(), t.tick, sound.PAL
-            self.seconds = min(t.seconds, seconds or t.seconds)
+            whole = sound.fade_end(self.log) / self.clock
+            self.seconds = min(whole, seconds or whole)
             starts = (t.at(i * t.rows_per_bar) * t.tick / self.clock for i in range(len(t.bars)))
             self.bars = [round(s, 3) for s in starts if s < self.seconds]
             starts = (
@@ -70,7 +71,7 @@ class Source:
         control, count = states[:, 7 * voice + 4], np.arange(len(states))
         # From every tick, so that a gate open only between two looks counts too
         opened = np.maximum.accumulate(np.where(control & 1, count, -(10**6)))
-        release = np.array(song.RELEASE)[states[:, 7 * voice + 6] & 15]
+        release = np.array(sound.RELEASE)[states[:, 7 * voice + 6] & 15]
         release = release / 50 * self.clock / self.tick
         heard = count - opened <= release * 0.6 + step
         heard &= (control & 0xF0 > 0) & (control & 8 == 0)

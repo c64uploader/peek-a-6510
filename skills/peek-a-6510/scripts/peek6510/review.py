@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import math
 import pickle
+import re
 import subprocess
 import sys
 from collections import defaultdict
@@ -16,8 +17,8 @@ from pathlib import Path
 
 from . import sound
 from ._text import Text
-from .song import RELEASE, pitch
-from .sound import RATE, Log, np
+from .song import pitch
+from .sound import RATE, RELEASE, Log, np
 from .tune import FIXED, FRAME, Note, Tune, note_name
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
@@ -68,13 +69,24 @@ class Review:
             )
         if self.clashes:
             places = [
-                f"bar {bar} {note_name(a)}-{note_name(b)} {n} rows"
+                f"bar {bar} {self._name(a)}-{self._name(b)} {n} rows"
                 for (bar, a, b), n in self.clashes.items()
             ]
             more = [f"and {len(places) - 8} more in `clashes`"] if len(places) > 8 else []
             out["semitone clashes"] = ", ".join(places[:8] + more)
         out["C64 (whole tune)"] = self.tune.size
         return out
+
+    def _name(self, number: int) -> str:
+        """Eb4 or D#4, as in the text of the tune."""
+        name = note_name(number)
+        for one, other in (("C#", "Db"), ("Eb", "D#"), ("F#", "Gb"), ("G#", "Ab"), ("Bb", "A#")):
+            text = self.tune.text
+            if name.startswith(one) and len(re.findall(rf"{other}\d", text)) > len(
+                re.findall(rf"{one}\d", text)
+            ):
+                return name.replace(one, other)
+        return name
 
     def _place(self, note: Note) -> str:
         bar, row = divmod(note.row, self.tune.rows_per_bar)

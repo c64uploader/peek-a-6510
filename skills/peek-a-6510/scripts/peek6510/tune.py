@@ -636,6 +636,12 @@ class Tune:
             f"instruments: {' '.join(self.instruments)}; C64: {self.size}>"
         )
 
+    @property
+    def title(self) -> str:
+        """The first line, if it is a comment."""
+        first = self.text.lstrip().split("\n")[0]
+        return first.removeprefix("#").strip() if first.startswith("#") else ""
+
     @cached_property
     def size(self) -> str:
         """What the data takes on a C64, or why the player cannot play it."""
@@ -696,7 +702,9 @@ class Tune:
             if kind in (".wav", ".mp3"):
                 sound.save(path, self.render(first, last))
             elif kind == ".sidlog":
-                sound.save_log(path, self.log(first, last), self.tick, title=path.stem)
+                sound.save_log(
+                    path, self.log(first, last), self.tick, title=self.title or path.stem
+                )
             elif kind not in (".tune", ".prg", ".sid", ".inc"):
                 raise ValueError(f"{path}: use .tune, .wav, .mp3, .sidlog, .prg, .sid or .inc")
             elif first != 1 or last:
@@ -815,6 +823,8 @@ class Tune:
                 ]
                 # not before the last tie or change of the tempo
                 restart = min(s.hard_restart, length - max([0, *moves, *changes]))
+                if stop == end - 1:  # no note follows: this one keeps its release
+                    restart = 0
                 pitch, target, slide = note.pitch << 16, note.pitch << 16, 0
                 swing = swung = 0  # of the vibrato: steps of the frequency register, and its ticks
                 made = None
@@ -920,9 +930,11 @@ class Tune:
         return _fm(log, table[part], depth[part], self.tick) if depth[part].any() else log
 
     def render(self, first: int = 1, last: int | None = None, chip: int = 6581) -> np.ndarray:
-        """Samples of bars `first` to `last`, as from `sound.render`."""
+        """Samples of bars `first` to `last`, as from `sound.render`. The last notes fade."""
         log = self.log(first, last)
-        return sound.render(log, chip=chip, end=(log[-1][0] // self.tick + 1) * self.tick)
+        whole = (last or len(self.bars)) == len(self.bars)
+        end = None if whole else (log[-1][0] // self.tick + 1) * self.tick
+        return sound.render(log, chip=chip, end=end)
 
 
 def _widths(

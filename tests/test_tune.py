@@ -463,8 +463,8 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
 @pytest.mark.parametrize(
     ("path", "digest"),
     [
-        (EXAMPLES / "northern-water.tune", "9e73f1aba38e"),
-        (EXAMPLES / "slow-waltz.tune", "598dc8145e61"),
+        (EXAMPLES / "northern-water.tune", "a9ed710c8052"),
+        (EXAMPLES / "slow-waltz.tune", "67eeba8c24af"),
         (EXAMPLES / "clockwork.tune", "76cb01d98890"),
         (Path(__file__).parent / "clockwork-4x.tune", "bc4980728b98"),
     ],
@@ -474,7 +474,8 @@ def test_examples_keep_their_registers(path: Path, digest: str) -> None:
     same. Clockwork SID was compared by ear with its first engine, at one and at four ticks per
     frame, and the version with four also with a recording of that engine's registers.
 
-    Since then only the vibrato changed on purpose: a triangle that starts with each note."""
+    Since then two changes on purpose: the vibrato is a triangle that starts with each note, and
+    the last notes have no hard restart."""
     table = tune.load(path).registers()
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
@@ -619,7 +620,7 @@ def test_review_ignores_the_next_note_in_a_short_one() -> None:
 
 CLASHES = {  # the bars, and what clashes
     "tied notes": ("| @c C4:4 ~E4:4 | @c G3:4 F3:4 | .", {(1, 53, 64): 4}),
-    "table arpeggio": ("| @c F4:8 | @arp C4:8 | .", {(1, 64, 65): 7}),
+    "table arpeggio": ("| @c F4:8 | @arp C4:8 | .", {(1, 64, 65): 8}),
     "faded": ("| @plk C4:8 | .:4 @c B3:4 | .", {}),
     "slide": ("| @c C3:2 //C4:4 >:2 | @c G4:8 | .", {}),
     "drum with a fixed pitch": ("| @kick C3:8 | @c B3:8 | .", {}),
@@ -724,3 +725,42 @@ def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
 def test_wrong_glide_and_fm(line: str, message: str) -> None:
     with pytest.raises(tune.TuneError, match=message):
         tune.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")
+
+
+def test_the_last_notes_fade() -> None:
+    text = "tempo 5\nbar 16\nins a tri adsr 09 a9\n"
+    t = tune.parse(text + "| @a C4:8 E4:8 | @a C3:8 .:8 | .")
+    table = t.registers()
+    end = t.at(16)
+    assert table[39, 4] == table[end - 1, 4] == 0x10  # gate off in the last tick
+    assert table[38, 6] == 0  # hard restart before another note
+    assert table[38, 13] == 0  # and before a rest
+    assert (table[end - 3 :, 6] == 0xA9).all()
+    log = t.log()
+    closed = max(cycle for cycle, reg, _ in log if reg == 4)
+    assert sound.fade_end(log) == closed + 38 * tune.FRAME
+    x = t.render()
+    assert len(x) == pytest.approx(sound.fade_end(log) / sound.PAL * sound.RATE, abs=100)
+    after = round(end * tune.FRAME / sound.PAL * sound.RATE)
+    assert sound.level(x[after : after + 4800]) > sound.level(x[-4800:]) + 12
+    # a part of the tune ends with its last bar
+    assert (
+        t.at(16) == 80 and len(tune.parse(text + "| @a C4:16 | . | .\n" * 2).render(1, 1)) < 81_000
+    )
+
+
+def test_a_log_with_an_open_gate_ends_with_its_last_write() -> None:
+    assert sound.fade_end([(0, 6, 0xA9), (5, 4, 17), (900, 0, 1)]) == 900
+    assert sound.fade_end([(0, 6, 0xA9), (5, 4, 17), (900, 4, 16)]) == 900 + 38 * tune.FRAME
+
+
+def test_a_title() -> None:
+    line = "ins a tri adsr 09 a9\n| @a C4:32 | . | .\n"
+    assert tune.parse("# My song\n" + line).title == "My song"
+    assert tune.parse(line).title == ""
+
+
+def test_clashes_use_the_note_names_of_the_tune() -> None:
+    line = "ins a tri adsr 09 a9\n| @a D#4:32 | @a E4:32 | .\n"
+    assert "D#4-E4" in repr(review.review(tune.parse(line)))
+    assert "Eb4-E4" in repr(review.review(tune.parse(line.replace("D#", "Eb"))))

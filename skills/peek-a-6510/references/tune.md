@@ -118,7 +118,7 @@ v8 | @echo D5:16 ~A4:16 | up Dm | D2:32
 | `:2 C4 D4 . E4` | one length for all that follow in this voice and bar |
 | `.` or `>` alone | a silent bar; hold through the bar |
 | `@NAME` | choose an instrument |
-| `chord Dm D3 F3 A3`, `arp up @soft .:8 1:8 2:8 3:8`, `up Dm` | an arpeggio pattern counts the notes of a chord; a bar can hold several of them, and notes |
+| `chord Dm D3 F3 A3`, `arp up @soft .:8 1:8 2:8 3:8`, `up Dm` | an arpeggio pattern counts the notes of a chord; a bar can hold several of them, and notes. A pattern has one instrument: for a second one, write another `arp`, or the notes |
 | `A:` | start a section |
 | `B = A`, `B = A 3-6 v-2` | copy a section, or some of its bars, louder or softer. Bars that follow are added to it |
 | `B.2 \| ... \| = \| =` | replace a bar of a section; `=` keeps that voice |
@@ -225,4 +225,4 @@ irq:
 - **`fm` in a filter** also needs timer A of CIA 2 and its NMI (the player sets `$0318`; without the KERNAL put `tune_nmi` into `$fffa`), and 256 bytes after the 2 KB for each different depth, at most 4. Switch the screen off while it plays: bad lines delay the interrupt. A `.prg` from `save` does. `run_sid` refuses such a tune, because it needs a real voice 3: listen with `render` or in VICE.
 - **Time:** the longest call takes about 24 raster lines in Northern Water, 15 on average, and 52 in Clockwork SID, 22 on average. With ramps, vibrato and short tables in all three voices at once it can reach 70, and three slides at once take about 50.
 - **Limits:** notes C0 to B7, also after `pitch` is added, 256 rows in all `wave` tables together, 256 in each single `pitch`, `pulse` or cutoff table, 96 filters, 256 ticks in all different `vib` lengths with a depth in semitones together, a tempo below 256, and 254 bars that change the volume or the tempo. `t.size` and `save` say which one a tune breaks.
-- **End:** the last notes fade, then it stays silent. `tune_init` starts it again.
+- **End:** notes that last to the end of the last bar have no hard restart and fade with their release. Then it stays silent. `tune_init` starts it again.
