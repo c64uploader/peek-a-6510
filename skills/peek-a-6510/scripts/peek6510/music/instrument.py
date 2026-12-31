@@ -5,73 +5,92 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache, cached_property
+from itertools import groupby
+from math import lcm
+from typing import NamedTuple
 
 from .registers import frequency
 
 FIXED = 1 << 16  # marks a frequency register among the values of `pitch`
 
 
+class Row(NamedTuple):
+    value: int
+    ticks: int = 1
+    step: bool = False  # each tick adds the value to the one before
+
+
 @dataclass(frozen=True)
 class Table:
-    """Values tick by tick. The last one stays, or the table goes back to row `loop`.
+    """Values tick by tick. The last one stays, or the table goes back to row `loop`."""
 
-    Each row: value, ticks, and how much the value rises in a tick, times 256. A ramp without a
-    value goes on where the ramp before it ended."""
-
-    rows: tuple[tuple[int | None, int, int], ...]
+    rows: tuple[Row, ...]
     loop: int | None = None
 
-    @cached_property
-    def values(self) -> list[int]:
-        """Each value once, without the repeats of the loop."""
-        out, now = [], 0
-        for value, ticks, step in self.rows:
-            now = now if value is None else value << 8
-            out += [now + step * j >> 8 for j in range(ticks)]
-            now += step * ticks
+    def _play(self, rows: Sequence[Row], now: int) -> list[int]:
+        out = []
+        for value, ticks, step in rows:
+            for _ in range(ticks):
+                now = now + value if step else value
+                out.append(now)
         return out
 
-    def __getitem__(self, j: int) -> int:
-        size = len(self.values)
-        if j < size:
-            return self.values[j]
+    @cached_property
+    def _loop(self) -> tuple[list[int], int, int]:
+        """All values up to the end of the loop, the first tick that comes again, and how much
+        higher the loop is each time: steps alone can go on without an end."""
+        out = self._play(self.rows[: self.loop], 0)
         if self.loop is None:
-            return self.values[-1]
-        back = sum(ticks for _, ticks, _ in self.rows[: self.loop])
-        return self.values[back + (j - back) % (size - back)]
+            return out, len(out) - 1, 0
+        part = self.rows[self.loop :]
+        start, back = out[-1] if out else 0, len(out)
+        out += self._play(part, start)
+        if all(row.step for row in part):
+            return out, back, out[-1] - start
+        if part[0].step and out[-1] != start:  # the second time, it starts from another value
+            back = len(out)
+            out += self._play(part, out[-1])
+        return out, back, 0
+
+    @property
+    def values(self) -> list[int]:
+        """Each value once, without the repeats of the loop."""
+        return self._loop[0]
+
+    @property
+    def back(self) -> int:
+        """The first tick of the loop, or of the value that stays."""
+        return self._loop[1]
+
+    def __getitem__(self, j: int) -> int:
+        values, back, higher = self._loop
+        if j < len(values):
+            return values[j]
+        rounds, at = divmod(j - back, len(values) - back)
+        return values[back + at] + rounds * higher
 
 
-def ramp(a: int, b: int, ticks: int) -> int:
-    """The step of a ramp from `a` to `b`, which comes after it.
-
-    The step is odd, or 0: that is how player.s knows a ramp."""
-    step = (b - a) * 256 // ticks | 1
-    if abs(step * (ticks - 1) >> 8) > abs(b - a) or step * (b - a) <= 0:
-        step -= 2 if step > 0 else -2
-    return step if step * (b - a) > 0 else 0
+RAMP = 64  # ticks: a longer ramp is in parts
 
 
-def table(parts: Sequence[tuple[int, int, int]], loop: int | None = None) -> Table:
-    """A table of parts: first value, value after it, ticks. A part of one value has it twice.
+def ramp(a: int, b: int, ticks: int) -> list[Row]:
+    """The whole steps from `a`, which is the value before them, to `b` in the last tick.
 
-    A ramp from where the ramp before it ended has no value of its own, which saves a row in
-    player.s. It aims from the exact place where that one ended, so nothing adds up."""
-    rows: list[tuple[int | None, int, int]] = []
-    now = None  # times 256, after a ramp that the next one can go on from
-    for n, (a, b, ticks) in enumerate(parts):
-        follower = parts[n + 1] if n + 1 < len(parts) and n + 1 != loop else (0, 0, 0)
-        follows = a != b and b == follower[0] != follower[1]
-        start = a << 8 if now is None else now
-        if a != b and (follows or now is not None):  # its end is heard: never past `b`
-            way = (b << 8) - start
-            size = abs(way) // ticks
-            size = max(0, size - (size % 2 == 0))
-            step = size if way > 0 else -size
-        else:
-            step = ramp(a, b, ticks)
-        rows.append((a if now is None or not step else None, ticks, step))
-        now = start + step * ticks if follows and step else None
-    return Table(tuple(rows), loop)
+    Two sizes of a step are enough to arrive at `b` exactly."""
+    out: list[Row] = []
+    now = a
+    for at in range(0, ticks, RAMP):
+        part = min(RAMP, ticks - at)
+        to = a + round((b - a) * (at + part) / ticks)
+        size, more = divmod(abs(to - now), part)
+        sign = 1 if to >= now else -1
+        for step, count in ((size + 1, more), (size, part - more)):
+            if count and out and out[-1].value == sign * step:
+                out[-1] = Row(sign * step, out[-1].ticks + count, True)
+            elif count:
+                out.append(Row(sign * step, count, True))
+        now = to
+    return out
 
 
 @dataclass(frozen=True)
@@ -85,6 +104,20 @@ class Sweep:
     step: int = 4
     every: int = 1  # ticks between two steps
     start: int = 0
+    reset: int = 0  # 1: each note starts it again, on its way up; 2: on its way down
+
+    def alone(self, ticks: int) -> list[int]:
+        """The widths of a note that starts the sweep."""
+        out, now, way, wait = [self.start], self.start, -1 if self.reset == 2 else 1, 0
+        while len(out) < ticks:
+            if wait:
+                wait -= 1
+            else:
+                wait, now = self.every - 1, now + way * self.step & 0xFFF
+                if way > 0 and now >= self.high or way < 0 and now <= self.low:
+                    way = -way
+            out.append(now)
+        return out
 
 
 @dataclass(frozen=True)
@@ -109,19 +142,52 @@ class Instrument:
 
     name: str
     control: Table
-    ad: int
-    sr: int
+    envelope: Table  # attack-decay * 256 + sustain-release
     width: Table | Sweep
     pitch: Table  # in 1/256 semitones; or FIXED + frequency register
+    # The last ticks before the next note. Empty: only the gate is off, in the last one
+    control_end: tuple[int, ...] = ()
+    envelope_end: tuple[int, ...] = ()
     vibrato: tuple[int, float, int, int] | None = None  # period, depth, after, rise
     vibrato_step: int = 0  # of the frequency register in each tick, instead of a depth
-    hard_restart: int = 3  # ticks of hard restart before the next note
-    restart_ad: int = 0  # envelope in the hard restart
-    restart_sr: int = 0
     skip_row: bool = False  # width and vibrato stand still on the first tick of a row
     filter: Filter | None = None  # its notes start it
     glide: int = 0  # a new pitch goes 1/2**glide of the way that is left in each tick
     glide_now: bool = False  # a new note moves on its first tick, not after it
+    arp: tuple[int, ...] = ()  # ticks of each tone of a chord, or one number for all
+
+    @property
+    def end(self) -> int:
+        """Ticks before the next note in which something ends."""
+        return max(len(self.control_end), len(self.envelope_end))
+
+    @property
+    def decay(self) -> int:
+        """The decay, 0 to 15, of the envelope that is held."""
+        return self.envelope.values[-1] >> 8 & 15
+
+    def chord(self, tones: Sequence[int], tied: bool = False) -> Table:
+        """The pitch of a note that plays these tones in turn, in semitones from the first.
+
+        `+0` in `pitch`, or less than a semitone, is the tone that is due; other values count from
+        the first tone. A tied chord has only the part of `pitch` that is held."""
+        ticks = self.arp if len(self.arp) == len(tones) else self.arp[:1] * len(tones)
+        around = [tone << 8 for tone, n in zip(tones, ticks, strict=True) for _ in range(n)]
+        around = around if len(tones) > 1 else [tones[0] << 8]
+        first = self.pitch.back if tied else 0
+        start = self.pitch.back - first
+        size = lcm(len(around), len(self.pitch.values) - self.pitch.back)
+        if size > 240:
+            raise ValueError("`arp` and the loop in `pitch` come together only after 240 ticks")
+        values = []
+        for j in range(start + size):
+            value = self.pitch[first + j]
+            values.append(value + (around[j % len(around)] if abs(value) < 256 else 0))
+        rows, loop = [], 0
+        for part in (values[:start], values[start:]):
+            loop = len(rows)
+            rows += [Row(value, len(list(same))) for value, same in groupby(part)]
+        return Table(tuple(rows), loop if len(rows) - loop > 1 else None)
 
     @property
     def is_drum(self) -> bool:
@@ -139,18 +205,19 @@ class Instrument:
         full = round(depth * 256) >> shift
         return full, shift, -(-full * 256 // max(1, rise))
 
-    def frequency(self, pitch: int, j: int, tuning: int = 0) -> tuple[int, int]:
-        """Frequency register in tick `j` of a note without vibrato, and how much higher the
-        next semitone is: 0 for a fixed frequency. `pitch` counts 1/256 semitones.
 
-        Only whole numbers and no division, so that player.s gets the same values."""
-        value = self.pitch[j]
-        if value >= FIXED:
-            return value - FIXED, 0
-        semitone, part = divmod(pitch + value, 256)
-        low = frequency(semitone, tuning)
-        step = frequency(semitone + 1, tuning) - low
-        return low + (step * part + 128 >> 8), step
+def bent(pitch: int, value: int, tuning: int = 0) -> tuple[int, int]:
+    """Frequency register of a note with a `value` from its table of pitches, without vibrato,
+    and how much higher the next semitone is: 0 for a fixed frequency. `pitch` counts 1/256
+    semitones.
+
+    Only whole numbers and no division, so that player.s gets the same values."""
+    if value >= FIXED:
+        return value - FIXED, 0
+    semitone, part = divmod(pitch + value, 256)
+    low = frequency(semitone, tuning)
+    step = frequency(semitone + 1, tuning) - low
+    return low + (step * part + 128 >> 8), step
 
 
 @cache

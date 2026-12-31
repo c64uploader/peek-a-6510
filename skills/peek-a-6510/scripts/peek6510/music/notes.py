@@ -1,15 +1,19 @@
 """The notes and the sounds of a song, from its registers tick by tick.
 
 A sound is a start, a part that is held, and an end. With the length of a note this gives its
-waveform and envelope registers in every tick, exactly: notes that differ have other sounds."""
+waveform and envelope registers in every tick, exactly: notes that differ have other sounds.
+A fast loop of tones is a chord. Its tones are the pitch of the note, not a part of the sound."""
 
 from __future__ import annotations
 
 from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import NamedTuple
 
 from ..sound import np
+from . import chords
+from .chords import Chord, Ticking
 from .patterns import HIT, REST, Item, note
 from .registers import pitch
 
@@ -33,13 +37,22 @@ class Shape:
     end: str
 
     def of(self, ticks: int) -> str:
-        """The registers of a note. A short one has less of the start, but all of the end."""
-        rest = ticks - len(self.end)
-        if rest <= 0:
-            return self.end[len(self.end) - ticks :]
-        more = rest - len(self.start)
-        held = (self.held * (more // len(self.held) + 1))[:more] if more > 0 else ""
-        return self.start[:rest] + held + self.end
+        """The registers of a note. A short one has less of the start, but at least its
+        first tick, and then the last ticks of the end."""
+        rest = max(1, ticks - len(self.end))
+        times = max(0, rest - len(self.start)) // len(self.held) + 1
+        return (self.start + self.held * times)[:rest] + self.end[
+            max(0, len(self.end) + 1 - ticks) :
+        ]
+
+
+class Part(NamedTuple):
+    """A pitch in a note, or a chord."""
+
+    tick: int
+    pitch: int
+    how: str = ""  # `~`: at once, `/`: a slide that ends there
+    tones: tuple[int, ...] = ()
 
 
 @dataclass
@@ -50,13 +63,28 @@ class Hit:
     start: int
     stop: int  # the next attack
     code: str = ""
-    parts: list[tuple[int, int, str]] = field(default_factory=list)  # tick, pitch, how
+    parts: list[Part] = field(default_factory=list)
+    chords: list[Chord] = field(default_factory=list)
+    noise: Ticking | None = None
     moves: list[frozenset[str]] = field(default_factory=list)  # ways to write the pitch, by tick
     line: list[float] = field(default_factory=list)  # the pitch in every tick
     bend: np.ndarray | None = None  # semitones from the pitch that is held
     sound: str = ""
     rest: int = 0  # ticks of silence at the end
     late: bool = False  # the end part is a tick longer than in the sound
+
+    @property
+    def arp(self) -> tuple[int, ...]:
+        return self.chords[0].rate if self.chords else ()
+
+    @property
+    def kind(self) -> tuple[object, ...]:
+        """What notes of one sound have in common, besides the registers and the pitch."""
+        noise = self.noise
+        return (
+            self.arp,
+            (noise.every, noise.wave, noise.frequency, noise.first) if noise else (),
+        )
 
 
 @dataclass
@@ -67,6 +95,8 @@ class Sound:
     moves: list[frozenset[str]]
     loop: tuple[str, ...] = ()  # the pitch goes round in this, and a note starts at any place
     fixed: bool = False  # all notes have one pitch, in the sound
+    arp: tuple[int, ...] = ()  # its notes are chords: the ticks of a tone
+    noise: Ticking | None = None
 
 
 # 1. Pitch --------------------------------------------------------------------------------------
@@ -99,7 +129,7 @@ def _swings(line: np.ndarray) -> bool:
     return bool(np.ptp(line) <= WIDE and same and turns >= 3)
 
 
-def _slide(line: np.ndarray, first: int) -> list[tuple[int, int, str]]:
+def _slide(line: np.ndarray, first: int) -> list[Part]:
     """The pitches that a slide holds or turns at."""
     level: list[tuple[int, int]] = []
     i = 0
@@ -144,7 +174,7 @@ def _slide(line: np.ndarray, first: int) -> list[tuple[int, int, str]]:
     for x in out[1:]:
         if x[1] != joined[-1][1]:
             joined.append(x)
-    return [(first + tick, number, how) for tick, number, how in joined]
+    return [Part(first + tick, number, how) for tick, number, how in joined]
 
 
 def _hear(hit: Hit, states: np.ndarray, clock: int, whole: bool = True) -> None:
@@ -155,6 +185,9 @@ def _hear(hit: Hit, states: np.ndarray, clock: int, whole: bool = True) -> None:
     register = part[:, o] | part[:, o + 1] << 8
     silent = (control & 8 > 0) | (control & 0xF0 == 0) | (register == 0)
     noise = control & 0x80 > 0
+    ticking = np.zeros(len(part), bool)
+    if hit.noise:
+        ticking[list(hit.noise.ticks(len(part)))] = True
     end = len(part) - hit.rest
     if not whole:
         silent[end:] = True
@@ -164,41 +197,58 @@ def _hear(hit: Hit, states: np.ndarray, clock: int, whole: bool = True) -> None:
         if abs(line[0] - before) < min(JUMP, abs(line[0] - line[1])):
             silent[0], tone[0] = True, False  # still the pitch of the note before
     heard = tone.copy() if tone.any() else ~silent if not silent.all() else np.ones(len(part), bool)
-    runs = [(x, y) for x, y in _runs(heard, line) if y - x >= HELD]
-    parts: list[tuple[int, int, str]] = []
+    runs = [
+        (x, y)
+        for x, y in _runs(heard, line)
+        if y - x >= HELD and not any(x < c.stop and c.first < y for c in hit.chords)
+    ]
+    parts: list[Part] = []
     slides = []
     for x, y in runs:
         wide = not _swings(line[x:y])
         held = line[x:y][control[x:y] & 1 > 0]  # a vibrato can go on while the note fades
         held = held if len(held) >= HELD else line[x:y]
-        new = _slide(line[x:y], x) if wide else [(x, round(float(np.median(held))), "")]
+        new = _slide(line[x:y], x) if wide else [Part(x, round(float(np.median(held))))]
         if wide:
             slides.append((x, y))
-        if parts and parts[-1][1] == new[0][1]:
+        if parts and parts[-1].pitch == new[0].pitch and not any(x > c.first for c in hit.chords):
             new = new[1:]
-        elif parts:
-            new[0] = (*new[0][:2], ">")
         parts += new
-    if not runs:
+    for n, c in enumerate(hit.chords):
+        old = hit.chords[n - 1] if n else None
+        same = old and (c.pitch, c.tones) == (old.pitch, old.tones)
+        if old and same and (np.abs(line - old.due(line))[c.first : c.stop] < 0.6).all():
+            continue  # the same loop goes on, and only its pitch moved a little
+        parts.append(Part(c.first, c.pitch, "", c.tones))
+    parts = [x if x.how else x._replace(how="~") for x in sorted(parts)]
+    if not parts:
         near = np.round(line)
         if heard[1:].any() and near[0] not in near[1:][heard[1:]]:
             heard[0] = False  # often a pitch that belongs to nothing
         loud = heard & (control & 1 > 0)  # and not the tail of a drum, while it fades
         counts = Counter(np.round(line[loud if loud.any() else heard]).astype(int).tolist())
         most = max(counts.values())
-        parts = [(0, min(x for x, n in counts.items() if 2 * n >= most), "")]
-    parts[0] = (0, parts[0][1], "")
+        parts = [Part(0, min(x for x, n in counts.items() if 2 * n >= most))]
+    parts[0] = parts[0]._replace(tick=0, how="")
     audible = np.round(line[:end][tone[:end]])
-    if whole and hit.rest and len(audible) and parts[0][1] not in audible:
+    if whole and hit.rest and len(audible) and not hit.chords and parts[0].pitch not in audible:
         # a pitch that comes after the note: it is not its name
         return _hear(hit, states, clock, whole=False)
     hit.parts, hit.line = parts, line.tolist()
     base = np.zeros(len(part))
-    for tick, number, _ in parts:
-        base[tick:] = number
+    for x in parts:
+        base[x.tick :] = x.pitch
     free = np.zeros(len(part), bool)  # what the notes say already
+    looped = np.zeros(len(part), bool)  # and of that, the loop of a chord
     for x, y in runs:
         free[x:y] = True
+    for c in hit.chords:
+        end = next((x.first for x in hit.chords if x.first > c.first), len(part))
+        first = c.first if c is not hit.chords[0] else 0
+        due = c.due(line)
+        told = (np.abs(line - due) < 0.5)[first:end]  # also in noise
+        free[first:end] |= told
+        looped[first:end] |= told
     moves = np.round(line - base).astype(int)
     hit.moves = [
         frozenset()
@@ -207,17 +257,24 @@ def _hear(hit: Hit, states: np.ndarray, clock: int, whole: bool = True) -> None:
         if told
         # some players write only the high byte for a noise: the low one is from the note
         else frozenset(
-            [f"{move:+d}", f"={value:04x}", *([f"={value >> 8:02x}--"] if noisy else [])]
+            # in a chord, +0 is its tone, and other values count from the lowest one: many players
+            # start the loop after the attack, so no tone is due there
+            [f"{move:+d}"] * (move != 0 or not hit.chords)
+            + [f"={value:04x}"]
+            + [f"={value >> 8:02x}--"] * noisy
         )
         for quiet, told, move, value, noisy in zip(
-            *(x.tolist() for x in (silent, free, moves, register, noise)), strict=True
+            *(x.tolist() for x in (silent, free | ticking, moves, register, noise)), strict=True
         )
     ]
-    ends = [*(tick for tick, *_ in parts[1:]), len(part)]
+    ends = [*(x.tick for x in parts[1:]), len(part)]
+    for c in hit.chords:
+        looped[c.first : c.stop] = True
+    free &= ~looped
     for x, y in slides:  # what moves between two pitches is said by `/`, the rest is a bend
-        for (tick, _, how), end in zip(parts, ends, strict=True):
-            if how == "/":
-                free[max(x, tick) : min(y, end)] = False
+        for p, end in zip(parts, ends, strict=True):
+            if p.how == "/":
+                free[max(x, p.tick) : min(y, end)] = False
     hit.bend = np.where(free, line - base, np.nan)
 
 
@@ -247,7 +304,13 @@ def _rest(shape: Shape, code: str, closed: dict[str, str]) -> int | None:
     n = len(code)
     if shape.of(n) == code:
         return 0
-    if len(shape.held) > 1 or closed[shape.held] == shape.held or not shape.end:
+    if not shape.end:
+        return None
+    last = shape.end[-1]  # which stays there in the silence
+    more = n - len(code.rstrip(last)) - len(shape.end) + len(shape.end.rstrip(last))
+    if closed[last] == last and more >= HELD and shape.of(n - more) + last * more == code:
+        return more
+    if len(shape.held) > 1 or closed[shape.held] == shape.held:
         return None
     # the gate closes before the end: silence, before or after the end part
     off = next((i for i, x in enumerate(code) if closed[x] == x), n)
@@ -298,11 +361,29 @@ def _by_shape(hits: list[Hit], closed: dict[str, str]) -> list[tuple[Shape, list
     return list(shapes.items())
 
 
+def _rename(hit: Hit, moves: list[frozenset[str]]) -> None:
+    """A short note often ends before its own pitch is held, as a kick that falls to it. Then the
+    longer notes of the sound say in which tick the pitch is."""
+    n = len(hit.moves)
+    at = next((i for i, x in enumerate(moves[:n]) if "+0" in x), None)
+    if not at or n >= at + HELD or len(hit.parts) > 1 or hit.chords or hit.rest:
+        return
+    pitch = round(hit.line[at])
+    new = [
+        frozenset(x if x[0] == "=" else f"{round(y - pitch):+d}" for x in ways)
+        for ways, y in zip(hit.moves, hit.line, strict=True)
+    ]
+    if all(x & y for x, y in zip(moves, new, strict=False) if x):
+        hit.parts, hit.moves = [Part(0, pitch)], new
+        hit.bend = np.full(n, np.nan)
+
+
 def _by_pitch(hits: list[Hit]) -> list[tuple[list[Hit], list[frozenset[str]]]]:
     """Notes in which the pitch does the same, relative to the note or as a fixed frequency."""
     out: list[tuple[list[Hit], list[frozenset[str]]]] = []
     for hit in sorted(hits, key=lambda x: (-len(x.moves), x.start, x.voice)):
         for some, moves in out:
+            _rename(hit, moves)
             both = [x & y if x and y else x or y for x, y in zip(moves, hit.moves, strict=False)]
             clash = [not z and bool(x) for x, z in zip(moves, both, strict=False)]
             if not any(clash[1:]):
@@ -357,32 +438,107 @@ def read(states: np.ndarray, attacks: list[list[int]], clock: int) -> list[Sound
     for voice, starts in enumerate(attacks):
         for a, b in zip(starts, [*starts[1:], len(states)], strict=False):
             hit = Hit(voice, a, b)
-            rows = states[a:b, 7 * voice + 4 : 7 * voice + 7].tolist()
-            hit.code = "".join(
-                codes.setdefault((c, ad, sr), chr(0x10000 + len(codes))) for c, ad, sr in rows
-            )
             hits.append(hit)
+    _find_noise(hits, states)
+    for hit in hits:
+        hit.code = "".join(
+            codes.setdefault((c, ad, sr), chr(0x10000 + len(codes)))
+            for c, ad, sr in rows(hit, states)
+        )
     for control, ad, sr in list(codes):
         codes.setdefault((control & 0xFE, ad, sr), chr(0x10000 + len(codes)))
     closed = {x: codes[control & 0xFE, ad, sr] for (control, ad, sr), x in codes.items()}
     shapes = _by_shape(hits, closed)  # says where the silence after a note starts
+    _find_chords([x for _, x in shapes], states, clock)
     for hit in hits:
         _hear(hit, states, clock)
     found = [
-        Sound("", shape, some, moves, loop)
+        Sound("", shape, some, moves, loop, arp=some[0].arp, noise=some[0].noise)
         for shape, all_ in shapes
-        for some, moves, loop in _by_loop(all_)
+        for same in _by_kind(all_)
+        for some, moves, loop in _by_loop(same)
     ]
     found.sort(key=lambda x: (-len(x.hits), min(hit.start for hit in x.hits)))
     noise = {x for (control, _, _), x in codes.items() if control & 0x80}
     for n, s in enumerate(found, 1):
         s.name = f"S{n}"
-        pitches = {tuple(number for _, number, _ in hit.parts) for hit in s.hits}
-        s.fixed = len(pitches) == 1 and len(next(iter(pitches))) == 1
+        pitches = {tuple(x.pitch for x in hit.parts) for hit in s.hits}
+        s.fixed = len(pitches) == 1 and len(next(iter(pitches))) == 1 and not s.arp and not s.loop
         s.fixed &= bool(noise & set(s.shape.start + s.shape.held + s.shape.end))
         for hit in s.hits:
             hit.sound = s.name
     return found
+
+
+def rows(hit: Hit, states: np.ndarray) -> list[tuple[int, int, int]]:
+    """Control, attack/decay and sustain/release in each tick, without the noise that goes through:
+    there, the waveform is the one of the next tick."""
+    o = 7 * hit.voice + 4
+    out = [(c, ad, sr) for c, ad, sr in states[hit.start : hit.stop, o : o + 3].tolist()]
+    for t in hit.noise.ticks(len(out)) if hit.noise else ():
+        wave = out[t + 1 if t + 1 < len(out) else t - 1][0]
+        out[t] = (wave & 0xFE | out[t][0] & 1, *out[t][1:])
+    return out
+
+
+def _find_noise(hits: list[Hit], states: np.ndarray) -> None:
+    known: set[tuple[int, int, int]] = set()
+    for _ in range(2):
+        for hit in hits:
+            o, part = 7 * hit.voice, states[hit.start : hit.stop]
+            if not hit.noise and (part[:, o + 4] & 0x80).any():
+                frequency = part[:, o] | part[:, o + 1] << 8
+                hit.noise = chords.ticking(part[:, o + 4].tolist(), frequency.tolist(), known)
+        known = {(x.every, x.wave, x.frequency) for hit in hits if (x := hit.noise)}
+
+
+def _find_chords(groups: list[list[Hit]], states: np.ndarray, clock: int) -> None:
+    """First the chords that go round twice, then notes that have one of these only once."""
+    heard = []
+    hits = [hit for some in groups for hit in some]
+    for hit in hits:
+        o, part = 7 * hit.voice, states[hit.start : hit.stop]
+        control = part[:, o + 4]
+        tone = (control & 0x88 == 0) & (control & 0x70 > 0) & (part[:, o] | part[:, o + 1] > 0)
+        line = pitch(part, hit.voice, clock)
+        heard.append((hit, line, tone))
+        hit.chords = chords.find(line, tone)
+    for group in groups:
+        pairs = Counter(x.pitch for hit in group for x in hit.chords if len(x.tones) == 2)
+        # two tones that are the same two in nearly all notes are a drum, or an effect
+        drum = max(pairs.values(), default=0) > 0.9 * sum(pairs.values())
+        for hit in group:
+            some = [x for x in hit.chords if len(x.tones) > 2 or not drum]
+            rates = Counter(x.rate for x in some for _ in range(x.stop - x.first))
+            # one rate in a note, as it is in the sound
+            hit.chords = [x for x in some if x.rate == rates.most_common(1)[0][0]]
+    # one hollow shape on all notes of an instrument is how it sounds, and no harmony
+    hollow = [[x.tones for hit in some for x in hit.chords if x.hollow] for some in groups]
+    whole = _one_shape([x for some in hollow for x in some])
+    for group, some_ in zip(groups, hollow, strict=True):
+        if _one_shape(some_) if len(group) >= 4 else whole:
+            for hit in group:
+                hit.chords = [x for x in hit.chords if not x.hollow]
+    shapes = Counter((x.tones, x.ticks) for hit in hits for x in hit.chords)
+    usual = [x for x, _ in shapes.most_common()]
+    seen: dict[bytes, Chord | None] = {}
+    for hit, line, tone in heard:
+        if usual and not hit.chords and tone.any():
+            key = np.where(tone, line, -1).tobytes()
+            if key not in seen:
+                seen[key] = chords.fit(line, tone, usual)
+            hit.chords = [x] if (x := seen[key]) else []
+
+
+def _one_shape(shapes: list[tuple[int, ...]]) -> bool:
+    return bool(shapes) and Counter(shapes).most_common(1)[0][1] >= 0.9 * len(shapes)
+
+
+def _by_kind(hits: list[Hit]) -> list[list[Hit]]:
+    out: dict[tuple[object, ...], list[Hit]] = defaultdict(list)
+    for hit in hits:
+        out[hit.kind].append(hit)
+    return list(out.values())
 
 
 def registers(sounds: Sequence[Sound], states: np.ndarray) -> dict[str, tuple[int, int, int]]:
@@ -390,11 +546,7 @@ def registers(sounds: Sequence[Sound], states: np.ndarray) -> dict[str, tuple[in
     out = {}
     for s in sounds:
         for hit in s.hits:
-            o = 7 * hit.voice
-            for x, row in zip(
-                hit.code, states[hit.start : hit.stop, o + 4 : o + 7].tolist(), strict=True
-            ):
-                out[x] = tuple(row)
+            out |= zip(hit.code, rows(hit, states), strict=True)
     return out
 
 
@@ -405,12 +557,15 @@ def items(sounds: list[Sound]) -> list[list[Item]]:
     for hit, fixed in sorted(all_, key=lambda x: x[0].start):
         out = voices[hit.voice]
         end = hit.stop - hit.start - hit.rest
-        parts = [x for x in hit.parts if x[0] < end]
-        for (tick, number, how), stop in zip(parts, [*(x[0] for x in parts[1:]), end], strict=True):
+        parts = [x for x in hit.parts if x.tick < end]
+        for (tick, number, how, tones), stop in zip(
+            parts, [*(x.tick for x in parts[1:]), end], strict=True
+        ):
             if how == "/" and hit.rest and stop == end:
                 number = round(hit.line[end - 1])  # as far as it comes before the silence
             new = None if fixed else number
-            out.append(note(hit.sound, new, hit.start + tick, stop - tick, HIT if fixed else how))
+            how = HIT if fixed else how
+            out.append(note(hit.sound, new, hit.start + tick, stop - tick, how, tones))
         if hit.rest:
             out.append(note(REST, None, hit.start + end, hit.rest))
     return voices

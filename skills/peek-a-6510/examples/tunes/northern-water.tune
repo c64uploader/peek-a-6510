@@ -1,16 +1,24 @@
-# Northern Water: original, in the manner of Sibelius
+title Northern Water: original, in the manner of Sibelius
 tempo 3.25
 bar 48
-ins horn pulse 2ff-400 step 6 start 2a0 adsr 4a b8 vib 10 .2 after 24 rise 24
-ins flute tri adsr 3a d7 vib 10 .16 after 20 rise 16
-ins brass pulse 6ff-900 step 8 start 700 adsr 4a f8 vib 11 .16 after 26 rise 24 wave 21:5 41
-ins murmur pulse 3ff-600 step 10 every 2 start 400 adsr 27 46
-ins strings pulse 4ff-900 step 18 start 600 adsr 18 67
-ins harp pulse 600 580 500 480 400 3a0 340 300 2c0 adsr 0a 36
-ins pedal pulse 5ff-800 step 4 every 2 start 600 adsr 8b 59
-ins pizz pulse 400 adsr 0a 89 wave 41:3 11
-ins timp pulse 300 adsr 0a 98 wave 81 41 pitch +24 +7 +3 +1 +0
-ins low pulse 5ff-800 step 6 start 600 adsr 29 b8 wave 21:3 41
+sound horn
+  wave  41*
+  adsr  4a/b8
+  width 2ff..400 +6 from 2a0
+  vib   10 0.2 after 24 rise 24
+sound flute wave 11* adsr 3a/d7 vib 10 0.16 after 20 rise 16
+sound brass
+  wave  21*5 41*
+  adsr  4a/f8
+  width 6ff..900 +8 from 700
+  vib   11 0.16 after 26 rise 24
+sound murmur wave 41* adsr 27/46 width 3ff..600 +10 from 400 every 2
+sound strings wave 41* adsr 18/67 width 4ff..900 +18 from 600
+sound harp wave 41* adsr 0a/36 width 600 580 500 480 400 3a0 340 300 2c0*
+sound pedal wave 41* adsr 8b/59 width 5ff..800 +4 from 600 every 2
+sound pizz wave 41*3 11* adsr 0a/89 width 400*
+sound timp wave 81 41* adsr 0a/98 width 300* pitch +24 +7 +3 +1 +0*
+sound low wave 21*3 41* adsr 29/b8 width 5ff..800 +6 from 600
 chord dm D4 E4 F4
 chord am C4 E4 A4
 chord g B3 D4 G4
@@ -33,22 +41,22 @@ chord G B3 D4 G4 B4 D5
 chord Bb F3 Bb3 D4 F4 Bb4
 chord Am E3 A3 C4 E4 A4
 # half a bar of murmuring; half a bar of strings; a whole bar of harp
-arp mu @murmur :3 1 2 3 2 1 2 3 2
-arp st @strings :3 1 2 3 2 1 2 3 2
-arp ha @harp :6 1 2 3 4 5 4 3 2
+fig mu = @murmur :3 1 2 3 2 1 2 3 2
+fig st = @strings :3 1 2 3 2 1 2 3 2
+fig ha = @harp :6 1 2 3 4 5 4 3 2
 
 Silence:
 v8 | . | . | @pedal D2:48
-| . | mu dm mu dm | D2:48
+| . | mu(dm) mu(dm) | D2:48
 Call:
-v9 | @horn A4:36 :4 B4 C5 D5 | mu dm mu dm | @pedal D2:48
-| E5:30 D5:6 A4:12 | mu am mu am | D2:48
-| C5:12 B4:6 G4:6 A4:24 | mu g mu dm | D2:48
-| >:24 .:24 | mu dm mu dm | D2:48
-v10 | C5:36 :4 D5 E5 F5 | mu f mu f | F2:48
-| G5:30 F5:6 C5:12 | mu c mu c | E2:48
-| E5:12 D5:6 B4:6 C5:24 | mu g mu am | :24 G2 A2
-| A4:36 .:12 | mu bb mu bb | Bb1:48
+v9 | @horn A4:36 :4 B4 C5 D5 | mu(dm) mu(dm) | @pedal D2:48
+| E5:30 D5:6 A4:12 | mu(am) mu(am) | D2:48
+| C5:12 B4:6 G4:6 A4:24 | mu(g) mu(dm) | D2:48
+| >:24 .:24 | mu(dm) mu(dm) | D2:48
+v10 | C5:36 :4 D5 E5 F5 | mu(f) mu(f) | F2:48
+| G5:30 F5:6 C5:12 | mu(c) mu(c) | E2:48
+| E5:12 D5:6 B4:6 C5:24 | mu(g) mu(am) | :24 G2 A2
+| A4:36 .:12 | mu(bb) mu(bb) | Bb1:48
 Thirds:
 | @flute F5:9 G5:3 A5:12 G5:6 F5:6 E5:12 | @flute D5:9 E5:3 F5:12 E5:6 D5:6 C5:12 | @pizz :12 D2 D2 C2 C2
 | D5:6 E5:6 F5:12 C5:18 .:6 | Bb4:6 C5:6 D5:12 A4:18 .:6 | :12 Bb1 Bb1 F2 F2
@@ -57,31 +65,31 @@ Thirds:
 | A5:9 Bb5:3 C6:12 Bb5:6 A5:6 G5:12 | F5:9 G5:3 A5:12 G5:6 F5:6 E5:12 | :12 F2 F2 C2 C2
 | F5:6 D5:6 G5:12 E5:24 | D5:6 Bb4:6 Bb4:12 C#5:24 | :12 G2 G2 A1 A1
 Climb:
-| @horn A4:24 :4 Bb4 C#5 D5 E5:12 | st A st A | @timp :24 A1 A1
-v11 | F5:24 E5:12 A4:12 | st dA st dA | A1:24 :12 A1 A1
-v12 | C#5:24 :4 D5 E5 F5 G5:12 | st A7 st A7 | :12 A1 A1 A1 A1
-v13 | A5:24 G5:12 D5:12 | st dA st dA | :12 A1 A1 A1 :6 A1 A1
-v14 | @brass E5:12 :4 F5 G5 A5 Bb5:12 A5 G5 F5 | st A7 st gA | :6 A1 A1 A1 A1 A1 A1 A1 A1
-| A5:36 :4 G5 E5 C#5 | st A7 st A7 | :6 A1 A1 A1 A1 :3 A1 A1 A1 A1 A1 A1 A1 A1
+| @horn A4:24 :4 Bb4 C#5 D5 E5:12 | st(A) st(A) | @timp :24 A1 A1
+v11 | F5:24 E5:12 A4:12 | st(dA) st(dA) | A1:24 :12 A1 A1
+v12 | C#5:24 :4 D5 E5 F5 G5:12 | st(A7) st(A7) | :12 A1 A1 A1 A1
+v13 | A5:24 G5:12 D5:12 | st(dA) st(dA) | :12 A1 A1 A1 :6 A1 A1
+v14 | @brass E5:12 :4 F5 G5 A5 Bb5:12 A5 G5 F5 | st(A7) st(gA) | :6 A1 A1 A1 A1 A1 A1 A1 A1
+| A5:36 :4 G5 E5 C#5 | st(A7) st(A7) | :6 A1 A1 A1 A1 :3 A1 A1 A1 A1 A1 A1 A1 A1
 Hymn:
-v15 | A4:24 D5:24 | ha D | @low D2:48
-| E5:36 F#5:12 | ha Ac | C#2:48
-| D5:24 B4:24 | ha Bm | B1:48
-| A4:36 :4 B4 C#5 D5 | ha D/A | A1:48
-| E5:24 B4:24 | ha Em | G1:48
-| F#5:36 G5:12 | ha D/F | F#2:48
-| A5:24 E5:24 | ha Ah | :24 E2 A1
-| F#5:48 | ha D/F | :24 D2 C2
-| B5:36 A5:12 | ha G | B1:48
-| F#5:24 D5:24 | ha Bh | :24 B1 A1
+v15 | A4:24 D5:24 | ha(D) | @low D2:48
+| E5:36 F#5:12 | ha(Ac) | C#2:48
+| D5:24 B4:24 | ha(Bm) | B1:48
+| A4:36 :4 B4 C#5 D5 | ha(D/A) | A1:48
+| E5:24 B4:24 | ha(Em) | G1:48
+| F#5:36 G5:12 | ha(D/F) | F#2:48
+| A5:24 E5:24 | ha(Ah) | :24 E2 A1
+| F#5:48 | ha(D/F) | :24 D2 C2
+| B5:36 A5:12 | ha(G) | B1:48
+| F#5:24 D5:24 | ha(Bh) | :24 B1 A1
 | G5:24 E5:12 C#5:12 | @harp :6 B3 E4 G4 B4 C#5 A4 G4 E4 | :24 G1 A1
-| D5:48 | ha D/F | D2:48
+| D5:48 | ha(D/F) | D2:48
 Fading:
-v13 | @horn D5:24 F5:24 | ha Bb | Bb1:48
-v11 | E5:36 .:12 | ha Am | A1:48
+v13 | @horn D5:24 F5:24 | ha(Bb) | Bb1:48
+v11 | E5:36 .:12 | ha(Am) | A1:48
 Return = Call 1-3
 Return.1 v10 | = | = | =
 Return.2 v9 | = | = | =
 Return.3 v9 | = | = | =
-v8 | @horn F4:12 E4:12 D4:24 | mu dm mu dm | @pedal D2:48
+v8 | @horn F4:12 E4:12 D4:24 | mu(dm) mu(dm) | @pedal D2:48
 v7 | > | @murmur D4:12 A3:36 | D2:48

@@ -2,6 +2,7 @@
 
 import re
 import shutil
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -16,11 +17,11 @@ from peek6510.music import patterns, registers, transcript  # noqa: E402
 EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 SONG = """tempo 5
 bar 16
-hr 2
-filter pluck low 600 /200:10 res a
-ins bass saw adsr 09 a8 filter pluck
-ins kick pulse 800 adsr 09 a8 wave 81 41 pitch =2000 =0800 +0
-ins chord pulse 800 adsr 0a a8 pitch loop +0 +4 +7
+default hr 2
+filter pluck low res a cutoff 600 /200:10
+sound bass wave 21* adsr 09/a8 filter pluck
+sound kick wave 81 41* adsr 09/a8 pitch =2000 =0800 +0*
+sound chord wave 41* adsr 0a/a8 pitch (+0 +4 +7)*
 A:
 v15 | @kick C2:4 @bass C2:4 @kick G2:4 @bass G2:4 | @chord C4:1 C4:15 | .
 | @kick D2:4 @bass D2:4 @kick A2:4 @bass A2:4 | E4:8 .:8 | .
@@ -38,12 +39,12 @@ def test_fold() -> None:
 
 
 def text_of(score: str, head: str = "tempo 6\nbar 8\n") -> music.Transcript:
-    a = music.transcribe(music.parse(head + score).dump(), tick=registers.FRAME)
+    a = music.transcribe(music.parse(head + score))
     assert transcript_check.check(a)["wrong"] == []  # the text is the registers
     return a
 
 
-INS = "ins a saw adsr 09 a8\nins s pulse 800 adsr 0a a8\n"
+INS = "sound a wave 21* adsr 09/a8\nsound s wave 41* adsr 0a/a8\n"
 
 
 def song(a: music.Transcript, voice: int = 1) -> str:
@@ -62,24 +63,25 @@ def test_a_song_as_text() -> None:
     assert re.search(r"^P1 \[80\] = :20 @S\d C2 @S\d C2 @S\d G2 @S\d G2$", a.music(), re.M)
     assert song(a) == "0:P1 80:P1+2"
     assert "voice 1:" in a.music() and "voice 3:" not in a.music()
-    kick, bass = re.findall(r"S\d voice 1: 4 notes, C2 to A2\n(?:  .*\n?)+", a.sounds(1))
+    kick, bass = re.findall(r"S\d voice 1: 4 notes, C2 to A2\n(?:  .*\n?)+", a.sounds(voice=1))
     assert "  wave   81 41* 40*2\n" in kick and "  wave   21* 20*2\n" in bass
     # a fixed frequency is told from a note by comparing notes of different pitch
     assert "pitch  =2000 =0800 +0*" in kick and "pitch" not in bass
-    assert "cutoff 600 (-67 -66)x2 " in bass and "filter low res a" in a.overview()
-    assert "pitch  (+0 +4 +7)*" in a.sounds(2)
+    assert "cutoff 600 -67*4 -66*6 +0*" in bass and "filter low res a" in a.overview()
+    assert "voice 2: 3 chords" in a.sounds() and "  arp    1\n" in a.sounds(voice=2)
+    assert "[C4 E4 G4]" in a.music()
     second = a.notes(80, 159).splitlines()
     assert len(second) == 5 and re.match(r"80 v1 @S\d D2:20 gate 18 \| 81 41$", second[0])
 
 
 def test_rests() -> None:
     a = text_of(INS + "| @a C4:2 E4:2 .:4 | . | .\n| G4:4 .:4 | . | .\n| A4:4 G4:4 | . | .\n")
-    assert song(a).startswith(":24 0: C4:12 E4:12 . G4 . A4 G4:")
+    assert song(a).startswith(":24 0: C4:12 E4:12 . G4 . A4 G4")
 
 
 def test_new_pitches_without_an_attack() -> None:
-    a = text_of(INS + "| @a C3:4 ~E3:4 | . | .\n| C3:4 //G3:4 | . | .\n| @s C3:4 F3:4 | . | .\n")
-    assert song(a).startswith(":24 0: C3 >E3 C3:27 /G3:21 C3 F3:")
+    a = text_of(INS + "| @a C3:4 ~E3:4 | . | .\n| C3:4 /G3:4 | . | .\n| @s C3:4 F3:4 | . | .\n")
+    assert song(a).startswith(":24 0: C3 ~E3 C3:27 /G3:21 C3 F3")
     assert [len(x) for x in a.attacks] == [4, 0, 0]
 
 
@@ -165,19 +167,22 @@ def test_pauses_of_the_player_are_not_counted() -> None:
 
 def test_ticks_without_a_change_are_not_pauses() -> None:
     a = text_of(
-        "ins arp pulse 800 adsr 09 a8 hr 0 pitch loop +0:2 +4:1 +7:1\nins pad tri adsr 09 a8 hr 0\n"
-        + "| @arp C4:16 | @pad C3:16 | @pad C2:16\n| E4:8 G4:8 | C3:16 | G2:16\n" * 4,
+        "sound arp wave 41* adsr 09/a8 pitch (+0*2 +4 +7)* hr 0\n"
+        "sound pad wave 11* adsr 09/a8 hr 0\n"
+        + "| @arp C4:16 | @pad C3:16 | @pad C2:16\n| E4:8 G4:8 | C3:16 | G2:16\n"
+        * 4,
         "tempo 4\nbar 16\n",
     )
     assert not a.pauses and a.attacks[0][:3] == [0, 64, 96]
-    assert "pitch  (+0*2 +4 +7)*" in a.sounds()
+    assert "arp    2 1 1" in a.sounds()
 
 
 def test_the_checker_sees_a_wrong_semitone() -> None:
     a = text_of(SONG, "")
 
     class Shifted:
-        dump, tick, clock, pauses = a.dump, a.tick, a.clock, a.pauses
+        dump, tick, clock, pauses, length = a.dump, a.tick, a.clock, a.pauses, a.length
+        _sounds, sounds = a._sounds, a.sounds
 
         def __str__(self) -> str:
             head, body = str(a).split("\nPATTERNS\n")
@@ -269,28 +274,259 @@ def test_loops_from_any_place_and_vibrato() -> None:
         states[now + size - 2 : now + size, 4] = 0x20
         now += size
     states[now : now + 38, 4], states[now + 38 :, 4] = 0x21, 0x20
-    line = [60 + (0, 4, 7)[f % 3] for f in range(now)]  # not from the start of each note
+    line = [60 + (0, 12, 24)[f % 3] for f in range(now)]  # not from the start of each note
     line += [60 + 0.4 * np.sin(2 * np.pi * f / 8) for f in range(40)]
     q = np.array([registers.frequency(x) for x in line])
     states[:, 0], states[:, 1] = q & 255, q >> 8
     a = music.transcribe(registers.to_dump(states), tick=registers.FRAME)
     assert transcript_check.check(a)["wrong"] == []
-    assert "6 notes, C4" in a.sounds() and "pitch  (+0 +4 +7)* from any place" in a.sounds()
+    assert "6 notes, C4" in a.sounds() and "pitch  (+0 +12 +24)* from any place" in a.sounds()
     assert "bend   up to 0.4 semitones, from tick 1, usually 8 ticks up and down" in a.sounds()
 
 
+def voice_1(*notes: Sequence[tuple[int, float]]) -> music.Transcript:
+    """Each tick of the notes: control and pitch. The last two ticks of a note close the gate."""
+    rows = [(c & 0xFE if i > len(x) - 3 else c, p) for x in notes for i, (c, p) in enumerate(x)]
+    states = np.zeros((len(rows), 25), np.int64)
+    states[:, 5], states[:, 6], states[:, 24], states[:, 3] = 9, 0xA8, 15, 8
+    q = np.array([registers.frequency(pitch) for _, pitch in rows])
+    states[:, 0], states[:, 1], states[:, 4] = q & 255, q >> 8, [c for c, _ in rows]
+    return music.transcribe(registers.to_dump(states), tick=registers.FRAME)
+
+
+def loop(tones: list[int], ticks: int, rate: int = 2, turn: int = 0) -> list[tuple[int, float]]:
+    return [(0x41, tones[(i + turn) // rate % len(tones)]) for i in range(ticks)]
+
+
+ABMAJ7, GM7 = [56, 60, 63, 67], [55, 58, 62, 65]
+
+
+def test_chords_are_notes() -> None:
+    """From any place in the loop, with a new chord in a note, and without a sound for each."""
+    a = voice_1(
+        loop(ABMAJ7, 40) + loop(GM7, 40),
+        loop([53, 56, 60, 63], 40, turn=3),
+        loop(GM7, 40, turn=5),
+        loop([57, 60, 64], 40),
+    )
+    assert transcript_check.check(a)["wrong"] == []
+    words = "0: [G#3 C4 Eb4 G4] ~[G3 Bb3 D4 F4] [F3 G#3 C4 Eb4] [G3 Bb3 D4 F4] [A3 C4 E4]"
+    assert song(a) == f":40 {words}"
+    assert a.sounds().startswith("S1 voice 1: 4 chords\n  wave   41* 40*2\n")
+    assert "arp    2" in a.sounds() and "pitch" not in a.sounds()
+    assert "v1 @S1 [G#3 C4 Eb4 G4]:40 ~[G3 Bb3 D4 F4]:40 gate 78" in a.notes(0, 10)
+
+
+def test_a_chord_that_goes_round_once() -> None:
+    # known from the long note, so that both have the same sound
+    a = voice_1(loop(ABMAJ7, 40), loop(GM7, 40), *[loop([57, 61, 64, 68], 10)] * 3)
+    assert transcript_check.check(a)["wrong"] == []
+    assert "[A3 C#4 E4 G#4]" in a.music() and "5 chords" in a.sounds()
+
+
+def test_a_hihat_in_a_chord() -> None:
+    notes = [loop(x, 56) for x in (ABMAJ7, GM7, [53, 56, 60, 63], [57, 60, 64])]
+    for x in notes:
+        x[1::14] = [(0x81, 90)] * 4
+    a = voice_1(*notes)
+    assert transcript_check.check(a)["drums"] == 16 and transcript_check.check(a)["wrong"] == []
+    noise = registers.frequency(90)
+    assert f"  noise  81 ={noise:04x}, one tick in 14, from tick 1\n" in a.sounds()
+    assert "4 chords" in a.sounds() and "wave   41* 40*2" in a.sounds()
+    assert "voice 1 also has a drum: ticks of noise go through S1" in a.overview()
+
+
+def test_fast_loops_that_are_no_chords() -> None:
+    trill = [loop([60, 62], 24), loop([62, 64], 24)]
+    octaves = [loop([60, 72, 84], 24), loop([62, 74, 86], 24)]
+    drum = [loop([82, 91], 8, rate=1)] * 6
+    wobble = [loop([34, 35, 36, 37, 36, 35], 24, rate=1)] * 2
+    slide = [[(0x41, 74 if i % 2 else 74 + i * 0.25) for i in range(40)]] * 2
+    for notes in (trill, octaves, drum, wobble, slide):
+        a = voice_1(*notes, *notes)
+        assert transcript_check.check(a)["wrong"] == []
+        assert "chord" not in a.sounds() and "[" not in a.music().split("SONG")[1]
+
+
+def test_one_hollow_shape_on_all_notes_is_a_sound() -> None:
+    fourths = [loop([p, p + 5], 24, 1) for p in (60, 58, 60, 56, 53)]
+    a = voice_1(*fourths)
+    assert "[" not in a.music() and "arp" not in a.sounds()
+    # with other shapes it is harmony
+    a = voice_1(*fourths[:3], loop([60, 64], 24, 1), loop([57, 60], 24, 1))
+    assert "[C4 F4]" in a.music() and transcript_check.check(a)["wrong"] == []
+
+
+def test_a_loop_between_the_notes_is_no_chord() -> None:
+    a = voice_1(
+        *[[(0x41, p + (0, 3.5, 7)[i // 2 % 3]) for i in range(24)] for p in (60, 62, 65, 60)]
+    )
+    assert "arp" not in a.sounds()
+
+
+def test_the_checker_sees_a_wrong_chord() -> None:
+    a = voice_1(
+        loop(ABMAJ7, 40) + loop(GM7, 40),
+        loop([53, 56, 60, 63], 40),
+        loop(GM7, 40),
+        loop(ABMAJ7, 40),
+    )
+
+    class Wrong:
+        dump, tick, clock, pauses, length = a.dump, a.tick, a.clock, a.pauses, a.length
+        _sounds, sounds = a._sounds, a.sounds
+
+        def __str__(self) -> str:
+            return str(a).replace("[G3 Bb3 D4 F4]", "[G3 Bb3 D4 F#4]")
+
+    assert len(transcript_check.check(Wrong())["wrong"]) == 2
+
+
+SOUNDS = [  # as a transcript writes them
+    "wave   81 41* 40*3\nadsr   09/a8* 00/00*3\npitch  =1f04 =0a00 =0500 +0*",
+    "wave   09 81 41*4 40*\nadsr   08/f6* 0f/00*2\npitch  . =4100 +0*",
+    "wave   41* 40*2\nadsr   0a/89* 0f/00*2\narp    2",
+    "wave   41* 40*3\nadsr   0a/89* 00/00*3\npitch  +0 +12*2 +0*\narp    1 2 2",
+    "wave   11* 10*2\nadsr   3a/d7* 00/00*2\nvib    10 0.2 after 12 rise 8",
+    "wave   21* 20*3\nadsr   2a/c9* 00/00*3\nvib    8 =c after 9",
+    "wave   (41 21)* 20*2\nadsr   1a/99*4 1a/59* 0f/01*2",
+    "wave   41* 40\nadsr   0a/a9*\nwidth  800 +20*30 -10*",
+    "wave   41* 40*2\nadsr   0a/a9* 00/00*2\nwidth  (400 600)*",
+    "wave   41* 40*2\nadsr   0a/a9* 00/00*2\nwidth  7c0..900 +20 from 800 reset",
+    "wave   41* 40*2\nadsr   0a/a9* 00/00*2\nwidth  b80 (-10 +0)x15 -10 (+0 +10)*",
+    "wave   41* 40*2\nadsr   0a/a9* 00/00*2\nwidth  600..700 +10 from 600",
+]
+
+
+@pytest.mark.parametrize("lines", SOUNDS)
+def test_a_sound_is_transcribed_as_it_was_written(lines: str) -> None:
+    """The score and the transcript have one notation: a sound can be copied from one to the
+    other."""
+    head = "tempo 1\nbar 300\nsound x\n  " + lines.replace("\n", "\n  ").replace(" . ", " +0 ")
+    notes = [
+        f"{x}:{n}" for x, n in zip("CDEFGABCD", (60, 24, 40, 36, 48, 30, 40, 12, 10), strict=True)
+    ]
+    if "arp" in lines:
+        notes = [f"[{x[0]}3 {'EFGABCD'['CDEFGAB'.index(x[0])]}4 {x[0]}5]{x[1:]}" for x in notes]
+    else:
+        notes = [f"{x[0]}4{x[1:]}" for x in notes]
+    a = text_of(f"{head}\n| @x {' '.join(notes)} | . | .\n", "")
+    got = str(a.sounds(1)).split("\n\n")[0].split("\n  ")[1:]
+    plain = [" ".join(x.split()) for x in lines.split("\n")]
+    default = [] if "width" in lines else ["width 800"] * ("41" in lines)
+    assert [" ".join(x.split()) for x in got] == plain + default
+
+
+MIXED = "C4:8 D4:4 E4:2 F4:1 G4:1 A4:3 C4:6 D4:12 E4:1 F4:2 G3:8 .:8 C4:4 D4:4 E4:8 F4:2 G4:2 C4:9"
+
+
+@pytest.mark.parametrize(
+    ("lines", "read"),
+    [
+        (
+            "wave 41* adsr 2a/c9 pitch +12 +0* width 800",
+            "wave 41* 40*3 adsr 2a/c9* 00/00*3 pitch +12 +0* width 800",
+        ),
+        ("wave 81 41 80* adsr 09/a8", "wave 81 41 80* 80*3 adsr 09/a8* 00/00*3"),
+        ("wave 11*4 10* adsr 80/0b", "wave 11*4 10* 10*3 adsr 80/0b* 00/00*3"),
+        (
+            "wave (41*2 21*2)* adsr 09/a8 width 800",
+            "wave (41*2 21*2)* 20*3 adsr 09/a8* 00/00*3 width 800",
+        ),
+        ("wave 81 20* 20*2 adsr 5c/ec*", "wave 81 20* adsr 5c/ec* hr 0"),
+        (
+            "wave 41* 40*4 adsr 2a/c9* 00/00*2 width 800",
+            "wave 41* 40*4 adsr 2a/c9* 00/00*2 width 800",
+        ),
+        (
+            "wave 41*2 21* adsr 09/a8 width 800 +20*20 -20*10 +0*",
+            "wave 41*2 21* 20*3 adsr 09/a8* 00/00*3 width 800 +20*20 -20*10 +0*",
+        ),
+    ],
+)
+def test_short_notes_and_rests_are_the_same_sound(lines: str, read: str) -> None:
+    a = music.transcribe(music.parse(f"tempo 3\nbar 85\nsound a {lines}\n| @a {MIXED} | . | .\n"))
+    assert transcript_check.check(a)["wrong"] == []
+    assert len(a._sounds) == 1
+    assert "G3:24 .:24" in a.music() or "hr 0" in read  # the gate is off already
+    assert " ".join(a.sounds(1).split("\n", 1)[1].split()) == read
+
+
+def test_a_short_kick_has_its_own_name() -> None:
+    kick = "sound k wave 81 41* adsr 09/a8 width 800 pitch =1f04 =0a00 =0500 +0*\n"
+    a = text_of(kick + "| @k C2:1 C2:4 F2:1 E2:2 | . | .\n| G2:4 C2:1 F2:3 | . | .\n")
+    assert len(a._sounds) == 1 and a.music().endswith("@S1 C2 C2:24 F2 E2:12 G2:24 C2 F2:18")
+
+
+def as_score(a: music.Transcript) -> str:
+    """A whole transcript as a score: its sounds copied, one row for each tick."""
+    known = transcript_check.sounds(str(a.sounds(*(int(s.name[1:]) for s in a._sounds))))
+    out = ["tempo 1", f"bar {len(a.states)}"]
+    for name, about in known.items():
+        out.append(f"sound {name}")
+        out += [
+            f"  {k} {x}"
+            for k, x in about.items()
+            if k not in ("late", "bend", "cutoff") and not re.fullmatch(r"\w+\.\.\w+", x)
+        ]
+    cells = []
+    for voice, starts in zip(transcript_check.expand(str(a)), a.attacks, strict=True):
+        words = [f".:{starts[0]}"] if starts and starts[0] else []
+        for x in voice:
+            if x.sound == ".":
+                words.append(f".:{x.ticks}")
+                continue
+            tones = [registers.note_name(p) for p in x.chord or [x.pitch or 60]]
+            note = f"[{' '.join(tones)}]" if x.chord else tones[0]
+            words.append(f"{'' if x.how else f'@{x.sound} '}{x.how}{note}:{x.ticks}")
+        left = len(a.states) - sum(int(x.rsplit(":", 1)[1]) for x in words)
+        cells.append(" ".join([*words, f".:{left}"] if left else words))
+    return "\n".join([*out, "| " + " | ".join(cells)])
+
+
+@pytest.mark.parametrize("name", ["northern-water", "slow-waltz"])
+def test_a_transcript_of_our_own_tune_plays_as_that_tune(name: str) -> None:
+    """All but bends, which cannot be copied, and lengths that the text says to a tick or two."""
+    a = music.transcribe(music.load(EXAMPLES / f"{name}.tune"))
+    again = music.parse(as_score(a)).registers()[: len(a.states)]
+    for o in (0, 7, 14):
+        one, two = (x[:, o : o + 7].astype(int) for x in (again, a.states))
+        assert ((one == two)[:, 4:].mean(axis=0) > 0.92).all()  # waveform and envelope
+        pitch = [12 * np.log2((x[:, 0] + 256 * x[:, 1]).clip(1)) for x in (one, two)]
+        heard = two[:, 4] & 1 > 0
+        assert (np.abs(pitch[0] - pitch[1]) < 0.1)[heard].mean() > 0.87
+
+
+def test_rare_sounds_have_one_line() -> None:
+    usual = [[(0x41, 60 + i % 5)] * 12 for i in range(30)]
+    rare = [(0x81, 80)] * 2 + [(0x41, 60)] * 10
+    a = voice_1(*usual, rare)
+    assert transcript_check.check(a)["wrong"] == []
+    assert a.sounds().splitlines()[-1] == "S2 voice 1: 1 note, C4; as S1, other wave pitch"
+    assert a.sounds(2).startswith("S2 voice 1: 1 note, C4\n  wave   81*2 41* 40*2\n  adsr   09/a8*")
+
+
+def test_width_and_cutoff_only_where_they_can_be_copied() -> None:
+    text = "sound p wave 41* adsr 09/a8 width 380..c80 +20\nsound q wave 41* adsr 0a/a8 filter f\n"
+    text = "filter f low res a cutoff 600 /200:10\n" + text
+    a = text_of(text + "| @p C3:4 E3:4 | @q C4:8 | .\n" * 16)
+    assert re.search(r"width  38\w\.\.c\w\w \+20 from \w+\n", a.sounds(voice=1) + "\n")
+    assert "cutoff 600 -67*4 -66*6 +0*" in a.sounds(voice=2) and "step" not in a.sounds()
+    assert "cutoff jumps at the start of S2" in a.overview()
+
+
 def test_noise_that_follows_the_note_is_one_sound() -> None:
-    text = "ins n pulse 800 adsr 09 a8 wave 41 81 41 pitch +0 +12 +0\n"
-    text += "ins d pulse 800 adsr 0a a8 wave 81 41 pitch =2000 +0\n"
+    text = "sound n wave 41 81 41* adsr 09/a8 pitch +0 +12 +0*\n"
+    text += "sound d wave 81 41* adsr 0a/a8 pitch =2000 +0*\n"
     text += "| @n C4:2 E4:2 G4:2 A4:2 | @d C3:2 E3:2 G3:2 A3:2 | .\n"
     a = music.transcribe(music.parse("tempo 6\nbar 8\n" + text).dump(), tick=registers.FRAME)
-    assert "pitch  +0 +12 +0*" in a.sounds(1) and "others" not in a.sounds(1)
-    assert "pitch  =2000 +0*" in a.sounds(2) and "others" not in a.sounds(2)
-    assert "4 notes, C4 to A4\n" in a.sounds(1)
+    assert "pitch  +0 +12 +0*" in a.sounds(voice=1) and "others" not in a.sounds(voice=1)
+    assert "pitch  =2000 +0*" in a.sounds(voice=2) and "others" not in a.sounds(voice=2)
+    assert "4 notes, C4 to A4\n" in a.sounds(voice=1)
 
 
 def test_late_slides_are_not_cut_off() -> None:
-    text = SONG + "| @chord C4:12 //C5:4 | . | .\n| @bass C3:12 //C2:4 | . | .\n"
+    text = SONG + "| @chord C4:12 /C5:4 | . | .\n| @bass C3:12 /C2:4 | . | .\n"
     a = music.transcribe(dump_of(text), tick=registers.FRAME)
     assert transcript_check.check(a)["wrong"] == []
     assert re.search(r"@S\d+ C3:\d+ /C2:\d+ gate", a.notes(240, voice=1))
@@ -334,7 +570,7 @@ def test_the_caller_can_choose_the_emulator(
     if not all(map(shutil.which, ("vsid", "cl65"))):
         pytest.skip("needs VICE and cl65")
     path = tmp_path / "x.sid"
-    music.parse("# My Song\n" + SONG).export(path)
+    music.parse("title My Song\n" + SONG).export(path)
     a, b = (music.transcribe(path, 5, emulator=x) for x in ("py65", "vsid"))
     assert len(b.dump) != len(a.dump)  # it is another recording
     assert (a.title, a.chip, a.tick) == (b.title, b.chip, b.tick) == ("My Song", 6581, a.tick)
@@ -385,8 +621,8 @@ def test_a_log_without_notes() -> None:
 
 
 def test_a_note_that_differs_from_the_fixed_pitch_is_shown() -> None:
-    text = "ins a pulse 800 adsr 09 a8 wave 81 41 pitch =3000 =2000 +0\n"
-    text += "ins b = a pitch =3000 =0800 +0\n"
+    text = "sound a wave 81 41* adsr 09/a8 pitch =3000 =2000 +0*\n"
+    text += "sound b = a pitch =3000 =0800 +0*\n"
     text += "| @a C2:4 G2:4 D2:4 A2:4 | . | .\n| @b E2:9 @a C2:7 | . | .\n"
     a = text_of(text, "tempo 5\nbar 16\n")
     # the register if notes of different pitch share it, and it is another sound for the odd one
@@ -443,7 +679,7 @@ def test_a_long_tune_is_short_to_read() -> None:
 
 
 def test_titles_and_volume(tmp_path: Path) -> None:
-    text = "# My song\n" + SONG
+    text = "title My song\n" + SONG
     assert music.transcribe(music.parse(text)).title == "My song"
     music.parse(text).export(tmp_path / "x.dump")
     assert music.transcribe(tmp_path / "x.dump").title == "My song"

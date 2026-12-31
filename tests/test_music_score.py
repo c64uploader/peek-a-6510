@@ -23,11 +23,11 @@ EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 HEAD = """
 tempo 5
 bar 8
-ins a pulse 5ff-800 step 40 start 600 adsr 09 a8
-ins b tri adsr 0a 89
-ins c saw adsr 0a 68 wave 81 21 hr 2
+sound a wave 41* adsr 09/a8 width 5ff..800 +40 from 600
+sound b wave 11* adsr 0a/89
+sound c wave 81 21* adsr 0a/68 hr 2
 chord Dm D3 F3 A3
-arp up @b 1:2 2:2 3:2 .:2
+fig up = @b 1:2 2:2 3:2 .:2
 """
 
 
@@ -53,12 +53,12 @@ def test_notes_rests_holds_and_lengths() -> None:
     assert pitches(t) == [(0, 2, "C4"), (4, 2, "E4"), (6, 6, "G4"), (12, 4, "A4")]
 
 
-def test_arps_count_the_notes_of_a_chord() -> None:
-    assert pitches(make("| . | up Dm | ."), 1) == [(0, 2, "D3"), (2, 2, "F3"), (4, 2, "A3")]
+def test_figures_count_the_notes_that_they_get() -> None:
+    assert pitches(make("| . | up(Dm) | ."), 1) == [(0, 2, "D3"), (2, 2, "F3"), (4, 2, "A3")]
 
 
-def test_an_arp_does_not_change_the_instrument_after_it() -> None:
-    t = make("| . | @a C4:8 | .\n| . | up Dm | .\n| . | C4:8 | .")
+def test_a_figure_does_not_change_the_sound_after_it() -> None:
+    t = make("| . | @a C4:8 | .\n| . | up(Dm) | .\n| . | C4:8 | .")
     assert t.notes[-1].instrument.name == "a"
 
 
@@ -79,11 +79,11 @@ def test_all_mistakes_are_reported_with_their_lines() -> None:
     text = problems("| @a C4:7 | . | .\n| @x C4:8 | . | .\n| H4:8 | . | .\n| C4:8 | .")
     assert [line.split(":")[0] for line in text.splitlines()] == [f"line {n}" for n in range(9, 13)]
     assert "7 long, but a bar is 8" in text
-    assert "unknown instrument `@x`" in text
+    assert "unknown sound `@x`" in text
 
 
 def test_a_mistake_is_reported_once() -> None:
-    bad = "ins z pulse 800-500 start 200 adsr 09 a8\n"
+    bad = "sound z wave 41* width 800..500 +4 adsr 09/a8\n"
     assert len(problems(bad + "A:\n| @z C4:8 | . | .\n| D4:8 | . | .\nB = A 2").splitlines()) == 1
     assert len(problems("| C4:8 | . | .\n| D4:8 | . | .\nA.2 | = | = | =").splitlines()) == 1
 
@@ -92,48 +92,86 @@ def test_a_mistake_is_reported_once() -> None:
     ("line", "message"),
     [
         ("| @a .:4 ~C4:4 | . | .", "no note to go on from"),
-        ("| C4:8 | . | .", "no instrument chosen"),
-        ("ins z pulse", "`adsr` is missing"),
-        ("ins z pulse adsr 09", "`adsr` needs 2"),
-        ("ins z tri adsr 09 a8 vibe 3", "unknown option `vibe`"),
-        ("ins z tri step 4 adsr 09 a8", "`step` needs a sweep"),
-        ("filter z soft 200", "starts with low, band or high"),
+        ("| C4:8 | . | .", "no sound chosen"),
+        ("sound z wave 41*", "`adsr` is missing"),
+        ("sound z adsr 09/a8", "`wave` is missing, such as `wave 41*`"),
+        ("sound z wave 41* adsr 09", "cannot read `09` in `adsr`"),
+        ("sound z wave 41* adsr 09 a8", "write `adsr 09/a8`"),
+        ("sound z wave 41* adsr", "`adsr` needs a value"),
+        ("sound z pulse 800 adsr 09/a8", "`pulse` is written as a number: `wave 41*`"),
+        ("sound z vibe 3", "unknown part `vibe`"),
+        ("sound z wave 11* wave 41* adsr 09/a8", "`wave` is there twice"),
+        ("sound z wave 11*\n  adsr 09/a8\n  adsr 09/a8", "line 11: `adsr` is there twice"),
+        ("sound z wave 11*\n  adsr 09/zz", "line 10: cannot read `09/zz`"),
+        ("sound z wave 11*\n  hr 2", "line 9: `adsr` is missing"),
+        ("sound z wave 11* adsr 09/a8\nhr 2", "indent the line below its `sound NAME`"),
+        ("filter z soft cutoff 200", "starts with low, band or high"),
         ("filter z low res 8", "the cutoff is missing"),
-        ("filter z low 800", "from 0 to 7ff"),
-        ("filter z low 200 res 10", "one digit"),
-        ("filter z low 200 voices 4", "some of 1 2 3"),
-        ("ins z tri adsr 09 a8 filter wah", "needs the name of a filter"),
+        ("filter z low 200", "the list of values is `cutoff 600 ...`"),
+        ("filter z low cutoff 800", "from 0 to 7ff"),
+        ("filter z low res 10 cutoff 200", "one digit"),
+        ("filter z low voices 4 cutoff 200", "some of 1 2 3"),
+        ("filter z low cutoff 200 cutoff 300", "`cutoff` is there twice"),
+        ("filter vib low cutoff 200", "is a keyword"),
+        ("sound z wave 11* adsr 09/a8 filter wah", "needs the name of a filter"),
         ("| @a C4:8 | . | . | wah:8", "filter: cannot read `wah:8`"),
-        ("filter z low 200\n| @a C4:8 | . | . | z:7", "7 long, but a bar is 8"),
+        ("filter z low cutoff 200\n| @a C4:8 | . | . | z:7", "7 long, but a bar is 8"),
         ("| @a C4:8 | . | . | . | .", "found 5"),
-        ("ins z pulse 800 reset adsr 09 a8", "`reset` needs a sweep"),
-        ("ins z pulse 5ff-800 reset 3 adsr 09 a8", "`reset` takes no value"),
-        ("ins z pulse 20 /90 adsr 09 a8", "a ramp needs its ticks"),
-        ("ins z tri adsr 09 a8 wave 11 /41:4", "`wave` has no ramps"),
-        ("ins z tri adsr 09 a8 pitch +0 loop", "needs values after it"),
-        ("ins z tri adsr 09 a8 pitch loop +0 loop +1", "two loops"),
-        ("ins z tri adsr 09 a8 pitch +12 /=1000:4", "both ends of a ramp need `=`"),
-        ("ins z pulse 800:0 adsr 09 a8", "1 to 65535 ticks"),
-        ("ins z tri adsr 09 1a8", "from 0 to ff"),
-        ("ins z tri adsr 09 A8", "hex is written `a8`"),
-        ("ins z pulse 380-c80 step 0x40 adsr 09 a8", "hex is written `40`"),
-        ("ins z tri adsr 09 a8 wave 81*3 11", "use `81:3`"),
-        ("ins z tri adsr 09 a8 pitch +12>+0*4", "use `+12 /+0:4`"),
-        ("ins z pulse 5-8 adsr 09 a8", "limits of three digits"),
-        ("ins z pulse /800:4 adsr 09 a8", "a value to start from"),
-        ("ins z tri 800 adsr 09 a8", "only `pulse` has a width"),
-        ("ins z adsr 09 a8", "starts with tri, saw, pulse, noise, `wave` or `= NAME`"),
-        ("ins z = y adsr 09 a8", "unknown instrument `@y`"),
-        ("ins z = z", "needs another instrument"),
-        ("ins z tri adsr 09 a8 pulse 800", "`tri` and `pulse`: an instrument has one waveform"),
-        ("ins z tri adsr 09 a8 hr 2 0f00", "`hr 2 0f 00`"),
-        ("ins z tri adsr 09 a8 vib 7 =c", "even number of ticks"),
-        ("ins z tri adsr 09 a8 vib 8 =c rise 4", "`rise` needs a depth"),
-        ("ins z tri adsr 09 a8 skip 2", "write `skip row`"),
-        ("hr 2", "before the first `ins`"),
-        ("pitch +1", "`pitch` belongs in an instrument"),
+        ("sound z wave 41* width 800 reset adsr 09/a8", "cannot read `reset`"),
+        ("sound z wave 41* width 5ff..800 +4 reset 3 adsr 09/a8", "cannot read `3` in `width`"),
+        ("sound z wave 41* width 5ff..800 adsr 09/a8", "needs its step"),
+        ("sound z wave 41* width 5ff..800 -4 adsr 09/a8", "only a sweep with `reset` starts down"),
+        ("sound z wave 41* width 380-c80 step 12 adsr 09/a8", "is written `width 380..c80 +12`"),
+        ("sound z wave 41* width 20 /90 adsr 09/a8", "a ramp needs its ticks"),
+        ("sound z wave 11 /41:4 adsr 09/a8", "`wave` has no ramps"),
+        ("sound z wave 11* adsr 09/a8 pitch +0 ()*", "an empty group"),
+        ("sound z wave 11* adsr 09/a8 pitch (+0 +1", "`(` without `)`"),
+        ("sound z wave 11* adsr 09/a8 pitch +0 +1)*", "`)` without `(`"),
+        ("sound z wave 11* adsr 09/a8 pitch (+0 +1)", "a group ends with `)*` or `)x3`"),
+        ("sound z wave 11* adsr 09/a8 pitch (+0)* (+1)*", "two stars"),
+        ("sound z wave 11* adsr 09/a8 pitch (+0* +1)x2", "a star inside of a group"),
+        ("sound z wave 11* adsr 09/a8 pitch +1* +0", "only `wave` and `adsr` have an end"),
+        (
+            "sound z wave 41* 40 41 adsr 09/a8",
+            "`wave` ends with `41`: this last value must be even",
+        ),
+        ("sound z wave 41* adsr 09/a8 width 800 +20*200", "go past 0 or fff"),
+        ("filter f low cutoff 040 -20*8", "go past 0 or 7ff"),
+        ("sound z wave 41* 40*200 20*100 adsr 09/a8", "up to 255 ticks"),
+        ("sound z wave 41* 40*2 adsr 09/a8 hr 3", "write the end in `wave`, or `hr`, not both"),
+        ("sound z wave 11* adsr 09/a8 pitch +12 /=1000:4", "`=` at both ends, or at none"),
+        ("sound z wave 41* width 800*0 adsr 09/a8", "1 to 65535 ticks"),
+        ("sound z wave 41* width +20 800* adsr 09/a8", "starts with a value"),
+        ("sound z wave 41* width /800:4 adsr 09/a8", "starts with a value"),
+        ("sound z wave 11* adsr 09/1a8", "use `2a/c9`"),
+        ("sound z wave 11* adsr 09/A8", "cannot read `09/A8`"),
+        ("sound z wave $41* adsr 09/a8", "hex is written `41`"),
+        ("sound z wave 141* adsr 09/a8", "from 0 to ff"),
+        ("sound z wave 41* width 380..c80 +12 from 0x40 adsr 09/a8", "hex is written `40`"),
+        ("sound z wave 81:3 11* adsr 09/a8", "use `81*3`"),
+        ("sound z wave 41* width 5..8 +1 adsr 09/a8", "limits of three digits"),
+        ("sound z = y adsr 09/a8", "unknown sound `@y`"),
+        ("sound z = z", "needs another sound"),
+        ("sound z wave 11* adsr 09/a8 hr 2 0f 00", "`hr` takes one value"),
+        ("sound z wave 11* adsr 09/a8 vib 7 =c", "even number of ticks"),
+        ("sound z wave 11* adsr 09/a8 vib 8 =c rise 4", "`rise` needs a depth"),
+        ("sound z wave 11* adsr 09/a8 vib 8", "needs its ticks and its depth"),
+        ("sound z wave 11* adsr 09/a8 skip 2", "write `skip row`"),
+        ("default hr 2", "before the first `sound`"),
+        ("default pitch +1", "`pitch` belongs in a sound"),
         ("tuning 35", "such as `tuning +35`"),
         ("| @a C4:4 .4 | . | .", "write `.:4` instead of `.4`"),
+        ("| @a C4:4 //D4:4 | . | .", "write `/D4:4`: it reaches the note after 4 rows"),
+        ("| @a [C4 E4]:8 | . | .", "needs a sound with `arp 2`"),
+        ("| @a []:8 | . | .", "no notes in the brackets"),
+        ("| . | up(Em) | .", "chords: Dm"),
+        ("| . | up(D3 F3) | .", "`up` uses note 3, but gets 2"),
+        ("| . | down(Dm) | .", "no figure `down`; figures: up"),
+        ("| . | up:8 | .", "`up` needs its notes"),
+        ("fig two = up(Dm)", "a figure cannot use another one"),
+        ("fig two = @x 1:4", "unknown sound `@x`"),
+        ("fig two = 1:4 2", "`2` has no length"),
+        ("fig two = 1:8\n| two(C4) | . | .", "no sound chosen yet for `two`"),
         ("B = Q", "no section Q"),
         ("", "no music"),
     ],
@@ -146,61 +184,140 @@ def test_a_rest_goes_on() -> None:
     assert pitches(make("| > | . | .\n| @a C4:4 .:2 >:2 | . | .")) == [(8, 4, "C4")]
 
 
-def test_options_for_all_instruments_and_from_another_one() -> None:
+def test_parts_for_all_sounds_and_from_another_one() -> None:
     t = music.parse("""tempo 5
 bar 8
-hr 2 0f 00
-skip row
-glide 2 now
-vib 8 .1 rise 5
-filter f low 400
-ins a pulse 380-c80 step 40 start 800 adsr 2a c9 filter f
-ins b = a adsr 0a 89 gateoff 12
-ins c = b hr 3 glide 0 vib 0 gateoff 0 skip none filter none
-ins d = c tri
-ins e wave 81 11 adsr 09 09
-ins f = e saw
-ins g = b vib 8 =c
+default hr 2 skip row glide 2 now vib 8 .1 rise 5
+filter f low cutoff 400
+sound a wave 41* adsr 2a/c9 width 380..c80 +40 from 800 filter f
+sound b = a adsr 0a/89 wave 41*12 40*
+sound c = b hr 3 glide 0 vib 0 wave 41* skip none filter none width 800
+sound d = a wave 41* 40*4
+sound e = d hr 1
+sound f = a adsr 0a/89* 0f/00*2
+sound g = b vib 8 =c
 | @a C4:8 | . | .""").instruments
     a, b, c, d, e, f, g = t.values()
-    assert (a.hard_restart, a.restart_ad, a.skip_row, a.glide, a.glide_now) == (
-        2,
-        15,
-        True,
-        2,
-        True,
+    assert (a.end, a.skip_row, a.glide, a.glide_now) == (2, True, 2, True)
+    assert (a.control_end, a.envelope_end) == ((0x40, 0x40), (0, 0))
+    assert a.vibrato == (8, 0.1, 20, 5) and a.width == b.width == d.width == g.width
+    assert (b.envelope.values, b.control.values[11:], b.filter) == (
+        [0x0A89],
+        [0x41, 0x40],
+        a.filter,
     )
-    assert a.vibrato == (8, 0.1, 20, 5) and a.width == b.width == c.width == g.width
-    assert (b.ad, b.control.values[11:], b.filter) == (0x0A, [0x41, 0x40], a.filter)
-    assert (c.hard_restart, c.restart_ad, c.skip_row, c.glide) == (3, 0, False, 0)
-    assert (c.vibrato, c.filter, c.control.values) == (None, None, [0x41])
-    assert isinstance(d.width, instrument.Table)
-    assert (d.control.values, d.width.values) == ([0x11], [0x800])
-    assert (e.control.values, f.control.values) == ([0x81, 0x11], [0x21])
+    assert (c.end, c.skip_row, c.glide, c.vibrato, c.filter) == (3, False, 0, None, None)
+    assert (c.control.values, c.width) == ([0x41], instrument.Table((instrument.Row(0x800),)))
+    # a written end takes the place of `hr`, and the other way round
+    assert (d.control_end, d.envelope_end) == ((0x40,) * 4, ())
+    assert (e.control_end, e.envelope_end) == ((0x40,), (0,))
+    assert (f.control_end, f.envelope_end) == ((), (0x0F00, 0x0F00))
     assert (g.vibrato, g.vibrato_step) == ((8, 0.0, 20, 0), 12)
 
 
-def test_gateoff_works_with_a_wave_table() -> None:
-    t = make("ins z wave 81:2 13 adsr 0a 89 gateoff 6\n| @z C4:8 | . | .")
-    assert t.instruments["z"].control.values == [0x81] * 2 + [0x13] * 4 + [0x12]
+def test_the_parts_of_a_sound_on_lines_below_it() -> None:
+    line = make("sound z = b wave 81 41* width 800 hr 2\n| @z C4:8 | . | .")
+    below = """sound z = b
+  wave 81 41*  # a click
+
+# not a part
+  width 800
+\thr 2
+  | @z C4:8 | . | ."""
+    assert make(below).instruments == line.instruments
 
 
 @pytest.mark.parametrize(
     ("words", "values"),
     [
         ("5 /9:4", [5, 6, 7, 8, 9, 9]),
-        ("5:3 /9:4 9:2 1", [5, 5, 5, 6, 7, 8, 9, 9, 9, 1, 1]),
-        ("5 loop /9:4 /5:4", [5, 6, 7, 8, 9, 8, 7, 6, 5, 6, 7]),
-        ("5 /7:2 loop /9:2 7:2", [5, 6, 7, 8, 9, 7, 7, 8, 9, 7, 7, 8]),
-        ("5 loop /9:4 1", [5, 6, 7, 8, 9, 1, 3, 5, 7, 9, 1, 3]),
-        ("3 loop 5 /9:4", [3, 5, 6, 7, 8, 9, 5, 6]),
+        ("5*3 /9:4 9*2 1*", [5, 5, 5, 6, 7, 8, 9, 9, 9, 1, 1]),
+        ("5 (/9:4 /5:4)*", [5, 6, 7, 8, 9, 8, 7, 6, 5, 6, 7]),
+        ("5 (+1*4 -1*4)*", [5, 6, 7, 8, 9, 8, 7, 6, 5, 6, 7]),
+        ("5 /7:2 (/9:2 7*2)*", [5, 6, 7, 8, 9, 7, 7, 8, 9, 7, 7, 8]),
+        ("5 (/9:4 1)*", [5, 6, 7, 8, 9, 1, 3, 5, 7, 9, 1, 3]),
+        ("5 (+2 +1 1)*", [5, 7, 8, 1, 3, 4, 1, 3]),
+        ("3 (5 /9:4)*", [3, 5, 6, 7, 8, 9, 5, 6]),
+        ("3 +2*", [3, 5, 7, 9, 11, 13]),
+        ("3 (+2 +0)*", [3, 5, 5, 7, 7, 9, 9, 11]),
+        ("(1 2*2)x2 3", [1, 2, 2, 1, 2, 2, 3, 3]),
+        ("(1 (2 3)x2)*", [1, 2, 3, 2, 3, 1, 2, 3]),
+        ("1 +1x", None),
     ],
 )
-def test_tables(words: str, values: list[int]) -> None:
-    made = score._table("pulse", words.split(), 0xFFF)
-    assert [made[j] for j in range(len(values))] == pytest.approx(values, abs=1)
-    steady = [j for j, v in enumerate(values) if words.startswith("5:3") and v in (5, 9, 1)]
-    assert all(made[j] == values[j] for j in steady)
+def test_lists(words: str, values: list[int] | None) -> None:
+    if values is None:
+        with pytest.raises(ValueError, match="cannot read"):
+            score._list("width", words)
+        return
+    table = score._list("width", words).table
+    assert [table[j] for j in range(len(values))] == values
+    assert table[300] == [*table.values, *(table[j] for j in range(len(table.values), 301))][300]
+
+
+def test_the_end_of_a_note_and_a_short_note() -> None:
+    """A note that is too short has all of the end, and the first ticks of the start."""
+    lines = "sound z\n  wave 09 81 41* 40 20*2\n  adsr 1a/89 2b/c9* 0f/00*2\n"
+    table = make(lines + "| @z C4:2 C4:1 C4:5 | . | .").registers(ring=0)[:, 4:7].tolist()
+    start, end = [[9, 0x1A, 0x89], [0x81, 0x2B, 0xC9]], [[0x40, 0x2B, 0xC9], *[[0x20, 15, 0]] * 2]
+    assert table[:10] == start + [[0x41, 0x2B, 0xC9]] * 5 + end
+    assert table[10:15] == start + end
+
+
+def test_a_ramp_has_whole_steps_and_arrives() -> None:
+    for a, b, ticks in ((0x600, 0x180, 20), (0x35, 0x36, 72), (900, 5, 444), (7, 7, 9)):
+        rows = instrument.ramp(a, b, ticks)
+        line = np.array(instrument.Table((instrument.Row(a), *rows)).values)
+        assert (len(line), line[-1]) == (ticks + 1, b)
+        assert np.abs(line - np.linspace(a, b, ticks + 1)).max() <= instrument.RAMP / 4 + 1
+
+
+# Chords and figures -----------------------------------------------------------------------------
+
+
+def tones(body: str, count: int, voice: int = 0) -> list[int]:
+    """Semitones from C4 in the first ticks."""
+    line = semitones(make("sound z wave 41* adsr 0a/89 arp 2\n" + body), voice)[:count]
+    return [round(float(x) - 60) for x in line]
+
+
+def test_a_chord_is_a_note() -> None:
+    assert tones("| @z [C4 Eb4 G4]:8 | . | .", 8) == [0, 0, 3, 3, 7, 7, 0, 0]
+    assert tones("| @z [Dm]:8 | . | .", 6) == [-10, -10, -7, -7, -3, -3]
+    assert tones("| @z C4:8 | . | .", 6) == [0] * 6  # also a plain note
+    assert tones("sound y = z arp 1 2 3\n| @y [C4 E4 G4]:8 | . | .", 8) == [0, 4, 4, 7, 7, 7, 0, 4]
+    # `+0` in `pitch` is the tone that is due
+    line = tones("sound y = z pitch +12*3 +0*\n| @y [C4 E4]:8 | . | .", 8)
+    assert line == [12, 12, 12, 4, 0, 0, 4, 4]
+
+
+def test_a_tied_chord_has_no_attack_and_starts_again() -> None:
+    body = "| @z [C4 E4]:1 ~[C4 F4]:1 ~D4:6 | . | ."
+    assert tones(body, 14) == [0, 0, 4, 4, 0, 0, 0, 5, 5, 0, 2, 2, 2, 2]
+    t = make("sound z wave 41* adsr 0a/89 arp 2\n" + body)
+    assert (t.registers(ring=0)[:37, 4] == 0x41).all()
+    assert "cannot slide" in problems("sound z = a arp 2\n| @z [C4 E4]:4 /C4:4 | . | .")
+    assert "cannot slide" in problems("sound z = a arp 2\n| @z C4:4 /[C4 E4]:4 | . | .")
+    assert "has no `arp`" in problems("sound z = a arp 2\n| @a C4:4 @z ~[C4 E4]:4 | . | .")
+    wrong = "sound z = a arp 1 2\n| @z [C4 E4 G4]:8 | . | ."
+    assert "has 3 tones, but the `arp` of `z` has 2" in problems(wrong)
+
+
+def test_a_figure_changes_its_sound_and_takes_notes() -> None:
+    beat = "fig beat = :2 @a 1 @b 1 @c 2:1 C6:1 @b ~2\n"
+    t = make(beat + "| @b C4:8 | beat(F2 C3) | beat(Dm)\n| D4:8 | . | .")
+    mine = [(n.instrument.name, registers.note_name(n.pitch)) for n in t.notes if n.voice == 1]
+    assert mine == [("a", "F2"), ("b", "F2"), ("c", "C3"), ("c", "C6")]
+    assert pitches(t, 2)[0] == (0, 2, "D3")
+    assert "a figure has its own" in problems(beat + "| @b beat(F2 C3):8 | . | .")
+    # a chord of its notes on one voice
+    chord = "sound arp wave 41* adsr 09/86 arp 2\nchord F A3 C4 F4\n"
+    stab = make(chord + "fig stab = @arp [1 2 3]:4 .:2 [3 1]:2\n| stab(F) | . | .")
+    written = make(chord + "| @arp [F]:4 .:2 [F4 A3]:2 | . | .")
+    assert (stab.registers() == written.registers()).all()
+    # without a sound of its own, that of the voice
+    plain = make("fig two = :4 1 2\n| @c two(C4 G4) | . | .")
+    assert {n.instrument.name for n in plain.notes} == {"c"}
 
 
 def test_the_example_in_the_guide_is_valid() -> None:
@@ -209,22 +326,23 @@ def test_the_example_in_the_guide_is_valid() -> None:
     assert list(music.parse(tune).sections) == ["Intro", "A", "B", "End"]
     rows = re.findall(r"^\| (.+?) \| .*\|$", rest.split("## Bars")[1].split("## Sections")[0], re.M)
     bars = [x.strip("`") for x in rows if x.startswith("`")]
-    head = "tempo 6\nbar 16\nins bass saw adsr 09 96\nins kick = bass\n| @bass C4:16 | . | .\n"
+    head = "tempo 6\nbar 16\nsound bass wave 21* adsr 09/96 arp 2\nsound kick = bass\n"
+    head += "| @bass C4:16 | . | .\n"
     for bar in bars:
         music.parse(f"{head}| {bar} | . | .\n")
-    recipes = rest.split("## Instruments")[1].split("\n## ")[0].splitlines()
-    found = [(re.findall(r"`(\w+ \w+ .+?)`", x), re.search(r"`ins (\w+)", x)) for x in recipes]
+    recipes = rest.split("## Sounds")[1].split("\n## ")[0].splitlines()
+    found = [(re.findall(r"`(\w+ \w+ .+?)`", x), re.search(r"`sound (\w+)", x)) for x in recipes]
     made = [
         music.parse("\n".join(["tempo 6", "bar 16", *lines, f"| @{name[1]} C4:16 | . | .", ""]))
         for lines, name in found
         if name
     ]
-    assert len(bars) == 11 and len(made) == 11
+    assert len(bars) == 12 and len(made) == 11
 
 
-def test_the_options_of_an_instrument_come_in_any_order() -> None:
-    usual = make("ins z pulse 800 wave 81 41 adsr 09 a8 vib 8 .1\n| @z C4:8 | . | .")
-    other = make("ins z wave 81 41 vib 8 .1 adsr 09 a8 pulse 800\n| @z C4:8 | . | .")
+def test_the_parts_of_a_sound_come_in_any_order() -> None:
+    usual = make("sound z width 800 wave 81 41* adsr 09/a8 vib 8 0.1\n| @z C4:8 | . | .")
+    other = make("sound z wave 81 41 vib 8 .1 adsr 09/a8 width 800\n| @z C4:8 | . | .")
     assert (usual.registers() == other.registers()).all()
 
 
@@ -244,7 +362,7 @@ def widths(table: Any, voice: int = 0) -> list[int]:
 
 
 def test_a_loop_repeats_until_the_note_ends() -> None:
-    t = make("ins z tri adsr 0a 89 pitch +12 loop +0 +4 +7\n| @z C4:8 | . | .")
+    t = make("sound z wave 11* adsr 0a/89 pitch +12 (+0 +4 +7)*\n| @z C4:8 | . | .")
     table = t.registers(ring=0)
     played = (table[:37, 0] | table[:37, 1] << 8).tolist()
     chord = [registers.frequency(60 + n) for n in (0, 4, 7)]
@@ -252,7 +370,7 @@ def test_a_loop_repeats_until_the_note_ends() -> None:
 
 
 def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
-    line = "ins z pulse 200 loop /a00:100 /200:100 adsr 0a 89\n"
+    line = "sound z wave 41* width 200 (/a00:100 /200:100)* adsr 0a/89\n"
     t = make(line + "| @z C4:8 | . | .\n" + "| > | . | .\n" * 14)
     width = widths(t.registers(ring=0))[:590]
     assert (min(width), width[0], width[200]) == (512, 512, 512) and max(width) in (2559, 2560)
@@ -260,51 +378,42 @@ def test_ramps_have_no_step_at_the_turns_of_a_loop() -> None:
     assert width[200:400] == width[:200]
 
 
-def test_ramps_that_follow_each_other_take_one_row_each() -> None:
-    head = "ins z tri adsr 09 a8\nfilter f low 000 /7ff:900 /400:7 /420:50\n"
-    t = make(head + "| @z C4:8 | . | . | f:8")
-    cutoff = t.plays[0].filter.cutoff
-    assert [row[0] for row in cutoff.rows] == [0, None, None, 0x420]
-    line = np.array(cutoff.values)
-    assert line.min() >= 0 and line.max() <= 0x7FF
-    for at, value in ((900, 0x7FF), (907, 0x400), (957, 0x420)):
-        assert abs(line[at] - value) <= 900 * 2 / 256
-
-
 def test_a_sweep_between_exact_widths() -> None:
-    t = make("ins z pulse 380-c80 step 12 start 800 adsr 09 a8\n| @z C4:64 | . | .", bar=64)
+    t = make("sound z wave 41* width 380..c80 +12 from 800 adsr 09/a8\n| @z C4:64 | . | .", bar=64)
     width = widths(t.registers(ring=0))[:300]
     assert (min(width), max(width)) == (0x380, 0xC80)
     assert width[64] == 0xC80 and width[192] == 0x380 and width[256] == 0x800
     for wrong in (
-        "pulse 010-c80 step 40",
-        "pulse 380-ff0 step 20",
-        "pulse 380-c80 step 40 start 03e",
+        "width 010..c80 +40",
+        "width 380..ff0 +20",
+        "width 380..c80 +40 from 03e",
     ):
-        assert "step" in problems(f"ins z {wrong} adsr 09 a8\n| @z C4:8 | . | .")
+        assert "step" in problems(f"sound z wave 41* {wrong} adsr 09/a8\n| @z C4:8 | . | .")
 
 
 def test_the_end_of_a_ramp_stays() -> None:
-    table = make("ins z pulse 20 /90:12 adsr 0a 89\n| @z C4:8 | . | .").registers(ring=0)
+    table = make("sound z wave 41* width 20 /90:12 adsr 0a/89\n| @z C4:8 | . | .").registers(ring=0)
     width = widths(table)
     assert width[0] == 0x20 and width[11] < 0x90 and set(width[12:37]) == {0x90}
     assert width == sorted(width)
 
 
 def test_reset_starts_a_sweep_again_but_not_on_a_tied_note() -> None:
-    line = "ins z pulse 5ff-800 step 4 start 600 reset adsr 0a 89\n"
+    line = "sound z wave 41* width 5ff..800 +4 from 600 reset adsr 0a/89\n"
     width = widths(make(line + "| @z C4:2 ~D4:2 E4:4 | . | .").registers(ring=0))
     assert width[:20] == list(range(0x600, 0x650, 4))
     assert width[20:25] == [0x600, 0x604, 0x608, 0x60C, 0x610]
     chord = make(line + "| @z C4:8 | .:2 @z E4:6 | .").registers(ring=0)  # a sweep for each voice
     assert widths(chord)[10] == 0x628 and widths(chord, 1)[10] == 0x600
+    down = make("sound z wave 41* width 5f0..800 -8 reset adsr 0a/89\n| @z C4:8 | . | .")
+    assert widths(down.registers(ring=0))[:3] == [0x800, 0x7F8, 0x7F0]
 
 
 FILTERS = """
-filter wah low 480 380 280 200 res 8
-filter pad band+high 100 /140:4 res f voices 1 2
-ins f saw adsr 0a a8 filter wah
-ins g tri adsr 0a a8 filter pad
+filter wah low res 8 cutoff 480 380 280 200*
+filter pad band+high res f voices 1 2 cutoff 100 /140:4
+sound f wave 21* adsr 0a/a8 filter wah
+sound g wave 11* adsr 0a/a8 filter pad
 """
 
 
@@ -371,54 +480,72 @@ def semitones(t: music.Tune, voice: int = 0) -> Any:
 
 
 def test_a_slide_is_even_and_arrives_in_its_last_tick() -> None:
-    line = semitones(make("| @b C4:8 | . | .\n| //G4:8 | . | ."))
+    line = semitones(make("| @b C4:8 | . | .\n| /G4:8 | . | ."))
     assert np.abs(line[:40] - 60).max() < 0.05
     steps = np.diff(line[39:80])
     assert np.abs(steps - 7 / 40).max() < 0.03
     assert abs(line[79] - 67) < 0.02 and line[78] < 66.9
-    down = semitones(make("| @b C4:2 //G3:2 >:2 //C4:2 | . | ."))
+    down = semitones(make("| @b C4:2 /G3:2 >:2 /C4:2 | . | ."))
     assert abs(down[19] - 55) < 0.02 and np.ptp(down[19:30]) < 0.001
     assert abs(down[39] - 60) < 0.02
 
 
 def test_a_slide_starts_from_the_note_before() -> None:
-    t = make("| @b C4:2 ~E4:2 //G4:4 | . | .")
+    t = make("| @b C4:2 ~E4:2 /G4:4 | . | .")
     assert (t.registers(ring=0)[:37, 4] == 0x11).all()  # no attack
     line = semitones(t)
     assert abs(line[19] - 64) < 0.02 and abs(line[20] - 64 - 3 / 20) < 0.03
-    assert "no note to go on from" in problems("| @b .:8 | . | .\n| //G4:8 | . | .")
-    assert "no note to go on from" in problems("| @b C4:4 .:2 //G4:2 | . | .")
-    for word in ("~/G4", "/~G4", "///G4"):
+    assert "no note to go on from" in problems("| @b .:8 | . | .\n| /G4:8 | . | .")
+    assert "no note to go on from" in problems("| @b C4:4 .:2 /G4:2 | . | .")
+    for word in ("~/G4", "/~G4"):
         assert "cannot read the note" in problems(f"| @b C4:4 {word}:4 | . | .")
-
-
-def test_a_quick_bend_takes_the_same_time_in_every_note() -> None:
-    line = semitones(make("| @b C4:2 /G4:6 | . | .\n| /C4:1 >:7 | . | ."))
-    assert np.abs(line[10:15] - [61.75, 63.5, 65.25, 67, 67]).max() < 0.03
-    assert np.abs(line[40:45] - [65.25, 63.5, 61.75, 60, 60]).max() < 0.03
-    assert np.ptp(line[13:40]) < 0.001 and np.ptp(line[43:]) < 0.001
-    double = semitones(make("tick 9828\n| @b C4:2 /G4:6 | . | ."))  # the same time, more ticks
-    assert double[16] < 66.5 and abs(double[17] - 67) < 0.02
-    short = semitones(make("tempo 2\n| @b C4:2 /G4:1 /C4:5 | . | ."))  # a note of two ticks
-    assert np.abs(short[4:10] - [63.5, 67, 65.25, 63.5, 61.75, 60]).max() < 0.03
 
 
 def test_the_tempo_changes_at_a_bar() -> None:
     t = make("| @b C4:8 | . | .\ntempo 4\n| D4:4 E4:4 | . | .\ntempo 2.5\n| C4:8 | . | .")
     assert [t.at(row) for row in (0, 8, 12, 16, 24)] == [0, 40, 56, 72, 92]
     assert t.seconds == pytest.approx(92 * t.tick / sound.PAL)
-    assert [bar.tempo for bar in t.bars] == [5, 4, 2.5]
-    assert "tempo 5 4 2.5" in repr(t)
+    assert [bar.tempo for bar in t.bars] == [(5,), (4,), (2.5,)]
+    assert "tempo 5, 4, 2.5;" in repr(t)
     gates = t.registers(ring=0)[:, 4] & 1
     assert [i for i in range(1, 92) if gates[i] > gates[i - 1]] == [40, 56, 72]
     volumes = make("v9 | @b C4:8 | . | .\ntempo 4\nv5 | D4:8 | . | .").registers(ring=0)[:, 24]
     assert set(volumes[:40]) == {9} and set(volumes[40:72]) == {5}
 
 
+def test_rows_that_take_turns() -> None:
+    t = make(
+        "tempo 8 6\n| @b C4:1 D4:1 E4:6 | . | .\n"
+        "tempo 4 3 3 2\n| D4:8 | . | .\ntempo 5\n| > | . | ."
+    )
+    assert [t.at(row) for row in range(9)] == [0, 8, 14, 22, 28, 36, 42, 50, 56]
+    assert [t.at(row) for row in range(8, 18)] == [56, 60, 63, 66, 68, 72, 75, 78, 80, 85]
+    assert "tempo 8 6, 4 3 3 2, 5;" in repr(t)
+    gates = t.registers(ring=0)[:, 4] & 1
+    assert [i for i in range(1, 120) if gates[i] > gates[i - 1]] == [8, 14, 56]
+
+
+def test_uneven_rows_do_not_drift() -> None:
+    t = make("tempo 4.3 3.3 2.1 1.2\n" + "| @b C4:8 | . | .\n" * 200)
+    assert t.at(1600) == round(400 * 10.9)
+    t = make("tempo 1.3 1 1 1\n| @b C4:8 | . | .")
+    assert len(t.row_ticks) == 8  # no two rows start in one tick
+
+
+def test_mistakes_in_rows_that_take_turns() -> None:
+    bar = "| @b C4:{0} | . | .\n"
+    assert "one number, or 2 or 4" in problems("tempo 8 6 7\n" + bar.format(8))
+    assert "not `x`" in problems("tempo 8 x\n" + bar.format(8))
+    assert "too small" in problems("tempo 8 0.5\n" + bar.format(8))
+    for text in ("tempo 8 6\n| . | . | .", "| . | . | .\ntempo 8 6\n| . | . | ."):
+        with pytest.raises(music.TuneError, match="multiple of 2, not 7"):
+            music.parse("bar 7\n" + text)
+
+
 def test_a_copy_keeps_its_tempo_changes() -> None:
     bars = "| @b C4:8 | . | .\ntempo 4\n| D4:8 | . | ."
     t = make(f"A:\n{bars}\nB = A\ntempo 6\nC = A")
-    assert [bar.tempo for bar in t.bars] == [5, 4, 4, 4, 6, 4]
+    assert [bar.tempo for bar in t.bars] == [(n,) for n in (5, 4, 4, 4, 6, 4)]
 
 
 def test_mistakes_in_tempo_changes() -> None:
@@ -430,7 +557,7 @@ def test_mistakes_in_tempo_changes() -> None:
 
 
 def test_a_slide_and_a_held_note_over_a_tempo_change() -> None:
-    t = make("| @b C4:4 //G4:4 | @b C3:8 | .\ntempo 3\n| //C4:8 | >:8 | .")
+    t = make("| @b C4:4 /G4:4 | @b C3:8 | .\ntempo 3\n| /C4:8 | >:8 | .")
     line = semitones(t)
     assert abs(line[39] - 67) < 0.02 and abs(line[63] - 60) < 0.02
     assert (t.registers(ring=0)[:60, 11] == 0x11).all()
@@ -454,15 +581,15 @@ def test_pulse_sweep_turns_and_goes_on_in_the_next_note() -> None:
 
 
 def test_a_vibrato_of_constant_steps_starts_with_each_note() -> None:
-    t = make("ins z tri adsr 0a 89 vib 8 =c after 3\n| @z C4:4 C4:4 | . | .")
+    t = make("sound z wave 11* adsr 0a/89 vib 8 =c after 3\n| @z C4:4 C4:4 | . | .")
     line = (t.registers(ring=0)[:, :2] @ [1, 256] - registers.frequency(60)).tolist()
     swing = [0, 0, 0, 0, 12, 24, 12, 0, -12, -24, -12, 0, 12, 24]
     assert line[:14] == line[20:34] == swing
 
 
 def test_skip_row_and_restart_and_tuning() -> None:
-    head = "tuning +35\nhr 2 0f 01\nskip row\n"
-    ins = "ins z pulse 5ff-800 step 1 start 600 adsr 0a 89 vib 4 =1 after 0\n"
+    head = "tuning +35\ndefault skip row\n"
+    ins = "sound z wave 41* 40*2 width 5ff..800 +1 from 600 adsr 0a/89* 0f/01*2 vib 4 =1 after 0\n"
     t = music.parse(f"tempo 5\nbar 8\n{head}{ins}| @z C4:4 C4:4 | . | .")
     table = t.registers(ring=0)
     assert widths(table)[:12] == [0x600 + n for n in (0, 1, 2, 3, 4, 4, 5, 6, 7, 8, 8, 9)]
@@ -485,8 +612,8 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
     [
         (EXAMPLES / "northern-water.tune", "9e73f1aba38e"),
         (EXAMPLES / "slow-waltz.tune", "598dc8145e61"),
-        (EXAMPLES / "clockwork.tune", "76cb01d98890"),
-        (Path(__file__).parent / "clockwork-4x.tune", "bc4980728b98"),
+        (EXAMPLES / "clockwork.tune", "313886acfc86"),
+        (Path(__file__).parent / "clockwork-4x.tune", "9338bbd3113a"),
     ],
 )
 def test_examples_keep_their_registers(path: Path, digest: str) -> None:
@@ -494,21 +621,24 @@ def test_examples_keep_their_registers(path: Path, digest: str) -> None:
     same. Clockwork SID was compared by ear with its first engine, at one and at four ticks per
     frame, and the version with four also with a recording of that engine's registers.
 
-    Since then only the vibrato changed on purpose: a triangle that starts with each note."""
+    Since then these changed on purpose: the vibrato is a triangle that starts with each note, and
+    in Clockwork SID a slide of the cutoff goes in whole steps (at most 17 of 2047 off) and a width
+    sweep that starts again with each note always starts upwards."""
     table = music.load(path).registers()
     assert hashlib.sha1(table.astype("u1").tobytes()).hexdigest()[:12] == digest
 
 
 def test_a_filter_changes_its_type() -> None:
     def types(cutoffs: str) -> list[int]:
-        lines = f"filter k {cutoffs} res f mute3\nins z saw adsr 09 a8 filter k\n"
+        kind, rest = cutoffs.split(" ", 1)
+        lines = f"filter k {kind} res f mute3 cutoff {rest}\nsound z wave 21* adsr 09/a8 filter k\n"
         t = make(lines + "| @z C4:8 | . | .")
         return (t.registers()[:12, 24] >> 4).tolist()
 
     assert types("low 100") == [9] * 12
-    assert types("high 300:2 low+band 080 /040:3 band 200")[:8] == [12, 12, 11, 11, 11, 11, 10, 10]
-    # a type holds until the next one in the text, also after `loop`
-    assert types("low 100 loop 200 high 300:2") == [9, 9, 12, 12] + [9, 12, 12] * 2 + [9, 12]
+    assert types("high 300*2 low+band 080 /040:3 band 200*")[:8] == [12, 12, 11, 11, 11, 11, 10, 10]
+    # a type holds until the next one in the text, also in a loop
+    assert types("low 100 (200 high 300*2)*") == [9, 9, 12, 12] + [9, 12, 12] * 2 + [9, 12]
     with pytest.raises(music.TuneError, match="needs a cutoff after it"):
         types("low 100 band")
 
@@ -517,8 +647,8 @@ def test_a_filter_changes_its_type() -> None:
 
 
 FAULTY = """
-ins click tri adsr 09 a8 wave 81 11
-ins slow tri adsr c9 a8
+sound click wave 81 11* adsr 09/a8
+sound slow wave 11* adsr c9/a8
 | @click A3:8 | @b C4:8 | @slow C3:8
 | A3:8 | C4:8 | C3:8
 | A3:8 | C4:8 | C3:1 C3:7
@@ -545,7 +675,7 @@ def test_check_of_some_bars_and_what_a_change_did(monkeypatch: pytest.MonkeyPatc
     jobs = []
     popen = check.subprocess.Popen
     monkeypatch.setattr(check.subprocess, "Popen", lambda *a, **k: jobs.append(a) or popen(*a, **k))
-    after = check.check(t.edit("adsr 09 a8 wave 81 11", "adsr 39 a8"), 2, 3)
+    after = check.check(t.edit("wave 81 11* adsr 09/a8", "wave 11* adsr 39/a8"), 2, 3)
     assert len(jobs) == 2  # the mix and voice 1; the other voices are in memory
     changes = after.diff(before)
     assert re.search(r"click click \(voice 1\): \d+ dB on 2 notes -> \d+ dB", changes)
@@ -561,20 +691,45 @@ def test_everything_prints_short() -> None:
 
 
 def test_show_and_edit() -> None:
-    t = make("A:\nv9 | @a C4:8 | up Dm | .\nB = A\nB.1 | D4:8 | = | =\nC:\n| E4:8 | . | .")
+    t = make("A:\nv9 | @a C4:8 | up(Dm) | .\nB = A\nB.1 | D4:8 | = | =\nC:\n| E4:8 | . | .")
     assert (
-        t.show("a", "C") == "ins a pulse 5ff-800 step 40 start 600 adsr 09 a8\nC:\n| E4:8 | . | ."
+        t.show("a", "C")
+        == "sound a wave 41* adsr 09/a8 width 5ff..800 +40 from 600\nC:\n| E4:8 | . | ."
     )
     assert t.show("B") == "B.1 | D4:8 | = | ="
     assert t.show("Dm", "up").startswith("chord Dm")
     again = t.edit("| E4:8", "| G4:8")
-    both = t.edit("start 600", "start 0ff", "step 40", "step 20")  # each alone is a mistake
+    both = t.edit("from 600", "from 0ff", "+40", "+20")  # each alone is a mistake
     assert both.instruments["a"].width == instrument.Sweep(0x5FF, 0x800, 0x20, 1, 0xFF)
     assert (t.notes[-1].pitch, again.notes[-1].pitch) == (64, 67)
     with pytest.raises(ValueError, match="not once"):
         t.edit(":8", "")
     with pytest.raises(ValueError, match="nothing is called"):
         t.show("Z")
+
+
+def test_show_has_the_whole_sound_and_the_steps_of_a_ramp() -> None:
+    text = """sound y
+  wave 41*
+  # a comment
+  width 600 /180:20  # falls
+filter f low cutoff 600 /180:20 low+high 190 /190:4
+sound z = y adsr 09/a8
+| . | . | ."""
+    with pytest.raises(music.TuneError):
+        make(text)  # `adsr` is missing
+    t = make(text.replace("41*", "41* adsr 0a/a8"))
+    assert t.show("z").splitlines() == [
+        "sound y",
+        "  wave 41* adsr 0a/a8",
+        "  # a comment",
+        "  width 600 -3a*12 -39*8  # falls",
+        "sound z = y adsr 09/a8",
+    ]
+    assert t.show("f") == "filter f low cutoff 600 -3a*12 -39*8 low+high 190 +0*4"
+    steps = t.show("f").replace("filter f", "filter g")
+    again = make(f"{t.show('f')}\n{steps}\n| . | . | . | f:4 g:4").registers(ring=0)
+    assert (again[:20, 21:23] == again[20:40, 21:23]).all()
 
 
 def test_save_by_the_end_of_the_name(tmp_path: Path) -> None:
@@ -601,7 +756,9 @@ def test_text_prints_without_quotes_in_a_session() -> None:
 
 def test_a_check_names_a_voice_that_is_hard_to_hear() -> None:
     pytest.importorskip("pyresidfp")
-    lines = "filter thin high 7ff\nins lead saw adsr 00 f0\nins low tri adsr 00 f0"
+    lines = (
+        "filter thin high cutoff 7ff\nsound lead wave 21* adsr 00/f0\nsound low wave 11* adsr 00/f0"
+    )
     bars = "| @lead C4:8 | . | @low C2:8\n| D4:8 | . | D2:8\n| E4:8 | . | E2:8\n"
     clear = check.check(make(f"{lines}\n{bars}"))
     buried = check.check(make(f"{lines} filter thin\n{bars}"))
@@ -619,7 +776,7 @@ def test_a_check_names_a_voice_that_is_hard_to_hear() -> None:
 
 
 # the envelope is silent, but its counter is above the period of the next attack
-LATE = "ins lead saw adsr 00 f7 gateoff 4 hr 0\n" + "| @lead C7:8 C7:8 | . | .\n" * 3
+LATE = "sound lead wave 21*4 20* adsr 00/f7 hr 0\n" + "| @lead C7:8 C7:8 | . | .\n" * 3
 
 
 def test_check_finds_late_notes() -> None:
@@ -642,7 +799,7 @@ def test_check_finds_late_notes() -> None:
 
 def test_low_notes_are_not_late() -> None:
     """The first edge of a narrow pulse can come 20 ms after the start of a low note."""
-    head = "tempo 6\nins bass pulse 180-580 step 14 adsr 09 98\n"
+    head = "tempo 6\nsound bass wave 41* width 180..580 +14 adsr 09/98\n"
     bars = "| . | . | @bass :1 E1 E2 F1 G1 A1 B1 E1 E2 F#1 G1 A1 B1 E1 E2 F1 G1\n"
     for hr in (2, 3, 4):
         t = make(head.replace("98", f"98 hr {hr}") + bars * 4, bar=16)
@@ -651,9 +808,10 @@ def test_low_notes_are_not_late() -> None:
 
 CLASHES = {  # the bars, and what clashes
     "tied notes": ("| @c C4:4 ~E4:4 | @c G3:4 F3:4 | .", {(1, 53, 64): 4}),
+    "chord": ("| @c F4:8 | @crd [C4 E4 G4]:8 | .", {(1, 64, 65): 7}),
     "table arpeggio": ("| @c F4:8 | @arp C4:8 | .", {(1, 64, 65): 7}),
     "faded": ("| @plk C4:8 | .:4 @c B3:4 | .", {}),
-    "slide": ("| @c C3:2 //C4:4 >:2 | @c G4:8 | .", {}),
+    "slide": ("| @c C3:2 /C4:4 >:2 | @c G4:8 | .", {}),
     "drum with a fixed pitch": ("| @kick C3:8 | @c B3:8 | .", {}),
 }
 
@@ -661,8 +819,9 @@ CLASHES = {  # the bars, and what clashes
 @pytest.mark.parametrize("name", CLASHES)
 def test_semitone_clashes(name: str) -> None:
     bars, clashes = CLASHES[name]
-    lines = "ins plk saw adsr 02 00\nins arp saw adsr 00 f0 pitch loop +0:2 +4:2 +7:2\n"
-    lines += "ins kick pulse 800 adsr 00 f0 pitch =2000 =0800\n"
+    lines = "sound plk wave 21* adsr 02/00\nsound arp wave 21* adsr 00/f0 pitch (+0*2 +4*2 +7*2)*\n"
+    lines += "sound kick wave 41* adsr 00/f0 pitch =2000 =0800*\n"
+    lines += "sound crd = c hr 3 arp 2\n"
     t = make(lines + bars)
     assert check._clashes(t, 0, 8) == clashes
     held = make(lines + bars + "\n| > | > | .")
@@ -671,7 +830,10 @@ def test_semitone_clashes(name: str) -> None:
 
 def test_a_check_starts_without_the_settling_of_the_filter() -> None:
     pytest.importorskip("pyresidfp")
-    t = make("filter f low 400 res 0\nins q tri adsr 00 60 filter f\n" + "| @q C3:8 | . | .\n" * 3)
+    t = make(
+        "filter f low res 0 cutoff 400\nsound q wave 11* adsr 00/60 filter f\n"
+        + "| @q C3:8 | . | .\n" * 3
+    )
     levels = [x[0] for x in check.check(t, every=1).loudness.values()]
     assert abs(levels[0] - levels[1]) < 1.5
 
@@ -699,9 +861,9 @@ def fast_cutoff(wave: str, note: str = "C3") -> list[tuple[int, int]]:
     """Samples of `fm` in bar 1; bar 2 has a plain filter."""
     t = music.parse(f"""tempo 4
 bar 16
-filter grain low 190 fm 70
-filter plain low 400
-ins a {wave} adsr 00 f0
+filter grain low fm 70 cutoff 190
+filter plain low cutoff 400
+sound a wave {wave}* adsr 00/f0
 | . | . | @a {note}:16 | grain:16
 | . | . | > | plain:16""")
     end = t.at(16) * t.tick
@@ -712,7 +874,7 @@ ins a {wave} adsr 00 f0
     return [(cycle, value) for cycle, reg, value in t.dump(1, 1) if reg == 22]
 
 
-@pytest.mark.parametrize("wave", ["tri", "saw", "pulse 800"])
+@pytest.mark.parametrize("wave", ["11", "21", "41"])
 def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
     samples = fast_cutoff(wave)
     assert {b - a for (a, _), (b, _) in zip(samples, samples[1:], strict=False)} == {160}
@@ -720,9 +882,9 @@ def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
     assert min(values) in (0x32, 0x33) and max(values) in (0x32 + 0x6E, 0x32 + 0x6F)
     steps = [b - a for a, b in zip(values, values[1:], strict=False)]
     period = sound.PAL / 160 / 130.8  # samples in a wave of C3
-    if wave == "tri":  # up and down at the same speed
+    if wave == "11":  # up and down at the same speed
         assert max(map(abs, steps)) <= 6
-    elif wave == "saw":  # up, and one fall in each wave
+    elif wave == "21":  # up, and one fall in each wave
         falls = sum(step < 0 for step in steps)
         assert falls == pytest.approx(len(steps) / period, abs=1.5)
     else:
@@ -731,7 +893,9 @@ def test_fm_follows_the_wave_of_voice_3(wave: str) -> None:
 
 def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
     def way_left(option: str) -> list[float]:
-        t = music.parse(f"tempo 4\nbar 8\nins a saw adsr 09 a8 {option}\n| @a C4:4 C5:4 | . | .")
+        t = music.parse(
+            f"tempo 4\nbar 8\nsound a wave 21* adsr 09/a8 {option}\n| @a C4:4 C5:4 | . | ."
+        )
         r = t.registers()[:, 0] + 256 * t.registers()[:, 1]
         low, high = int(r[15]), int(r[31])
         return [round((high - int(x)) / (high - low), 2) for x in r[16:20]]
@@ -743,23 +907,22 @@ def test_a_new_note_glides_after_its_first_tick_or_now() -> None:
 @pytest.mark.parametrize(
     "line, message",
     [
-        ("ins a saw adsr 09 a8 glide 8", "`glide` goes from 1"),
-        ("ins a saw adsr 09 a8 glide 1 2", "only `now`"),
-        ("ins a saw adsr 09 a8 glide now", "`glide` goes from 1"),
-        ("ins a saw adsr 09 a8 glide 1 now now", "`glide` needs"),
-        ("ins a saw adsr 09 a8 pitch now", "unknown option `now`"),
-        ("filter a low 400 fm 0", "`fm` needs its depth"),
-        ("filter a low 400 fm 100", "`fm` needs its depth"),
-        ("filter a low 400 fm", "`fm` needs its depth"),
+        ("sound a wave 21* adsr 09/a8 glide 8", "`glide` goes from 1"),
+        ("sound a wave 21* adsr 09/a8 glide 1 2", "only `now`"),
+        ("sound a wave 21* adsr 09/a8 glide now", "`glide` goes from 1"),
+        ("sound a wave 21* adsr 09/a8 pitch now", "cannot read `now`"),
+        ("filter a low fm 0 cutoff 400", "`fm` needs its depth"),
+        ("filter a low fm 100 cutoff 400", "`fm` needs its depth"),
+        ("filter a low fm cutoff 400", "`fm` needs its depth"),
     ],
 )
 def test_wrong_glide_and_fm(line: str, message: str) -> None:
     with pytest.raises(music.TuneError, match=message):
-        music.parse(f"tempo 4\nbar 4\n{line}\nins b tri adsr 00 f0\n| @b C4:4 | . | .")
+        music.parse(f"tempo 4\nbar 4\n{line}\nsound b wave 11* adsr 00/f0\n| @b C4:4 | . | .")
 
 
 def test_the_last_notes_fade() -> None:
-    text = "tempo 5\nbar 16\nend fade\nins a tri adsr 09 a9\n"
+    text = "tempo 5\nbar 16\nend fade\nsound a wave 11* adsr 09/a9\n"
     t = music.parse(text + "| @a C4:8 E4:8 | @a C3:8 .:8 | .")
     table = t.registers()
     end = t.at(16)
@@ -814,22 +977,22 @@ def test_a_note_that_decayed_to_nothing_does_not_ring() -> None:
 
 
 def test_rests_at_the_end_are_part_of_the_sound() -> None:
-    t = music.parse("tempo 5\nbar 16\nins a tri adsr 09 a0\n| @a C4:4 .:12 | . | .")
+    t = music.parse("tempo 5\nbar 16\nsound a wave 11* adsr 09/a0\n| @a C4:4 .:12 | . | .")
     assert len(t.render()) == pytest.approx(t.seconds * sound.RATE, abs=100)
 
 
 def test_a_tune_checks_itself() -> None:
-    t = music.parse("tempo 5\nbar 16\nins a tri adsr 09 a9\n" + "| @a C4:16 | . | .\n" * 3)
+    t = music.parse("tempo 5\nbar 16\nsound a wave 11* adsr 09/a9\n" + "| @a C4:16 | . | .\n" * 3)
     assert repr(t.check(2, 3, every=1)) == repr(check.check(t, 2, 3, every=1))
 
 
 def test_a_title() -> None:
-    line = "ins a tri adsr 09 a9\n| @a C4:32 | . | .\n"
-    assert music.parse("# My song\n" + line).title == "My song"
-    assert music.parse(line).title == ""
+    line = "sound a wave 11* adsr 09/a9\n| @a C4:32 | . | .\n"
+    assert music.parse("title My song #1\n" + line).title == "My song #1"
+    assert music.parse("# My song\n" + line).title == ""
 
 
 def test_clashes_use_the_note_names_of_the_tune() -> None:
-    line = "ins a tri adsr 09 a9\n| @a D#4:32 | @a E4:32 | .\n"
+    line = "sound a wave 11* adsr 09/a9\n| @a D#4:32 | @a E4:32 | .\n"
     assert "D#4-E4" in repr(check.check(music.parse(line)))
     assert "Eb4-E4" in repr(check.check(music.parse(line.replace("D#", "Eb"))))

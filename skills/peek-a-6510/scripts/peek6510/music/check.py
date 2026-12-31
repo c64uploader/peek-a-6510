@@ -386,8 +386,8 @@ def _clashes(tune: Tune, first: int, last: int) -> dict[tuple[int, int, int], in
         if ins.is_drum or min(ins.pitch[j] for j in (8, 9, 10)) >= FIXED:
             continue
         start, stop = tune.at(note.row), min(tune.at(note.end), len(states))
-        if ins.sr < 0x10:  # it fades to nothing with its decay
-            stop = min(stop, start + RELEASE[ins.ad & 15] * FRAME // tune.tick)
+        if ins.envelope.values[-1] & 0xFF < 0x10:  # it fades to nothing with its decay
+            stop = min(stop, start + RELEASE[ins.decay] * FRAME // tune.tick)
         control = states[start:stop, 7 * note.voice + 4]
         heard = (control & 1 > 0) & (control & 0x70 > 0) & (control & 0x88 == 0)
         heard[:3] = False  # an attack can have other pitches

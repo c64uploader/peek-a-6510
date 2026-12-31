@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -12,14 +11,13 @@ from typing import TYPE_CHECKING
 from .. import sound
 from .._text import Text
 from ..sound import Dump, np
-from .instrument import FIXED, Filter, Instrument, Sweep, swing_at
+from .instrument import FIXED, Filter, Instrument, Sweep, Table, bent, swing_at
 from .registers import FRAME, note_name, to_dump
 
 if TYPE_CHECKING:
     from .check import Report
 
 FM_PERIOD = 160  # cycles between two samples of a filter with `fm`
-BEND = 0.08  # seconds that `/G4` takes to its pitch
 
 
 @dataclass(repr=False)
@@ -32,8 +30,9 @@ class Note:
     pitch: int  # as in `midi`
     instrument: Instrument
     ties: list[tuple[int, int]] = field(default_factory=list)  # (rows after `row`, pitch)
-    # Ties that slide: rows after `row`, and rows of the slide, or None for a quick bend
-    slides: dict[int, int | None] = field(default_factory=dict)
+    slides: dict[int, int] = field(default_factory=dict)  # ties that slide, and rows of the slide
+    # Rows after `row` from which this table of pitches plays, not the one of the instrument
+    tables: dict[int, Table] = field(default_factory=dict)
 
     @property
     def end(self) -> int:
@@ -58,17 +57,29 @@ class Bar:
     label: str  # "Hymn.3": section and bar, as in the score
     volume: int
     line: int
-    tempo: float  # ticks per row
+    tempo: tuple[float, ...]  # ticks per row: 1, 2 or 4 numbers that take turns
 
-    @property
+    @cached_property
+    def times(self) -> tuple[int, ...]:
+        """Ticks of four rows times 65536, as player.s counts them. Compare this, not `tempo`."""
+        times = [round(ticks * 65536) for ticks in self.tempo]
+        times[times.index(max(times))] -= sum(times) % len(times)  # for a whole mean
+        return tuple(times * (4 // len(times)))
+
+    @cached_property
     def row_time(self) -> int:
-        """Ticks per row times 65536, as player.s counts them. Compare this, not `tempo`."""
-        return round(self.tempo * 65536)
+        """The mean of `times`."""
+        return sum(self.times) // 4
+
+    @cached_property
+    def swing(self) -> tuple[int, ...]:
+        """How much later than with even rows each of four rows starts."""
+        return tuple(sum(self.times[:n]) - n * self.row_time for n in range(4))
 
 
 @dataclass(frozen=True, repr=False)
 class Tune:
-    tempo: float
+    tempo: tuple[float, ...]
     rows_per_bar: int
     instruments: dict[str, Instrument]
     bars: list[Bar]
@@ -78,6 +89,7 @@ class Tune:
     plays: list[Play] = field(default_factory=list)
     tuning: int = 0  # cents
     fade: bool = False  # the last notes fade after the end of the tune
+    title: str = ""
 
     def __repr__(self) -> str:
         places = ", ".join(f"{name} {n}" for name, n in self.sections.items())
@@ -86,12 +98,6 @@ class Tune:
             f"tempo {self._tempos}; first bars: {places}; "
             f"instruments: {' '.join(self.instruments)}; C64: {self.size}>"
         )
-
-    @property
-    def title(self) -> str:
-        """The first line, if it is a comment."""
-        first = self.text.lstrip().split("\n")[0]
-        return first.removeprefix("#").strip() if first.startswith("#") else ""
 
     @cached_property
     def size(self) -> str:
@@ -102,35 +108,16 @@ class Tune:
 
     @property
     def _tempos(self) -> str:
-        out = [f"{self.bars[0].tempo:g}"]
-        out += [f"{self.bars[r // self.rows_per_bar].tempo:g}" for r in self.tempo_changes]
-        return " ".join(out[:6]) + (" ..." if len(out) > 6 else "")
+        bars = [self.bars[r // self.rows_per_bar] for r in (0, *self.tempo_changes)]
+        out = [" ".join(f"{ticks:g}" for ticks in bar.tempo) for bar in bars[:6]]
+        return ", ".join(out) + (" ..." if len(bars) > 6 else "")
 
     def show(self, *names: str) -> Text:
-        """The lines of these sections, instruments, filters, chords or arpeggio patterns.
+        """The lines of these sections, sounds, filters, chords or figures, with ramps as the
+        steps that play. A sound made from another comes with that one."""
+        from .score import show
 
-        An instrument made from another comes with that one."""
-        lines, wanted = self.text.splitlines(), set()
-        for name in names:
-            found = {b.line for b in self.bars if b.label.rsplit(".", 1)[0] == name}
-            found |= {
-                n
-                for n, line in enumerate(lines, 1)
-                if re.match(
-                    rf"(ins|chord|arp|filter)\s+{re.escape(name)}\s|{re.escape(name)}:\s*$", line
-                )
-            }
-            if not found:
-                raise ValueError(f"nothing is called `{name}`")
-            base: str | None = name
-            while base:  # what an instrument is made from
-                start = rf"ins\s+{re.escape(base)}\s"
-                at = next((n for n, line in enumerate(lines, 1) if re.match(start, line)), 0)
-                found |= {at} - {0}
-                made = re.match(start + r"+=\s+(\S+)", lines[at - 1]) if at else None
-                base = made and made[1]
-            wanted |= found
-        return Text("\n".join(lines[n - 1] for n in sorted(wanted)))
+        return Text(show(self, names))
 
     def edit(self, *changes: str) -> Tune:
         """The tune with another score: `edit(old, new)`, or `edit(old, new, old, new)` in one go.
@@ -192,41 +179,31 @@ class Tune:
     def _time(self, row: int) -> int:
         n = min(row // self.rows_per_bar, len(self.bars) - 1)
         rows = row - n * self.rows_per_bar
-        return self._starts[n] + rows * self.bars[n].row_time
+        return self._starts[n] + rows * self.bars[n].row_time + self.bars[n].swing[rows % 4]
 
     @cached_property
     def tempo_changes(self) -> list[int]:
         """Rows with another tempo than before."""
         pairs = enumerate(zip(self.bars, self.bars[1:], strict=False), 1)
-        return [n * self.rows_per_bar for n, (a, b) in pairs if a.row_time != b.row_time]
-
-    @property
-    def bend_ticks(self) -> int:
-        """Ticks of a quick bend, if its note is not shorter."""
-        return max(1, round(BEND * sound.PAL / self.tick))
+        return [n * self.rows_per_bar for n, (a, b) in pairs if a.times != b.times]
 
     def slide_steps(self, note: Note) -> dict[int, int]:
         """The slides of a note: rows after its start, and `_slide_step`."""
-        points = [(0, note.pitch), *note.ties, (note.rows, 0)]
-        out = {}
-        for (_, before), (at, pitch), (stop, _) in zip(
-            points, points[1:], points[2:], strict=False
-        ):
-            if at in note.slides:
-                rows = note.slides[at]
-                most = self.bend_ticks if rows is None else None
-                out[at] = self._slide_step(note.row + at, rows or stop - at, pitch - before, most)
-        return out
+        points = [(0, note.pitch), *note.ties]
+        return {
+            at: self._slide_step(note.row + at, note.slides[at], pitch - before)
+            for (_, before), (at, pitch) in zip(points, points[1:], strict=False)
+            if at in note.slides
+        }
 
-    def _slide_step(self, row: int, rows: int, way: int, most: int | None) -> int:
+    def _slide_step(self, row: int, rows: int, way: int) -> int:
         """What a slide adds in a tick, in 1/65536 semitones. It arrives in the last tick of these
-        rows, or after `most` ticks."""
+        rows."""
         time = self._time(row + rows) - self._time(row)
         ticks = time >> 16
-        if time & 0xFFFF == 0 and any(b.row_time & 0xFFFF for b in self.bars):
+        if time & 0xFFFF == 0 and any(t & 0xFFFF for b in self.bars for t in b.times):
             ticks -= 1  # the rounding of `at` can take one
-        ticks = max(1, ticks if most is None else min(ticks, most))
-        size = -(-(abs(way) << 16) // ticks)
+        size = -(-(abs(way) << 16) // max(1, ticks))
         return size if way >= 0 else -size
 
     def at(self, row: int) -> int:
@@ -283,9 +260,11 @@ class Tune:
                     self.at(r) - start for r in self.tempo_changes if note.row < r < note.end
                 ]
                 # not before the last tie or change of the tempo
-                restart = min(s.hard_restart, length - max([0, *moves, *changes]))
+                final = min(s.end, length - max([0, *moves, *changes]))
                 if self.fade and stop == end - 1:  # no note follows: this one keeps its release
-                    restart = 0
+                    final = 0
+                tables = {self.at(note.row + rows) - start: x for rows, x in note.tables.items()}
+                table_of, since = s.pitch, 0
                 pitch, target, slide = note.pitch << 16, note.pitch << 16, 0
                 swing = swung = 0  # of the vibrato: steps of the frequency register, and its ticks
                 made = None
@@ -299,7 +278,10 @@ class Tune:
                         pitch += slide
                         if pitch >= target if slide > 0 else pitch <= target:
                             pitch = target
-                    q, step = s.frequency(pitch >> 8, j, self.tuning)
+                    if j in tables:
+                        table_of, since = tables[j], j
+                    value = table_of[j - since]
+                    q, step = bent(pitch >> 8, value, self.tuning)
                     if s.glide and was and (j == 0 or jumps):
                         left = max(-0x8000, min(0x7FFF, q - was))
                     if j == 0 and not s.glide_now:
@@ -316,16 +298,19 @@ class Tune:
                         if made != (step, grown) and (start + j) % 3 == voice:
                             made = step, grown
                             swing = (step * grown + 128 >> 8) << shift
-                        if s.pitch[j] < FIXED:
+                        if value < FIXED:
                             q += swing_at(s, swung, swing)
                     q &= 0xFFFF
                     w = widths[start + j, voice]
-                    control, ad, sr = s.control[j], s.ad, s.sr
-                    if j > 0 and length - j <= restart:
-                        control = s.control.values[-1] & 0xFE
-                        ad, sr = s.restart_ad, s.restart_sr
-                    if j > 0 and j == length - 1:
+                    control, envelope = s.control[j], s.envelope[j]
+                    if (ahead := length - j) <= final and j > 0:
+                        if ahead <= len(s.control_end):
+                            control = s.control_end[-ahead]
+                        if ahead <= len(s.envelope_end):
+                            envelope = s.envelope_end[-ahead]
+                    if j > 0 and ahead == 1:
                         control &= 0xFE
+                    ad, sr = envelope >> 8, envelope & 0xFF
                     part[start + j] = q & 255, q >> 8, w & 255, w >> 8, control, ad, sr
                 part[stop:following] = part[stop - 1]
                 part[stop:following, 4] &= 0xFE
@@ -369,7 +354,7 @@ class Tune:
             if f in plays:
                 now, began, alone = plays[f], f, True
             tick = 0 if began is None else f - began
-            cutoff = now.cutoff[tick]
+            cutoff = now.cutoff[tick] & 0x7FF
             table[f, 21:24] = (
                 0 if now.fm else cutoff & 7,
                 now.upper(cutoff),
@@ -409,22 +394,27 @@ def _widths(
     A sweep belongs to its instrument and goes on in the next note, also in another voice.
     Its direction and its wait belong to the voice."""
     out: dict[tuple[int, int], int] = {}
-    moving: dict[int, list[tuple[int, bool, str, Sweep]]] = {}
+    moving: dict[int, list[tuple[int, bool, bool, str, Sweep]]] = {}
     for start, stop, note in spans:
         width, moved = note.instrument.width, 0
         for f in range(start, stop):
             moves = f > start and not (note.instrument.skip_row and f in rows)
             moved += moves
             if isinstance(width, Sweep):
-                moving.setdefault(f, []).append((-note.voice, moves, note.instrument.name, width))
+                item = -note.voice, moves, f == start, note.instrument.name, width
+                moving.setdefault(f, []).append(item)
             else:
-                out[f, note.voice] = width[moved]
-    value: dict[str, int] = {}
+                out[f, note.voice] = width[moved] & 0xFFF
+    value: dict[object, int] = {}
     direction, wait = [1, 1, 1], [0, 0, 0]
     for f in sorted(moving):
-        for minus, moves, name, sweep in sorted(moving[f], key=lambda item: item[0]):
+        for minus, moves, starts, name, sweep in sorted(moving[f], key=lambda item: item[0]):
             voice = -minus
-            now = value.setdefault(name, sweep.start)
+            place = (name, voice) if sweep.reset else name
+            if starts and sweep.reset:  # then each voice has its own
+                value[place] = sweep.start
+                direction[voice], wait[voice] = 1 if sweep.reset == 1 else -1, 0
+            now = value.setdefault(place, sweep.start)
             if moves:
                 if wait[voice] > 0:
                     wait[voice] -= 1
@@ -435,7 +425,7 @@ def _widths(
                         direction[voice] = -1
                     elif direction[voice] < 0 and now <= sweep.low:
                         direction[voice] = 1
-                    value[name] = now
+                    value[place] = now
             out[f, voice] = now
     return out
 

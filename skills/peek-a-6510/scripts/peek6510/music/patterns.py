@@ -23,7 +23,8 @@ class Item:
     ticks: tuple[int, ...]  # the length of each note in it
     low: tuple[int, ...]  # the same for all places that this one stands for
     high: tuple[int, ...]
-    how: str = ""  # `>` or `/`: a new pitch without an attack; HIT: a sound with a fixed pitch
+    how: str = ""  # `~` or `/`: a new pitch without an attack; HIT: a sound with a fixed pitch
+    tones: tuple[int, ...] = ()  # of a chord: semitones from `pitch`, its lowest tone
 
     @property
     def total(self) -> int:
@@ -34,8 +35,20 @@ def _first(items: list[Item]) -> int | None:
     return next((x.pitch for x in items if x.pitch is not None), None)
 
 
-def note(name: str, pitch: int | None, start: int, ticks: int, how: str = "") -> Item:
-    return Item(name, pitch, start, (ticks,), (ticks,), (ticks,), how)
+def note(
+    name: str,
+    pitch: int | None,
+    start: int,
+    ticks: int,
+    how: str = "",
+    tones: tuple[int, ...] = (),
+) -> Item:
+    return Item(name, pitch, start, (ticks,), (ticks,), (ticks,), how, tones)
+
+
+def pitch_name(pitch: int, tones: tuple[int, ...]) -> str:
+    """`C4`, or `[C4 E4 G4]` for a chord."""
+    return f"[{' '.join(note_name(pitch + x) for x in tones)}]" if tones else note_name(pitch)
 
 
 def _shift(item: Item, body: list[Item]) -> int:
@@ -79,7 +92,7 @@ class Patterns:
                 if x.pitch is None:
                     text = REST if x.name == REST else HIT
                 else:
-                    text = x.how + note_name(x.pitch)
+                    text = x.how + pitch_name(x.pitch, x.tones)
                 text += "" if x.total == usual else f":{x.total}"
             if (
                 words
@@ -165,7 +178,7 @@ def _longest(lists: list[list[Item]]) -> tuple[int, list[tuple[int, int]]]:
         return codes.setdefault(key, chr(0x10000 + len(codes)))
 
     # a character for each element, so that parts are compared as strings
-    kinds = ["".join(code((x.name, x.how)) for x in items) for items in lists]
+    kinds = ["".join(code((x.name, x.how, x.tones)) for x in items) for items in lists]
     steps, pitched = [], []  # from the note before; the first element with a pitch from each on
     for items in lists:
         line, before = [], None
@@ -173,7 +186,7 @@ def _longest(lists: list[list[Item]]) -> tuple[int, list[tuple[int, int]]]:
             if x.pitch is None:
                 line.append(code((x.name, x.how)))
             else:
-                line.append(code((x.name, x.how, x.pitch - (before or 0))))
+                line.append(code((x.name, x.how, x.tones, x.pitch - (before or 0))))
                 before = x.pitch
         steps.append("".join(line))
         following = [len(items)]

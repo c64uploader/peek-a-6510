@@ -1,79 +1,142 @@
-# Clockwork SID
+title Clockwork SID
 # I. Funeral Brass, II. Surreal Choir, III. Modular Automaton, IV. Grand Finale
 tempo 5
 bar 32
 
-filter tomb low 000 /028:10 res 5
-filter dusk low 028 /03c:5 res 5
-filter dawn low 03c /082:18 res 5
-filter light low 082 /12c:42 res 5
-filter stab low 2a8 /7ff:1 7ff:7 /2a8:42 res 4
-filter hush band 0bf /042:10 042:72 /02c:6 res f voices 2 mute3
-filter vowel low+high 04c /2ff:6 /507:11 /2f5:17 /188:12 /1e4:8 /57c:25 /31c:19 /190:11 /1d4:9 /57c:25 res d
-filter vowel2 low+band 578 /0ee:28 /0c0:6 /16c:7 /4b0:21 /334:16 /100:13 /0bc:6 /148:7 /4b0:22 /334:16 /2d4:2 res d
-filter breath band 291 /116:4 /070:4 /02a:5 /01b:9 /023:51 /042:13 /035:60 /036:72 /042:70 res f voices 2
-filter vowel3 band 056 /000:4 /001:18 /14f:7 /415:17 /33c:14 /0ac:14 /058:6 /080:4 /17c:8 /448:18 /30c:14 /0ac:14 /058:6 res d voices 1 2
-filter vowel4 low+high 061 /224:11 /578:20 /370:18 /194:13 /1c8:8 /57c:26 /31c:18 /190:12 /1d4:8 /34c:10 res d
-filter chance low+band 368 /14d:9 /081:17 /0f7:8 /07a:20 /0fd:8 /0c2:6 /10b:6 /0b9:6 /153:8 /04e:8 /0fb:4 /0a1:6 /101:8 /029:14 /11b:5 /0c8:12 /114:9 /0ca:6 /156:12 /0a8:4 /125:13 /0c1:7 /176:15 /038:11 /172:19 /0da:16 /10b:10 /01a:13 /0f6:4 /0d8:24 /11c:6 /08e:8 /165:30 /0b0:4 /128:21 /058:11 /0d0:7 /0a4:17 /101:6 /06c:20 /168:18 /0c9:12 /106:6 /08a:8 /102:8 /013:15 /045:6 0da /0e9:3 066 /077:3 13e /149:3 087 /06d:15 136 /1de:11 10c:4 1b4 /1a2:3 0e4 /093:7 15a /1b5:7 0f6 /06a:11 144:4 0a4 /078:7 14e:4 0a2 /079:7 150 /1b0:7 0f4 /09c:7 15e:4 0a2 /0bb:3 1b4:8 0fe /049:15 138:4 0a4 /053:11 13c /1a5:7 0f0:4 1b4 /20e:15 122 /0b5:7 168 /1ed:11 112:4 1b2 /1dd:7 108:4 1b4 /1a0:3 0e2 /091:7 158 /1b4:7 0f6:4 1b2 /190:4 res f voices 1
-filter open low+band 190:3 /130:1 /190:35 /178:94 /0c8:18 /058:24 /028:15 028:66 028 res f voices 1 2 mute3 fm 70
-filter crowd low 010:41 /03c:11 03c:49 /104:50 res 4
-filter pluck1 low 259 /189:13 res 7
-filter pluck2 low 495 /2b1:20 res 7
-filter fade low 35b /529:1 /631:15 /44c:63 2b9 /107:73 /078:41 /03c:26 /02e:23 /019:9 /010:30 /000:6 000:111 000 res 2
-filter grave low 001 /038:23 /028:75 res 5
+filter tomb low res 5 cutoff 000 /028:10
+filter dusk low res 5 cutoff 028 /03c:5
+filter dawn low res 5 cutoff 03c /082:18
+filter light low res 5 cutoff 082 /12c:42
+filter stab low res 4 cutoff 2a8 /7ff:1 7ff*7 /2a8:42
+filter hush band res f voices 2 mute3 cutoff 0bf /042:10 042*72 /02c:6
+filter vowel low+high res d cutoff 04c /2ff:6 /507:11 /2f5:17 /188:12 /1e4:8 /57c:25 /31c:19 /190:11 /1d4:9 /57c:25
+filter vowel2 low+band res d cutoff 578 /0ee:28 /0c0:6 /16c:7 /4b0:21 /334:16 /100:13 /0bc:6 /148:7 /4b0:22 /334:16 /2d4:2
+filter breath band res f voices 2 cutoff 291 /116:4 /070:4 /02a:5 /01b:9 /023:51 /042:13 /035:60 /036:72 /042:70
+filter vowel3 band res d voices 1 2 cutoff 056 /000:4 /001:18 /14f:7 /415:17 /33c:14 /0ac:14 /058:6 /080:4 /17c:8 /448:18 /30c:14 /0ac:14 /058:6
+filter vowel4 low+high res d cutoff 061 /224:11 /578:20 /370:18 /194:13 /1c8:8 /57c:26 /31c:18 /190:12 /1d4:8 /34c:10
+filter chance low+band res f voices 1 cutoff 368 /14d:9 /081:17 /0f7:8 /07a:20 /0fd:8 /0c2:6 /10b:6 /0b9:6 /153:8 /04e:8 /0fb:4 /0a1:6 /101:8 /029:14 /11b:5 /0c8:12 /114:9 /0ca:6 /156:12 /0a8:4 /125:13 /0c1:7 /176:15 /038:11 /172:19 /0da:16 /10b:10 /01a:13 /0f6:4 /0d8:24 /11c:6 /08e:8 /165:30 /0b0:4 /128:21 /058:11 /0d0:7 /0a4:17 /101:6 /06c:20 /168:18 /0c9:12 /106:6 /08a:8 /102:8 /013:15 /045:6 0da /0e9:3 066 /077:3 13e /149:3 087 /06d:15 136 /1de:11 10c*4 1b4 /1a2:3 0e4 /093:7 15a /1b5:7 0f6 /06a:11 144*4 0a4 /078:7 14e*4 0a2 /079:7 150 /1b0:7 0f4 /09c:7 15e*4 0a2 /0bb:3 1b4*8 0fe /049:15 138*4 0a4 /053:11 13c /1a5:7 0f0*4 1b4 /20e:15 122 /0b5:7 168 /1ed:11 112*4 1b2 /1dd:7 108*4 1b4 /1a0:3 0e2 /091:7 158 /1b4:7 0f6*4 1b2 /190:4
+filter open low+band res f voices 1 2 mute3 fm 70 cutoff 190*3 /130:1 /190:35 /178:94 /0c8:18 /058:24 /028:15 028*66 028
+filter crowd low res 4 cutoff 010*41 /03c:11 03c*49 /104:50
+filter pluck1 low res 7 cutoff 259 /189:13
+filter pluck2 low res 7 cutoff 495 /2b1:20
+filter fade low res 2 cutoff 35b /529:1 /631:15 /44c:63 2b9 /107:73 /078:41 /03c:26 /02e:23 /019:9 /010:30 /000:6 000*111 000
+filter grave low res 5 cutoff 001 /038:23 /028:75
 
-hr 2
-ins timp adsr 0b 0b wave 81 11 pitch =1c00 +2.4 +0.7 +0.3 +0
-ins timp2 = timp pitch =1b80 +2.9 +0.9 +0.4 +0
-ins roll adsr 09 09 wave 81 11 pitch =1b60 +2.8 +0.8 +0.6
-ins organ tri adsr a9 c9 glide 2
-ins brass pulse 380-c80 step 48 start 738 adsr c0 ff pitch -0.17 glide 2 now
-ins brass4 = brass start 444 reset
-ins brassup = brass4 start 800 hr 0 gateoff 90
-ins brass2 = brassup start 528 gateoff 40
-ins brass3 = brass start 800 hr 0 gateoff 70
-ins horn pulse 380-c80 step 48 start 800 adsr 09 f9 pitch -0.17
-ins saws saw adsr c0 ff pitch +0.16 glide 2 now hr 0 gateoff 70
-ins sawsup saw adsr c0 ff pitch +0.16 glide 2 now
-ins stabs saw adsr 09 f9 pitch +0.16
+default hr 2
+sound timp wave 81 11* adsr 0b/0b pitch =1c00 +2.4 +0.7 +0.3 +0*
+sound timp2 = timp pitch =1b80 +2.9 +0.9 +0.4 +0*
+sound roll wave 81 11* adsr 09/09 pitch =1b60 +2.8 +0.8 +0.6*
+sound organ wave 11* adsr a9/c9 glide 2
+sound brass
+  wave  41*
+  adsr  c0/ff
+  width 380..c80 +48 from 738
+  pitch -0.17*
+  glide 2 now
+sound brass4 = brass width 380..c80 +48 from 444 reset
+sound brassup = brass4 wave 41*90 40* width 380..c80 +48 from 800 reset hr 0
+sound brass2 = brassup wave 41*40 40* width 380..c80 +48 from 528 reset
+sound brass3 = brass wave 41*70 40* width 380..c80 +48 from 800 hr 0
+sound horn wave 41* adsr 09/f9 width 380..c80 +48 from 800 pitch -0.17*
+sound saws wave 21*70 20* adsr c0/ff pitch +0.16* hr 0 glide 2 now
+sound sawsup wave 21* adsr c0/ff pitch +0.16* glide 2 now
+sound stabs wave 21* adsr 09/f9 pitch +0.16*
 
-ins bell tri adsr 8a 79 wave 13 glide 2
-ins bell2 = bell gateoff 135
-ins bell3 = bell
-ins bell4 = bell2
-ins vox pulse 380-c80 step 48 start 800 reset adsr 4a ca wave 61 pitch -0.06 glide 3
-ins vox2 = vox
-ins choir saw adsr 7a f9 pitch +0.08 vib 9 .1 after 10 glide 2 now
-ins choir2 = choir pitch +0.07 gateoff 135
-ins ring pulse 380-c80 step 48 start 800 reset adsr 4a ca wave 51 pitch +0.07 glide 3
-ins drone tri adsr 00 f0 vib 9 .1 after 10 glide 2 now
-ins modul tri adsr 00 f0 pitch =08b7
-ins low pulse 600-a00 step 40 start 800 reset adsr 4a ca glide 3
-ins low2 pulse 7f0 /600:8 loop /a00:16 /600:16 adsr 4a ca glide 3 gateoff 290
-ins glass pulse 380-c80 step 48 start 800 reset adsr 9a 79 wave 51 vib 9 .1 after 10 glide 2 now
-ins harp pulse 400-800 step 1c start 65c reset adsr 09 a9 pitch loop +5.04:2 +3.04:2 +0.04:2 -2.96:2 -6.96:2 -2.96:2 +0.04:2 +3.04:2
+sound bell wave 13* adsr 8a/79 glide 2
+sound bell2 = bell wave 13*135 12*
+sound bell3 = bell
+sound bell4 = bell2
+sound vox
+  wave  61*
+  adsr  4a/ca
+  width 380..c80 +48 from 800 reset
+  pitch -0.06*
+  glide 3
+sound vox2 = vox
+sound choir wave 21* adsr 7a/f9 pitch +0.08* vib 9 0.1 after 10 glide 2 now
+sound choir2 = choir wave 21*135 20* pitch +0.07*
+sound ring
+  wave  51*
+  adsr  4a/ca
+  width 380..c80 +48 from 800 reset
+  pitch +0.07*
+  glide 3
+sound drone wave 11* adsr 00/f0 vib 9 0.1 after 10 glide 2 now
+sound modul wave 11* adsr 00/f0 pitch =08b7*
+sound low wave 41* adsr 4a/ca width 600..a00 +40 from 800 reset glide 3
+sound low2
+  wave  41*290 40*
+  adsr  4a/ca
+  width 7f0 /600:8 (/a00:16 /600:16)*
+  glide 3
+sound glass
+  wave  51*
+  adsr  9a/79
+  width 380..c80 +48 from 800 reset
+  vib   9 0.1 after 10
+  glide 2 now
+sound harp
+  wave  41*
+  adsr  09/a9
+  width 400..800 +1c from 65c reset
+  pitch (+5.04*2 +3.04*2 +0.04*2 -2.96*2 -6.96*2 -2.96*2 +0.04*2 +3.04*2)*
 
-ins sink saw adsr 49 f9 pitch +0.05 glide 3
-ins clock pulse 380-c80 step 90 start 800 adsr 0a 0a wave 55
-ins tick pulse 300 adsr 08 08 pitch +12.1 +7.1 +0.1
-ins wheel pulse 400-800 step 40 start 400 reset adsr 09 49 pitch +12 +7 +0 loop -5 -12 +0
-ins step saw adsr 08 f7 pitch +0.1
-ins step2 = step gateoff 24
-ins solo pulse 380-c80 step 48 start a76 reset adsr 28 d8 pitch -0.1 glide 2 gateoff 248
+sound sink wave 21* adsr 49/f9 pitch +0.05* glide 3
+sound clock wave 55* adsr 0a/0a width 380..c80 +90 from 800
+sound tick wave 41* adsr 08/08 width 300* pitch +12.1 +7.1 +0.1*
+sound wheel
+  wave  41*
+  adsr  09/49
+  width 400..800 +40 from 400 reset
+  pitch +12 +7 +0 (-5 -12 +0)*
+sound step wave 21* adsr 08/f7 pitch +0.1*
+sound step2 = step wave 21*24 20*
+sound solo
+  wave  41*248 40*
+  adsr  28/d8
+  width 380..c80 +48 from a76 reset
+  pitch -0.1*
+  glide 2
 
-ins rise saw adsr c0 ff pitch +0.16 glide 2 now
-ins dive pulse 460 /380:3 loop /c80:32 /380:32 adsr c0 ff pitch -0.17 glide 2 now
-ins canon pulse 180-a80 step 48 start 638 adsr 09 a8 pitch +0.07 glide 1 now
-ins echo pulse 300 adsr 09 36 pitch -0.07 glide 1 now
-ins bass1 saw adsr 09 96 filter pluck1
-ins bass2 = bass1 filter pluck2
-ins major pulse 380-c80 step 48 start 806 adsr 0a 89 pitch loop -0.05 +3.95 +6.95 +11.95
-ins minor = major start c80 pitch loop -0.05 +2.95 +6.95 +11.95
-ins sev = major start 9c2 pitch loop -0.05 +3.95 +6.95 +9.95
-ins lead pulse 280-b80 step 48 start 832 adsr 2a c9 pitch +0.07 vib 9 .1 after 10 glide 2 now
-ins last saw adsr 2a fa pitch +0.09 gateoff 360
-ins last2 pulse 380-c80 step 48 start 800 reset adsr 2a fa pitch -0.1 gateoff 360
-ins last3 = last adsr 0a fa pitch -0.05
+sound rise wave 21* adsr c0/ff pitch +0.16* glide 2 now
+sound dive
+  wave  41*
+  adsr  c0/ff
+  width 460 /380:3 (/c80:32 /380:32)*
+  pitch -0.17*
+  glide 2 now
+sound canon
+  wave  41*
+  adsr  09/a8
+  width 180..a80 +48 from 638
+  pitch +0.07*
+  glide 1 now
+sound echo wave 41* adsr 09/36 width 300* pitch -0.07* glide 1 now
+sound bass1 wave 21* adsr 09/96 filter pluck1
+sound bass2 = bass1 filter pluck2
+sound major
+  wave  41*
+  adsr  0a/89
+  width 380..c80 +48 from 806
+  pitch (-0.05 +3.95 +6.95 +11.95)*
+sound minor = major
+  width 380..c80 +48 from c80
+  pitch (-0.05 +2.95 +6.95 +11.95)*
+sound sev = major width 380..c80 +48 from 9c2 pitch (-0.05 +3.95 +6.95 +9.95)*
+sound lead
+  wave  41*
+  adsr  2a/c9
+  width 280..b80 +48 from 832
+  pitch +0.07*
+  vib   9 0.1 after 10
+  glide 2 now
+sound last wave 21*360 20* adsr 2a/fa pitch +0.09*
+sound last2
+  wave  41*360 40*
+  adsr  2a/fa
+  width 380..c80 +48 from 800 reset
+  pitch -0.1*
+sound last3 = last adsr 0a/fa pitch -0.05*
 
 Brass:
 v11 | . | @organ C3:32 | @timp C2:20 C2:4 C2:8 | tomb:32
@@ -86,12 +149,12 @@ v15 | @stabs G#3:16 C4:16 | @horn C3:16 F3:16 | @timp2 F1:20 F1:4 F1:8 | stab:16
 v15 | B3:24 D4:8 | D3:24 F3:8 | @timp2 G1:12 G1:4 :1 @roll G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 G1 | stab:24 stab:8
 tempo 4.5
 Choir:
-v15 | @bell C6:16 //G#5:1 ~F#5:15 | @choir C3:16 ~D#3:8 ~D3:8 | @drone C3:16 ~D#3:8 ~D3:8 | hush:32
-v15 | @bell2 G#6:16 //A#5:1 //F5:1 ~D5:14 | @choir2 B2:32 | ~G3:16 ~F3:8 ~D3:8 | >
+v15 | @bell C6:16 /G#5:1 ~F#5:15  | @choir C3:16 ~D#3:8 ~D3:8 | @drone C3:16 ~D#3:8 ~D3:8 | hush:32
+v15 | @bell2 G#6:16 /A#5:1 /F5:1 ~D5:14   | @choir2 B2:32 | ~G3:16 ~F3:8 ~D3:8 | >
 v11 | @vox G3:32 | @ring D4:32 | @low A#2:32 | vowel:32
 v11 | ~F3:32 | ~C4:32 | ~A2:32 | vowel2:32
-v15 | @bell3 A6:16 //D#6:1 ~C6:15 | @choir G#3:16 ~G3:8 ~D#3:8 | @glass G#3:16 ~G3:8 ~D#3:8 | breath:32
-v15 | @bell4 F#5:16 //A#5:1 ~C6:15 | G2:32 | ~C4:16 ~B3:16 | >
+v15 | @bell3 A6:16 /D#6:1 ~C6:15  | @choir G#3:16 ~G3:8 ~D#3:8 | @glass G#3:16 ~G3:8 ~D#3:8 | breath:32
+v15 | @bell4 F#5:16 /A#5:1 ~C6:15  | G2:32 | ~C4:16 ~B3:16 | >
 v11 | @vox2 G#3:32 | @ring C4:32 | @low2 F2:32 | vowel3:32
 v11 | @harp D5:16 D6:16 | ~D4:32 | ~G2:32 | vowel4:32
 tempo 4
@@ -127,7 +190,7 @@ tempo 1.25
 v15 | ~D5:32 | G3:32 | D2:16 F2:16
 tempo 12.5
 End:
-v15 | @last E5:8 //D#5:3 //C#5:5 //A#4:6 //G4:5 //F4:3 //D#4:2 | @last2 G4:9 //F4:9 //D4:11 //C#4:3 | @last3 C2:9 //B1:3 //G#1:7 //E1:7 //C1:6 | fade:32
+v15 | @last E5:8 /D#5:3 /C#5:5 /A#4:6 /G4:5 /F4:3 /D#4:2       | @last2 G4:9 /F4:9 /D4:11 /C#4:3    | @last3 C2:9 /B1:3 /G#1:7 /E1:7 /C1:6     | fade:32
 tempo 5
-v11 | //D#4:1 //C4:9 //G#3:9 //G3:2 //D#3:7 //C3:4 | @organ C3:32 | @timp C2:20 C2:4 C2:8 | grave:32
-v11 | //G#2:5 //D2:5 //B1:2 .:20 | ~B2:13 .:19 | @timp B1:13 .:19 | >
+v11 | /D#4:1 /C4:9 /G#3:9 /G3:2 /D#3:7 /C3:4       | @organ C3:32 | @timp C2:20 C2:4 C2:8 | grave:32
+v11 | /G#2:5 /D2:5 /B1:2 .:20    | ~B2:13 .:19 | @timp B1:13 .:19 | >
