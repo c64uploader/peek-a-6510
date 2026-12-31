@@ -123,7 +123,7 @@ The songs belong to their authors: learn from them, but do not publish them or u
 - If you take over a rhythm, take over what makes it work. A short bass note before the bar line that repeats the old note is a push; the same place with the note of the next chord sounds like a mistake.
 - A melody mostly goes from note to note. Give every bend and slide a reason, and leave rests to breathe.
 - A table arpeggio needs an instrument for each chord shape, and the note is its lowest tone: `+0 +4 +7` on C is C major, `+0 +3 +8` on E is C major too, `+0 +5 +9` on G as well. Work out the tones of each chord before you write it.
-- Keep `hr 3`, the default. For a melody that should flow without gaps use `hr 1 0f 00` in that instrument.
+- Keep `hr 3`, the default. `hr 2` leaves a shorter gap between fast notes, and with the default `tick` it is as safe. For a melody that should flow without gaps use `hr 1 0f 00` in that instrument.
 
 ## 3. Check
 
@@ -139,7 +139,7 @@ Then change only what is wrong and look at what the change did:
 pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = t2.check(); r2.diff(r)'
 ```
 
-`t.check(5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4. `t.check(chip=8580).diff(r)` prints what is different on the other chip. Compare the results with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for checks of the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good.
+`t.check(5, 12)` measures only these bars, `every=1` bar by bar instead of in groups of 4. `t.check(chip=8580).diff(r)` prints what is different on the other chip. Compare the results with your plan. Change only what is wrong, one kind of thing at a time, and see in `r2.diff(r)`, for checks of the same bars and `every`, that it did what you wanted. The numbers find faults. They do not say if the music is good. If two changes do not remove a fault, leave it and report it: do not try out settings in a loop, as each check of a whole tune takes about 10 seconds.
 
 | Call | For |
 |---|---|
@@ -154,7 +154,7 @@ pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d 58", "adsr 4d 58"); r2 = t2.chec
 |---|---|
 | `dB` of each voice | Is the voice that leads in front? Does the background stay there? Is the fullest place the one in the plan? |
 | `hard to hear` | A voice more than 12 dB below the mix while it plays. Often a filter removes it: a band-pass or high-pass on a bass, a low cutoff on a high voice. Change the filter, the waveform or the sustain |
-| `late` | Notes heard later than others of the instrument. A few ms after a rest are normal with a slow attack. In a phrase, use `hr 3`: the envelope of the SID can start up to 33 ms late after a shorter hard restart |
+| `late` | Notes that stay silent for more than 12 ms at their start, because the envelope of the SID waits. The fault is in the note before: give its instrument `hr 2` or `hr 3` |
 | `semitone clashes` | The longest first, with the notes of table arpeggios; `r.clashes` has all. Wanted, such as B over a C chord, a passing note, or a mistake? |
 | `click` | Is this instrument meant to have a hard attack? If not, look at its first ticks: another waveform or a pitch jump there is heard on every note |
 | `attack` | How loud the start of a note gets, and how fast, compared with the instruments of voice 1: `+6 dB in 10 ms` is louder than those. Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack with `gateoff` |

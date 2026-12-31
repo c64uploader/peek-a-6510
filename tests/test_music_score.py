@@ -618,21 +618,35 @@ def test_a_check_names_a_voice_that_is_hard_to_hear() -> None:
     assert check.check(make(held), 4, 6, every=3).buried == []
 
 
+# the envelope is silent, but its counter is above the period of the next attack
+LATE = "ins lead saw adsr 00 f7 gateoff 4 hr 0\n" + "| @lead C7:8 C7:8 | . | .\n" * 3
+
+
 def test_check_finds_late_notes() -> None:
     pytest.importorskip("pyresidfp")
-    t = make("ins lead saw adsr 00 f0\n" + "| @lead C4:4 D4:4 E4:4 F4:4 | . | .\n" * 2, bar=16)
-    clear = check.check(t)
-    assert clear.late == [] and "late" not in repr(clear)
-    x, start = t.render(), check._sample(t, 20, 0)
-    x[start : start + 1920] = 0  # the first 40 ms of one note
-    ((note, ms),) = check._late(t, x, t.notes, 0)
-    assert note.row == 20 and 35 <= ms <= 45
+    t = make("tempo 6\n" + LATE, bar=16)
+    late = check._late(t, t.dump(), t.notes, 0)
+    assert late and all(12 < ms < 34 for _, ms in late)
+    assert "late lead (voice 1)" in repr(check.check(t))
+    # the sound emulator agrees, for each note
+    x = np.abs(np.diff(t.render(), prepend=0))
+    waits = dict((note.row, ms) for note, ms in late)
+    for note in t.notes:
+        start = check._sample(t, note.row, 0)
+        part = x[start : start + 2400]
+        heard = int(np.argmax(part > part.max() / 4)) / check.RATE * 1000
+        assert heard == pytest.approx(waits.get(note.row, 0), abs=3), note
+    clean = make("tempo 6\n" + LATE.replace("hr 0", "hr 2"), bar=16)
+    assert check._late(clean, clean.dump(), clean.notes, 0) == []
 
 
-def test_check_ignores_the_next_note_in_a_short_one() -> None:
-    pytest.importorskip("pyresidfp")
-    bars = "| @p C3:2 C5:2 C3:2 C5:2 | . | .\n" + "| C5:4 C5:4 | . | .\n" * 2
-    assert check.check(make("tempo 2\nins p tri adsr 00 f0\n" + bars)).late == []
+def test_low_notes_are_not_late() -> None:
+    """The first edge of a narrow pulse can come 20 ms after the start of a low note."""
+    head = "tempo 6\nins bass pulse 180-580 step 14 adsr 09 98\n"
+    bars = "| . | . | @bass :1 E1 E2 F1 G1 A1 B1 E1 E2 F#1 G1 A1 B1 E1 E2 F1 G1\n"
+    for hr in (2, 3, 4):
+        t = make(head.replace("98", f"98 hr {hr}") + bars * 4, bar=16)
+        assert check._late(t, t.dump(), [n for n in t.notes if n.voice == 2], 0) == []
 
 
 CLASHES = {  # the bars, and what clashes

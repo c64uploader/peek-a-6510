@@ -23,6 +23,9 @@ from .registers import FRAME, note_name, pitch
 from .tune import Note, Tune
 
 BURIED = 12  # dB below the mix: in 17 real songs less than 1% of the parts are
+# the envelope: cycles for a step at each rate, and how many of them a fall takes, by level
+PERIODS = (9, 32, 63, 95, 149, 220, 267, 313, 392, 977, 1954, 3126, 3907, 11720, 19532, 31251)
+SLOWER = ((93, 1), (54, 2), (26, 4), (14, 8), (6, 16), (-1, 30))
 
 
 @dataclass(frozen=True, repr=False)
@@ -38,7 +41,7 @@ class Report:
     clicks: dict[tuple[str, int], tuple[float, int]]  # (instrument, voice): dB, notes
     quiet: list[Note]  # 12 dB or more below the other notes of their voice
     buried: list[tuple[int, int, int, float]]  # voice, first bar, last bar, dB below the mix
-    late: list[tuple[Note, float]]  # heard this many ms later than usual for the instrument
+    late: list[tuple[Note, float]]  # silent for this many ms at the start
     clashes: dict[tuple[int, int, int], int]  # bar and two pitches a semitone apart: rows
 
     def rows(self) -> dict[str, str]:
@@ -138,7 +141,7 @@ def check(
         mine = [note for note in notes if note.voice == voice]
         clicks |= _clicks(tune, x, mine, sound.level(mix), zero)
         quiet += _quiet(tune, x, mine, zero)
-        late += _late(tune, x, mine, zero)
+        late += _late(tune, dump, mine, zero)
     attacks = _attacks(tune, voices, notes, zero)
     clashes = _clashes(tune, zero, last * tune.rows_per_bar)
     return Report(tune, first, last, mix, loudness, attacks, clicks, quiet, buried, late, clashes)
@@ -316,27 +319,59 @@ def _quiet(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[Note
     return [note for note, db in zip(notes, levels, strict=True) if db < middle - 12]
 
 
-def _late(tune: Tune, x: np.ndarray, notes: list[Note], zero: int) -> list[tuple[Note, float]]:
-    """Notes heard more than 12 ms later than most of their instrument.
+def _late(tune: Tune, dump: Dump, notes: list[Note], zero: int) -> list[tuple[Note, float]]:
+    """Notes of one voice that stay silent for more than 12 ms, because their envelope waits.
 
-    The envelope of the SID can start late if the note before it was released a tick too early."""
-    step = RATE // 200
-    size = len(x) // step
-    # the change from sample to sample, as an offset of the filter is not a sound
-    power = np.abs(np.diff(x, append=x[-1:])[: size * step]).reshape(size, step).mean(axis=1)
-    level = np.convolve(power, np.ones(3) / 3, "same")
-    found = defaultdict(list)
-    for note in notes:
-        a, b = (_sample(tune, row, zero) // step for row in (note.row, note.end))
-        part = level[a : min(a + 20, b - 1)]  # not the attack of the next note
-        if len(part) >= 6 and part.max() > 0:
-            wait = int(np.argmax(part > part.max() / 4)) * 1000 * step / RATE
-            found[note.instrument.name].append((note, wait))
+    From the registers, not from the sound: the first wave of a low note can take longer."""
+    if not notes:
+        return []
+    waits = {
+        int(at // tune.tick): ms for at, ms, level in _waits(dump, notes[0].voice) if level < 64
+    }
+    starts = ((note, round(tune.at(note.row) - tune.at(zero))) for note in notes)
+    return [(note, waits[tick]) for note, tick in starts if waits.get(tick, 0) > 12]
+
+
+def _waits(dump: Dump, voice: int) -> list[tuple[float, float, int]]:
+    """Each attack of a voice: its cycle, the ms until the envelope rises, and its level before.
+
+    A counter goes up in every cycle, and the envelope moves when it is equal to the period of the
+    present rate. If it is above a new, shorter period, it first has to go round, at 32768."""
     out = []
-    for heard in found.values():
-        usual = float(np.median([ms for _, ms in heard]))
-        out += [(note, ms - usual) for note, ms in heard if ms > usual + 12]
-    return sorted(out, key=lambda item: item[0].row)
+    count = part = level = attack = decay = sustain = release = 0
+    now, state, since = 0.0, "release", None
+    rows = [(at, reg - 7 * voice, value) for at, reg, value in dump if reg // 7 == voice]
+    for at, reg, value in [*rows, (dump[-1][0], -1, 0)]:
+        while True:
+            period = PERIODS[{"attack": attack, "decay": decay, "release": release}[state]]
+            need = (period - count) % 32768 or 32768
+            if now + need > at:
+                count, now = int(count + at - now) % 32768, at
+                break
+            now, count = now + need, 0
+            if state == "attack":
+                if since is not None:
+                    out.append((since, (now - since - period) / sound.PAL * 1000, level))
+                    since = None
+                level, part = min(255, level + 1), 0
+                state = "decay" if level == 255 else state
+            elif level == (17 * sustain if state == "decay" else 0):
+                now += (at - now) // period * period  # nothing changes until the next write
+            else:
+                part += 1
+                if part >= next(n for above, n in SLOWER if level > above):
+                    level, part = level - 1, 0
+        if reg == 5:
+            attack, decay = value >> 4, value & 15
+        elif reg == 6:
+            sustain, release = value >> 4, value & 15
+        elif reg == 4 and value & 1 and state == "release":
+            state, since = "attack", at
+        elif reg == 4 and not value & 1:
+            if since is not None:  # over before the envelope rises
+                out.append((since, (at - since) / sound.PAL * 1000, level))
+            state, since = "release", None
+    return out
 
 
 def _clashes(tune: Tune, first: int, last: int) -> dict[tuple[int, int, int], int]:
