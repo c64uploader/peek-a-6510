@@ -26,8 +26,8 @@ from typing import Literal
 from .. import sound
 from .._text import Text
 from ..sound import Dump, SidRun, np
+from . import heard, melody, patterns, score
 from . import notes as reader
-from . import patterns, score
 from .instrument import Sweep
 from .registers import FRAME, cutoff, from_dump, note_name
 from .tune import Tune
@@ -169,7 +169,7 @@ class Transcript:
         return self.overview()
 
     def __str__(self) -> str:
-        parts = [self.overview(), "SOUNDS", self.sounds(), self._patterns.text()]
+        parts: list[str] = [self.overview(), "SOUNDS", self.sounds(), self._patterns.text()]
         if form := self._patterns.form():
             parts += ["FORM", form]
         return "\n\n".join(parts)
@@ -338,7 +338,8 @@ class Transcript:
             differ = [
                 k
                 for k in {**other, **about}
-                if other.get(k) != about.get(k)
+                if k not in ("loud", "bright")  # two sounds are hardly ever the same there
+                and other.get(k) != about.get(k)
                 and not all(re.fullmatch(r"\w+\.\.\w+", x.get(k, "0..0")) for x in (other, about))
             ]
             same = [k for k in about if other.get(k) == about[k] and k in ("wave", "adsr", "pitch")]
@@ -388,7 +389,50 @@ class Transcript:
             about["noise"] += f", from tick {x.first}"
         if late := sum(hit.late for hit in s.hits):
             about["late"] = f"the end is a tick longer in {late} of the notes"
-        return about | self._bend(s) | self._sweeps(s)
+        return about | self._bend(s) | self._sweeps(s) | self._sounding(s)
+
+    @cached_property
+    def _measured(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """Loudness and brightness of each voice in each tick, if there is a SID to play it."""
+        try:
+            sound.require("residfp")
+        except ImportError:
+            return None
+        at = np.arange(len(self.states) + len(self.pauses))
+        at = at[~np.isin(at, self.pauses)][: len(self.states)]
+        return heard.measure(self.dump, self.states, at, self.tick, self.clock, self.chip)
+
+    def _sounding(self, s: reader.Sound) -> dict[str, str]:
+        """What is heard: until the gate goes off, and then after `|`."""
+        if not self._measured:
+            return {}
+        cuts = []  # the start of each note, where its gate goes off, and its end
+        for hit in s.hits:
+            gate = self.states[hit.start : hit.stop, 7 * hit.voice + 4] & 1
+            closed = np.flatnonzero(gate[1:] < gate[:-1])
+            cuts.append((hit.start, hit.start + int(closed[0]) + 1 if len(closed) else hit.stop))
+
+        def parts(values: np.ndarray) -> tuple[list[np.ndarray], list[np.ndarray]]:
+            both = list(zip(s.hits, cuts, strict=True))
+            return [values[h.voice, a:b] for h, (a, b) in both], [
+                values[h.voice, b : h.stop] for h, (_, b) in both
+            ]
+
+        loud, bright = map(parts, self._measured)
+        on, off = (heard.digits(heard.usual(x), 0.7) for x in loud)
+        away = max(heard.differ(loud[0], on, 2), heard.differ(loud[1], off))
+        while off[-2:] == ["0", "0"]:
+            off.pop()
+        # silence has no colour
+        colour = (heard.digits(heard.usual(x), 0.9) for x in bright)
+        colour = [x[: len(y)] for x, y in zip(colour, (on, off), strict=True)]
+        out = {
+            name: " | ".join(fold(x, 16) for x in both if x)
+            for name, both in (("loud", (on, off)), ("bright", colour))
+        }
+        if away >= 3:
+            out["loud"] += f"; notes differ by {away:.0f}"
+        return out
 
     @cached_property
     def _registers(self) -> dict[str, tuple[int, int, int]]:
@@ -513,8 +557,10 @@ class Transcript:
                 filtered.append(cutoff(part))
         out = {}
         begin = min(range(len(s.hits)), key=lambda n: s.hits[n].start)  # the first note
+        if own := self._filter(s):
+            out["filter"] = own
         for name, found in (("width", pulse), ("cutoff", filtered)):
-            if len(found) < len(s.hits):
+            if len(found) < len(s.hits) or name == "cutoff" and own:
                 continue
             long = max(found, key=len)
             same = all((x == long[: len(x)]).all() for x in found)
@@ -534,6 +580,77 @@ class Transcript:
                 low, high = f"{all_.min():03x}", f"{all_.max():03x}"
                 out[name] = low if low == high else f"{low}..{high}"
         return out
+
+    def _filter(self, s: reader.Sound) -> str:
+        """What the filter does in the ticks of a note, as in a score: `low res a cutoff 600 -39*9`.
+        Only if it is the same in nine of ten notes: else another voice moves it."""
+        notes = []
+        for hit in s.hits:
+            part = self.states[hit.start : hit.stop - hit.rest]
+            if (part[:, 23] >> hit.voice & 1).mean() < 0.5:
+                return ""
+            every = zip(part[:, 24] >> 4 & 7, part[:, 23] >> 4, cutoff(part), strict=True)
+            notes.append([tuple(map(int, x)) for x in every])
+        ticks: list[tuple[int, ...]] = []
+        longest = max(map(len, notes))
+        end = longest
+        for i in range(longest):
+            there = [x[i] for x in notes if len(x) > i]
+            value, count = Counter(there).most_common(1)[0]
+            if count >= 0.9 * len(there):
+                ticks.append(value)
+            elif i:
+                end = i
+                break
+        if 0 < len(ticks) < end:  # the first tick still has the filter of the note before
+            ticks.insert(0, ticks[0])
+        if len(ticks) < min(6, longest - 1) or not all(kind for kind, *_ in ticks):
+            return ""
+        res = Counter(x for _, x, _ in ticks).most_common(1)[0][0]
+        words, before = [], (ticks[0][0], None)
+        for kind, _, value in ticks:
+            old_kind, old = before
+            if kind != old_kind:
+                words.append(f"{FILTERS[kind]} {value:03x}")
+            elif old is None or abs(value - old) > 0x100:
+                words.append(f"{value:03x}")
+            else:
+                words.append(f"{'-' if value < old else '+'}{abs(value - old):x}")
+            before = kind, value
+        more = " ..." if end < longest else ""
+        return f"{FILTERS[ticks[0][0]]} res {res:x} cutoff {_loop(words)}{more}"
+
+    def melody(
+        self,
+        first: int = 0,
+        last: int | None = None,
+        *,
+        voice: int | None = None,
+        ticks: int | None = None,
+    ) -> Text:
+        """The voice that leads, in lines of `ticks`: what comes again, and what is changed. Both
+        are guessed if you do not say them: `melody(1796, 3140, voice=2, ticks=224)`."""
+        ticks = ticks or melody.length(self._sounds)
+        if not first:  # where most voices start a pattern together, or the first note
+            form = [int(x.split(":")[0]) for x in self._patterns.form().splitlines()]
+            at = Counter(x % ticks for x in form).most_common(1)
+            first = at[0][0] if at else min(x[0] for x in self.attacks if x)
+        loud = self._measured[0] if self._measured else None
+        end = min(last or len(self.states), len(self.states))
+        found = melody.lines(
+            self._sounds, ticks, first, end, loud, None if voice is None else voice - 1
+        )
+        if not found:
+            return Text("")
+        used = {x.touch for line in found for x in line.marks}
+        known = {
+            s.name: melody.touch(s, self.states, self._measured, bool(self._bend(s)))
+            for s in self._sounds
+            if s.name in used
+        }
+        found, legend = melody.touches(found, known)
+        about = "\n".join(f"{letter}  {text}" for letter, text in legend)
+        return Text(f"{about}\n\nlines of {ticks} ticks, {melody.text(found)}")
 
     def music(self) -> Text:
         """The patterns, and what each voice plays."""

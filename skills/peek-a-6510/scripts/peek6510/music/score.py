@@ -706,7 +706,7 @@ class _Parser:
         self.new(name, self.sections)
         if source not in self.sections:
             raise ValueError(f"there is no section {source} yet")
-        lines, louder = self.sections[source], 0
+        lines, louder, higher = self.sections[source], 0, 0
         for word in words:
             if m := re.fullmatch(r"(\d+)(?:-(\d+))?", word):
                 first, last = int(m[1]), int(m[2] or m[1])
@@ -715,10 +715,25 @@ class _Parser:
                 lines = self.sections[source][first - 1 : last]
             elif re.fullmatch(r"v[+-]\d+", word):
                 louder = int(word[1:])
+            elif re.fullmatch(r"[+-]\d+", word):
+                higher = int(word)
             else:
-                raise ValueError(f"cannot read `{word}`; use `{name} = {source} 3-6 v-2`")
+                raise ValueError(f"cannot read `{word}`; use `{name} = {source} 3-6 v-2 +5`")
+
+        def moved(cell: Cell) -> Cell:
+            return [
+                replace(x, pitch=x.pitch + higher) if x.kind in ("note", "tied", "slide") else x
+                for x in cell
+            ]
+
         self.sections[name] = [
-            _Line(max(0, min(15, x.volume + louder)), list(x.cells), f"{name}.{n}", number, x.tempo)
+            _Line(
+                max(0, min(15, x.volume + louder)),
+                [moved(cell) for cell in x.cells],
+                f"{name}.{n}",
+                number,
+                x.tempo,
+            )
             for n, x in enumerate(lines, 1)
         ]
         if self.sections[name]:

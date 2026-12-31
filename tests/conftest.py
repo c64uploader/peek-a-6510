@@ -32,6 +32,19 @@ def _wait_for_port(host: str, port: int, timeout: float = 10.0) -> None:
     raise TimeoutError(f"Timed out waiting for {host}:{port} to accept connections")
 
 
+@pytest.fixture(autouse=True)
+def silent(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Transcripts without the lines that need a rendered SID: they take seconds for each song."""
+    if request.path.name.startswith("test_music") and request.path.stem not in (
+        "test_music_heard",
+        "test_music_melody",
+    ):
+        pytest.importorskip("numpy")
+        from peek6510.music.transcript import Transcript
+
+        monkeypatch.setattr(Transcript, "_measured", None)
+
+
 @pytest.fixture(scope="session")
 def vice_proc() -> Generator[tuple[subprocess.Popen[bytes], str]]:
     """Launch one headless x64sc instance per test session."""

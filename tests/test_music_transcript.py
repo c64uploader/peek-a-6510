@@ -506,6 +506,30 @@ def test_rare_sounds_have_one_line() -> None:
     assert a.sounds(2).startswith("S2 voice 1: 1 note, C4\n  wave   81*2 41* 40*2\n  adsr   09/a8*")
 
 
+def test_the_filter_of_a_sound_can_be_copied() -> None:
+    """Also if its type changes, and if another sound of the voice has another filter."""
+    lines = ["low res 8 cutoff 1c0 low+band 012 -4 +0*", "high res 8 cutoff 780 -90 +0*"]
+    text = f"filter f {lines[0]}\nfilter g {lines[1]}\nsound a wave 41* adsr 09/a8 filter f\n"
+    text += "sound b wave 21* adsr 09/a8 filter g\nsound c wave 11* adsr 09/a8\n"
+    text += "| @a C2:4 @b C3:4 @a E2:4 @b E3:4 | . | @c C5:16\n" * 4
+    a = music.transcribe(music.parse("tempo 6\nbar 16\n" + text))
+    found = {x.strip() for x in a.sounds().splitlines() if x.startswith("  filter")}
+    assert found == {f"filter {x}" for x in lines}
+
+
+def test_a_filter_that_starts_in_the_second_tick_keeps_its_place() -> None:
+    """The first tick has the filter of the note before, which is not always the same."""
+    text = "filter f low res 8 cutoff 600 -90*4\nfilter g low res 8 cutoff 100\n"
+    text += "sound a wave 41* adsr 09/a8 filter f\nsound b wave 21* adsr 09/a8 filter g\n"
+    a = music.transcribe(music.parse("tempo 6\nbar 8\n" + text + "| @a C2:4 @b C3:4 | . | .\n" * 8))
+    states = a.states
+    starts = [x for x in a.attacks[0] if (states[x + 1, 4] & 0x40)]
+    for i, x in enumerate(starts):  # as a player that writes the filter one tick later
+        states[x + 1 : x + 12, 21:23] = states[x : x + 11, 21:23].copy()
+        states[x, 22] = 0x10 + i
+    assert "filter low res 8 cutoff 600 +0 -90*4 +0*" in a.sounds(voice=1)
+
+
 def test_width_and_cutoff_only_where_they_can_be_copied() -> None:
     text = "sound p wave 41* adsr 09/a8 width 380..c80 +20\nsound q wave 41* adsr 0a/a8 filter f\n"
     text = "filter f low res a cutoff 600 /200:10\n" + text

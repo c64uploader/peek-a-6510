@@ -71,13 +71,15 @@ One line is one bar: `v VOLUME | voice 1 | voice 2 | voice 3`. The lengths in a 
 | `A:` | the bars below are section A |
 | `B = A` | section B is a copy of A |
 | `B = A 1-2 v-3` | only bars 1 and 2, and 3 steps softer |
+| `B = A +5` | all notes 5 semitones higher, `-2`: lower. A bar that you replace, `B.3`, is as you write it |
 | `tempo 7` | on a line before a bar: the tempo from this bar on |
 | `tempo 8 6` | swing: rows of 8 and of 6 ticks in turn, from the start of each bar. With 2 rows per eighth note the offbeat sixteenths come late. `tempo 8 8 6 6` swings the eighths. 2 or 4 numbers, and `bar` is a multiple of that |
 | `B.3 \| C4:16 \| = \| =` | another bar 3 in B; `=` keeps that voice |
 | `chord Am A3 C4 E4` | a name for some notes, for `up(Am)` and `[Am]` |
 | `fig beat = :4 @kick 1 @bass 1 @snare 1 @bass 2` | a figure: a shape that comes again with other notes. `1` is the first note in the brackets |
 | `fig stab = @chip .:2 [1 2 3]:2 .:4 [1 2 3]:8` | a rhythm for a chord on one voice: `stab(Am)` |
-| `beat(F2 C3)` | the figure with these notes. The lengths and sounds in it do not change those of the voice |
+| `B = A` with another sound | a copy keeps the sounds of A, also after a bar that you replace: write the `@sound` in each replaced bar, or write the section again |
+| `beat(F2 C3)` | the figure with these notes, or with one chord name alone: `up(Am)`, not `up(Am B4)`. The lengths and sounds in it do not change those of the voice |
 
 ## Sounds
 

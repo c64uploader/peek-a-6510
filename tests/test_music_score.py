@@ -75,6 +75,22 @@ def test_sections_are_copied_and_changed() -> None:
     assert t.sections == {"A": 1, "B": 3}
 
 
+def test_a_section_comes_again_higher() -> None:
+    body = "A:\n| @a C4:4 /D4:1 ~D4:3 | up(Dm) | @b C2:4 .:4\nB = A +3\nB.1 | = | = | C2:8\n"
+    body += "C = A v-2 -12"
+    t = make(body)
+    assert [(n.pitch, n.ties) for n in t.notes if n.voice == 0] == [
+        (60, [(4, 62), (5, 62)]),
+        (63, [(4, 65), (5, 65)]),
+        (48, [(4, 50), (5, 50)]),
+    ]
+    assert [p for *_, p in pitches(t, 1)] == ["D3", "F3", "A3", "F3", "G#3", "C4", "D2", "F2", "A2"]
+    assert [p for *_, p in pitches(t, 2)] == ["C2", "C2", "C1"]
+    chords = "sound q wave 41* adsr 09/a8 arp 2\nA:\n| @q [Dm]:8 | . | .\nB = A +2"
+    first, second = make(chords).notes
+    assert (first.pitch, second.pitch) == (50, 52) and first.tables == second.tables
+
+
 def test_all_mistakes_are_reported_with_their_lines() -> None:
     text = problems("| @a C4:7 | . | .\n| @x C4:8 | . | .\n| H4:8 | . | .\n| C4:8 | .")
     assert [line.split(":")[0] for line in text.splitlines()] == [f"line {n}" for n in range(9, 13)]

@@ -57,9 +57,9 @@ b = music.transcribe("/music/b.sid").export("/tmp/b.txt")
 EOF
 ```
 
-Then read all the files, in the same turn. Each has 3,000 to 17,000 characters, a few have up to 25,000. Do not print a transcript in the session: pysess cuts long output.
+Then read all the files, in the same turn. Each has 4,000 to 20,000 characters, a few have up to 30,000. Do not print a transcript in the session: pysess cuts long output.
 
-A `.sid` takes about 3 s, one after another. A program recorded in VICE takes about 30 s: record several at the same time, also in this one call:
+A `.sid` takes about 12 s for 180 s of music, most of it to hear its voices: start several with `pysess.bg`, at most three at a time. A program recorded in VICE takes about 30 s: record several at the same time, also in this one call:
 
 ```python
 f, g = (pysess.bg(music.transcribe, p) for p in ("/music/a.prg", "/music/b.prg"))
@@ -141,18 +141,24 @@ The lines go tick by tick from the start of a note.
 - `vib 10 0.2 after 24 rise 24`: a regular vibrato: 10 ticks up and down, 0.2 semitones, from tick 24 on, at its full depth 24 ticks later. `=c` in place of the depth: steps of the frequency register.
 - `bend`: how far another vibrato or a small slide goes.
 - A note starts when the gate opens. Some players leave it open and restart the voice with the test bit, `09`. The note then starts at the first `09`, and is heard when the `09` ends.
-- `width`, `cutoff`: tick by tick if it is the same in all notes, with `+20` for a step. `380..c80 +20`: a sweep between these limits, 20 in each tick, which goes on from note to note; `every 2`: in each second tick; `from 800`: where the first note starts; `from 800 reset`: each note starts there again. The limits are the lowest and highest width that were played, so short notes may not show the real ones. The first tick can have the value of the note before. `180..b70` without a step: only the lowest and the highest width in all notes. No `cutoff` line: it differs from note to note. The SID has one filter for all voices: the overview says which sounds make the cutoff jump. Width `w` and `1000 - w` sound the same.
+- `width`, `cutoff`: tick by tick if it is the same in all notes, with `+20` for a step. `380..c80 +20`: a sweep between these limits, 20 in each tick, which goes on from note to note; `every 2`: in each second tick; `from 800`: where the first note starts; `from 800 reset`: each note starts there again. The limits are the lowest and highest width that were played, so short notes may not show the real ones. The first tick can have the value of the note before. `180..b70` without a step: only the lowest and the highest width in all notes. No `filter` and no `cutoff` line: it differs from note to note, or the sound is not filtered. The SID has one filter for all voices: the overview says which sounds make the cutoff jump. Width `w` and `1000 - w` sound the same.
+- `filter`: what the filter does while the note plays, tick by tick, if it is the same in nearly all notes. Without this line, another voice or a slow sweep moves it.
 - `late`: in so many of the notes, the first value of the end lasts a tick longer.
 - Several sounds with the same waveform and envelope, but another number of ticks with the gate on, are often one instrument of the composer.
 - `S5 ...; as S2, but`: all lines of S2, except the ones shown.
 - `S52 ...; as S4, other pitch width`: one of the sounds that together have only a tenth of the notes. It is most like S4, and these lines are not the same. `a.sounds(52)` shows them.
+
+- `loud 7 4 | b 8 6 5*3 0`: what is **heard** of the voice alone, one digit for each tick, in steps of 3 dB. `f` is the loudest tick of the song, so the digits of all voices compare; `0` is silence. `|`: here the gate goes off, and the rest is what still rings. Digits up to the next attack mean that the notes flow into each other, although the gate closes; `0` before it is a pause that you hear. The first one or two ticks can still be the note before. The line is the middle of all notes; a shorter note has less of each part, and the next attack cuts it. `notes differ by 5`: one in ten ticks is that far off, mostly because the filter or a neighbour in the same filter moves.
+- `bright 8 7 8*3 | 5*2`: the colour in the same ticks. `0` is 125 Hz, two steps are an octave. Falling digits are a filter that closes.
+- A sound is also what the ones around it are not: two sounds with the same notes and `loud` three steps apart are a note and its echo; one step apart is hardly heard.
 
 ### Take a sound over
 
 The lines of a sound are the language of a score: write `sound NAME`, and put them below, indented. Then change them: these are examples to learn from.
 
 - `wave`, `adsr`, `hr`, `pitch`, `arp`, `width` and `vib` can be copied. A gate that closes early, `41*5 40*`, goes into the score as it is.
-- `cutoff` belongs in a filter: `filter wah low res 8 cutoff ...`. Type and resonance are in the overview.
+- `filter low res 8 cutoff 1c0 low+band 012 -4 +0*`: give it a name, `filter thump low res 8 cutoff ...`, and write `filter thump` in the sound. The type can change between the cutoffs. In drums and basses these few ticks are a large part of the sound. A `cutoff` line without it is a sweep that goes on from note to note.
+- `loud` and `bright` are results: they are not in a score, but you can see yours in `music.transcribe(t)`.
 - `bend`, `late`, `noise`, a `width` without its step, and lists with `...` or `.` only describe: leave them out, and write a `vib` or a `pitch` of your own.
 - An end such as `41* 40*3` with `00/00*3` is what each sound has without it: `wave 41*` and `adsr 09/a8` are enough.
 
@@ -167,10 +173,26 @@ The lines of a sound are the language of a score: write `sound NAME`, and put th
 | another pitch after the gate is off | a quiet second note in the release, often from the chord |
 | pitch that moves at the end of a note | a fall, or a slide into the next note: `C3:10 /D3:2` |
 
+### From a transcript to a score
+
+| Transcript | Score |
+|---|---|
+| `C5:12`, in ticks | in rows: with `tempo 6` it is `C5:2`. The same `:6` is a short note in one text and a long one in the other |
+| lengths of 7 and 8 ticks that take turns, 15 for two | `tempo 8 7` |
+| `~D4` a tick beside a row | on the row |
+| a pattern that starts or ends inside a bar | cut at the bar line. The end of a note that goes on is `>:1` at the start of the next bar |
+| `P4` again and again | a `fig`, or a section that is copied |
+| `P4+5` | the same figure with other notes, or a section: `B = A +5` |
+| `hit` | a note all the same: take the pitch in the first line of its sound. A figure can have such fixed notes: `@snare Bb3:2` |
+| `.` after a note that still rings: digits after `\|` in `loud` | the note with its rest as one length, in a sound that closes the gate early: `wave 41*5 40*`. A `.` in a score cuts the note off, unless the sound has `hr 0` |
+
 ### What to look for
+
+Keep all references in view, whole. Do not reduce them to averages such as "25% of the notes are joined": what matters is where in a phrase something happens, and what changes when the phrase comes back.
 
 - **Sounds:** what makes each one work?
 - **Voices:** what does each voice do, and when does it change its job? How do the voices leave room for each other, in time and in pitch?
+- **Phrases:** how does the voice that leads go from note to note: does it ring on, stop, join or slide, and on which notes? Where does it rest, and what fills the rest?
 - **Main idea:** how is it built, how does it come back, and what is changed then?
 - **Form:** which patterns come back, and when? How long are the parts, in ticks and then in bars? What announces a new part?
 - **Harmony:** read the chords in `[...]` with the bass: how do they move together? Where is tension, and how is it resolved?
@@ -179,12 +201,15 @@ The songs belong to their authors: learn from them, but do not publish them or u
 
 ## 2. Compose
 
-1. **Plan** in a few lines: answer the same questions for your own tune, the sections with their mood, the quietest and the fullest place.
-2. **Write** the whole score to a file, then load and check it in the same turn. Fix all listed mistakes in one go.
+1. **Read all references, whole.** Say in a few lines for each one what repeats, what changes when it returns, and what the voices do against each other. Do not ask the user to choose a passage: a wish for a style, a mood or a length is enough.
+2. **Write a new song of the same kind,** from its start to its end, with all voices of a passage together, as they will sound. A rhythm is made by the voices against each other: a melody that is written first, with drums and chords put under it later, loses it.
+3. **Read it back** in the language of the references: `music.transcribe(t).export("/tmp/new.txt")`. Read this text next to theirs. How do the voices start their patterns together in `FORM`, what comes again in `SONG`, and how long are the parts, there and in yours? Where yours does something that none of them would do, decide if you want it.
+4. **Check** it as described in the next part.
+
+Write the whole score to a file, then load and check it in the same turn. Fix all listed mistakes in one go.
 
 - All melodies, bass lines, drum patterns and chord sequences are new. Make your own sounds, with the tricks that fit this tune.
 - If you take over a rhythm, take over what makes it work. A short bass note before the bar line that repeats the old note is a push; the same place with the note of the next chord sounds like a mistake.
-- A melody mostly goes from note to note. Give every slide a reason, and leave rests to breathe.
 - A bar of bass or drums that comes again on other notes is a figure: `fig beat = ...`, then `beat(F2 C3)`. For a chord on one voice, write its tones, `[E4 G4 C5]:8`, and `arp 2` in the sound.
 - Keep the hard restart of 3 ticks, the default. `hr 2` leaves a shorter gap between fast notes, and with the default `tick` it is as safe. For a melody that should flow without gaps write the end in that sound: `wave 41* 40` with `adsr 2a/c9* 0f/00`.
 
@@ -223,6 +248,8 @@ pysess exec tune -t 30 -c 't2 = t.edit("adsr 2d/58", "adsr 4d/58"); r2 = t2.chec
 | `attack` | How loud the start of a note gets, and how fast, compared with the sounds of voice 1: `+6 dB in 10 ms` is louder than those. Average loudness hides short, hard attacks. Many quiet notes with strong starts ruin a soft piece: use a slow attack and close the gate early, `wave 11*4 10*` |
 | `almost silent` | Is the note too short for its attack? |
 | `C64` | Does it build? Is one part much larger than you expect? Many table rows come from effects written out tick by tick: use a group, `(+0*2 +7*2)*`, steps, `vib` or a sweep |
+
+If you changed more than a few notes, read the transcript of your tune next to the references again. Put a phrase of yours under a phrase of a reference with the same job. What do they do with a note that yours do not? Is a change that you planned, such as an echo or a note that rings, there in `loud`? This is not about the same numbers: it shows what you have not thought of.
 
 Then read the tune again as a listener, bar by bar. What does every phrase do: state the idea, answer it, change it, contrast, close? Rewrite the ones that do nothing. Where a voice has two jobs, does one cut off a note of the other that should ring?
 
