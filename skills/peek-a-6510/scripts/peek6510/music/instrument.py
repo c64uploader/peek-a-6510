@@ -125,9 +125,8 @@ class Filter:
     """The one filter of the SID: its type, cutoff and resonance."""
 
     name: str
-    mode: Table  # bits 4 to 7 of $D418
+    mode: Table  # bits 4 to 7 of $D418, and the resonance in bits 0 to 3
     cutoff: Table  # 11 bits
-    res: int = 0
     voices: int = 7  # bits, for a filter that plays on its own
     fm: int = 0  # how far the output of voice 3 moves the upper 8 bits of the cutoff
 
@@ -155,6 +154,7 @@ class Instrument:
     glide: int = 0  # a new pitch goes 1/2**glide of the way that is left in each tick
     glide_now: bool = False  # a new note moves on its first tick, not after it
     arp: tuple[int, ...] = ()  # ticks of each tone of a chord, or one number for all
+    wait: bool = False  # the gate opens after `adsr` is written: the envelope of the SID is late
 
     @property
     def end(self) -> int:

@@ -12,7 +12,7 @@ np = pytest.importorskip("numpy")
 pytest.importorskip("py65")
 
 from peek6510 import music, sound  # noqa: E402
-from peek6510.music import instrument, player  # noqa: E402
+from peek6510.music import check, instrument, player  # noqa: E402
 
 ROOT = Path(__file__).parent.parent / "skills/peek-a-6510"
 needs_cl65 = pytest.mark.skipif(shutil.which("cl65") is None, reason="cl65 not found on PATH")
@@ -68,6 +68,21 @@ def compare(t: music.Tune, path: Path) -> list[list[int]]:
 @pytest.mark.parametrize("speed", ["", "tick 4914\n"])
 def test_the_player_writes_the_registers_of_the_tune(speed: str, tmp_path: Path) -> None:
     assert compare(music.parse(speed + SMALL), tmp_path / "x.sid") == []
+
+
+@needs_cl65
+def test_a_late_envelope(tmp_path: Path) -> None:
+    """The ADSR delay needs 10 to 31 cycles between the release and the gate, for any release."""
+    lines = [f"sound s{n} wave 81 41* adsr 0{n:x}/6{n:x} wait sid" for n in range(1, 16)]
+    text = "tempo 8\nbar 15\n" + "\n".join(lines) + "\nsound plain wave 41* adsr 09/a8\n"
+    row = " ".join(f"@s{n} C3:1" for n in range(1, 16))
+    t = music.parse(text + f"| {row} | {row} | {row}\n| @plain C3:15 | {row} | {row}\n")
+    assert compare(t, tmp_path / "x.sid") == []
+    run = sound.run_sid(tmp_path / "x.sid", seconds=4.8)
+    for dump in (t.dump(), run.dump):
+        for voice in range(3):
+            late = [ms for _, ms, _ in check.waits(dump, voice)][1:15]
+            assert len(late) == 14 and all(32 < ms < 34 for ms in late), voice
 
 
 MOVING = """

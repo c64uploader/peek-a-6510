@@ -52,8 +52,9 @@ def cutoff(states: np.ndarray) -> np.ndarray:
     return states[:, 21] & 7 | (states[:, 22] & 255) << 3
 
 
-def to_dump(registers: np.ndarray, tick: int = FRAME) -> Dump:
-    """The changes in a table of 25 registers per tick, as a list of register writes."""
+def to_dump(registers: np.ndarray, tick: int = FRAME, late: np.ndarray | None = None) -> Dump:
+    """The changes in a table of 25 registers per tick, as a list of register writes. `late`: the
+    ticks in which the gate of a voice comes 14 cycles after its `adsr`."""
     dump: Dump = []
     last = [-1] * 25
     for f, row in enumerate(registers.tolist()):
@@ -61,6 +62,8 @@ def to_dump(registers: np.ndarray, tick: int = FRAME) -> Dump:
             if value != last[reg]:
                 voice, part = divmod(reg, 7)
                 delay = 300 + 400 * voice + 14 * part if voice < 3 else 1700 + reg
+                if part == 4 and voice < 3 and late is not None and late[f, voice]:
+                    delay = 398 + 400 * voice
                 dump.append((f * tick + delay, reg, value))
                 last[reg] = value
-    return dump
+    return sorted(dump) if late is not None else dump

@@ -119,6 +119,7 @@ A sound says tick by tick what a note does. Its parts stand in one line, or inde
 | `width` | pulse width; `380..c80 +20 from 800`: up and down between two limits, on from note to note |
 | `vib` | `vib 8 0.1 after 20`: a swing of 8 ticks and 0.1 semitones, 20 ticks after the start |
 | `filter` | the name of a filter, which starts again with each note |
+| `wait` | `wait sid`: the envelope starts 33 ms after the note, and the other lists run on. It is in sounds that you take over from a transcript |
 | `hr` | the ticks before the next note in which the gate is off and `adsr` is `00/00`, so that it starts clean. Without it 3, which is right for nearly all sounds |
 
 ## Mistakes that give no error

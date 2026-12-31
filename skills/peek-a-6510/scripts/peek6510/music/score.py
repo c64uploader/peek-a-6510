@@ -8,6 +8,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from itertools import groupby
+from math import lcm
 from pathlib import Path
 
 from .._text import Text
@@ -16,7 +18,7 @@ from .registers import FRAME
 from .tune import Bar, Note, Play, Tune
 
 PITCHES = {"C": 0, "D": 2, "E": 4, "F": 5, "G": 7, "A": 9, "B": 11}
-PARTS = ("wave", "adsr", "pitch", "width", "vib", "filter", "hr", "glide", "skip", "arp")
+PARTS = ("wave", "adsr", "pitch", "width", "vib", "filter", "hr", "glide", "skip", "arp", "wait")
 OWN = ("wave", "pitch", "width", "filter")  # each sound has its own, and there is no default
 WAVES = "11 triangle, 21 saw, 41 pulse, 81 noise"
 
@@ -84,6 +86,7 @@ _LISTS = {
         r"=[0-9a-f]{1,4}|[+-]\d+(?:\.\d+)?", "`+12`, `-0.5` or `=1c00`", _bend, ramps=True
     ),
     "width": _Kind(_HEX, "`800`, `+20*30` or `800*`", _hex, 0xFFF, steps=True, ramps=True),
+    "res": _Kind(r"[0-9a-f]", "`f` or `0*4 f*`", _hex, 0xF),
     "cutoff": _Kind(_HEX, "`600`, `-39*20` or `180*`", _hex, 0x7FF, steps=True, ramps=True),
 }
 
@@ -289,9 +292,7 @@ def _parse_filter(name: str, words: Sequence[str]) -> Filter:
         raise ValueError(f"cannot read `{options[''][0]}`; the list of values is `cutoff 600 ...`")
     if not options.get("cutoff"):
         raise ValueError("the cutoff is missing: `low cutoff 480`, from 000 to 7ff")
-    res = options.get("res", ["0"])
-    if len(res) != 1 or not re.fullmatch(r"[0-9a-f]", res[0]):
-        raise ValueError("`res` needs one digit, 0 to f")
+    res = _list("res", " ".join(options.get("res", ["0"]))).table
     voices = options.get("voices", ["1", "2", "3"])
     if not voices or not set(voices) <= {"1", "2", "3"}:
         raise ValueError("`voices` needs some of 1 2 3")
@@ -307,11 +308,23 @@ def _parse_filter(name: str, words: Sequence[str]) -> Filter:
     mute = 0x80 if "mute3" in options else 0
     made = _list("cutoff", " ".join([words[0], *options["cutoff"]]))
     assert made.modes
-    types = tuple(row._replace(value=row.value | mute) for row in made.modes.rows)
+    modes = _together(made.modes, res, mute)
     bits = sum(1 << int(v) - 1 for v in set(voices))
-    return Filter(
-        name, Table(types, made.modes.loop), made.table, int(res[0], 16), bits, int(fm[0], 16)
-    )
+    return Filter(name, modes, made.table, bits, int(fm[0], 16))
+
+
+def _together(modes: Table, res: Table, mute: int) -> Table:
+    """The type and the resonance of a filter in one table."""
+    start = max(modes.back, res.back)
+    size = lcm(*(len(x.values) - x.back for x in (modes, res)))
+    if size > 240:
+        raise ValueError("the loops in `res` and `cutoff` come together only after 240 ticks")
+    rows, loop = [], 0
+    for part in (range(start), range(start, start + size)):
+        loop = len(rows)
+        both = (modes[j] | mute | res[j] for j in part)
+        rows += [Row(value, len(list(same))) for value, same in groupby(both)]
+    return Table(tuple(rows), loop if len(rows) - loop > 1 else None)
 
 
 @dataclass(frozen=True)
@@ -429,6 +442,10 @@ def _parse_part(name: str, words: Sequence[str]) -> object:
         if words[0] not in ("row", "none"):
             raise ValueError("write `skip row`, or `skip none`")
         return words[0] == "row"
+    if name == "wait":
+        if words not in (["sid"], ["0"]):
+            raise ValueError("use `wait sid`, or `wait 0` to switch it off")
+        return words == ["sid"]
     if name == "hr":
         if _decimal("hr", words[0]) > 255:
             raise ValueError("`hr` takes up to 255 ticks")
@@ -488,6 +505,8 @@ def _make_sound(name: str, parts: Parts, filters: Mapping[str, Filter]) -> Instr
     vib = parts.get("vib", _Vib(None))
     glide, arp = parts.get("glide", (0, False)), parts.get("arp", ())
     assert isinstance(vib, _Vib) and isinstance(glide, tuple) and isinstance(arp, tuple)
+    wait = parts.get("wait", False)
+    assert isinstance(wait, bool)
     return Instrument(
         name,
         wave.table,
@@ -505,6 +524,7 @@ def _make_sound(name: str, parts: Parts, filters: Mapping[str, Filter]) -> Instr
         filters.get(str(chosen)),
         *glide,
         arp,
+        wait,
     )
 
 

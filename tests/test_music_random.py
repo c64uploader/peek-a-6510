@@ -69,6 +69,8 @@ def sound(r: random.Random, number: int) -> str:
         parts.append(f"glide {r.randint(1, 5)}{r.choice(['', ' now'])}")
     # the first two play chords
     parts.append(f"arp {r.randint(1, 3)}" if number < 2 else f"pitch {values(r, 'pitch')}")
+    if r.random() < 0.3:
+        parts.append("wait sid")
     return f"sound s{number} {' '.join(parts)}"
 
 
@@ -101,7 +103,9 @@ def test_random_tunes(seed: int, tmp_path: Path) -> None:
     lines = [f"tempo {r.choice(TEMPOS)}", "bar 16"]
     lines += ["tick 4914"] * (seed % 4 == 0) + ["end fade"] * (seed % 3 == 0)
     for n in range(2):
-        lines.append(f"filter f{n} {r.choice(['low', 'band'])} res 8 cutoff {values(r, 'cutoff')}")
+        res = r.choice(["8", "0*4 f*"])
+        kind = r.choice(["low", "band"])
+        lines.append(f"filter f{n} {kind} res {res} cutoff {values(r, 'cutoff')}")
     lines += [sound(r, n) for n in range(5)]
     for n in range(4):
         if n and r.random() < 0.3:

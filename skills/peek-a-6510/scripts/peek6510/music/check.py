@@ -325,14 +325,18 @@ def _late(tune: Tune, dump: Dump, notes: list[Note], zero: int) -> list[tuple[No
     From the registers, not from the sound: the first wave of a low note can take longer."""
     if not notes:
         return []
-    waits = {
-        int(at // tune.tick): ms for at, ms, level in _waits(dump, notes[0].voice) if level < 64
+    found = {
+        int(at // tune.tick): ms for at, ms, level in waits(dump, notes[0].voice) if level < 64
     }
-    starts = ((note, round(tune.at(note.row) - tune.at(zero))) for note in notes)
-    return [(note, waits[tick]) for note, tick in starts if waits.get(tick, 0) > 12]
+    starts = (
+        (note, round(tune.at(note.row) - tune.at(zero)))
+        for note in notes
+        if not note.instrument.wait
+    )
+    return [(note, found[tick]) for note, tick in starts if found.get(tick, 0) > 12]
 
 
-def _waits(dump: Dump, voice: int) -> list[tuple[float, float, int]]:
+def waits(dump: Dump, voice: int) -> list[tuple[float, float, int]]:
     """Each attack of a voice: its cycle, the ms until the envelope rises, and its level before.
 
     A counter goes up in every cycle, and the envelope moves when it is equal to the period of the

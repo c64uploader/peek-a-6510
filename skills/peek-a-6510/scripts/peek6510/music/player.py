@@ -153,6 +153,7 @@ def data(tune: Tune) -> str:
         f"SKIPS = {int(skips)}",
         f"CHORDS = {int(bool(chords))}",
         f"FADE = {int(tune.fade)}",
+        f"WAITS = {int(any(ins.wait for ins in used))}",
         f"VIB_STEPS = {int(any(ins.vibrato_step for ins in used))}",
         f"ENVELOPES = {int(any(len(set(ins.envelope.values)) > 1 for ins in used))}",
         f"RESETS = {int(any(isinstance(i.width, Sweep) and i.width.reset for i in used))}",
@@ -433,8 +434,8 @@ def _filters(tune: Tune, filters: list[Filter]) -> list[str]:
         out += _bytes("ty_ticks", [ticks for ticks, _ in types.rows])
         out += _bytes("ty_value", [value for _, value in types.rows])
     else:
-        out += _bytes("fi_mode", [item.mode[0] for item in filters])
-    out += _bytes("fi_res", [item.res << 4 for item in filters])
+        out += _bytes("fi_mode", [item.mode[0] & 0xF0 for item in filters])
+        out += _bytes("fi_res", [(item.mode[0] & 15) << 4 for item in filters])
     out += _bytes("fi_voices", [item.voices for item in filters])
     out += _bytes("fi_cutoff", [at & 255 for at in starts])
     if table.banks:
@@ -487,6 +488,8 @@ def _instruments(used: list[Instrument], filters: list[Filter], pitch: _Table) -
         put("env_at", decays.add(ins.envelope_end))
         if any(other.skip_row for other in used):
             put("skip", int(ins.skip_row))
+        if any(other.wait for other in used):
+            put("wait", int(ins.wait))
         put("control", control.add(ins.control))
         at = pitch.add(ins.pitch)
         put("pitch", at & 255)

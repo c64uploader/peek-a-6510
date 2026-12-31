@@ -134,6 +134,7 @@ The lines go tick by tick from the start of a note.
 - `81 41* 40*2`: one tick `81`, two ticks `40` at the end, and `41` in all ticks between them. The value with only a star lasts until the rest fits the length of the note. A note that is too short has less of the start. It always has its first tick, and after that the last ticks of the end. `(+0 +4 +7)*` goes round until then, `(a b)x3` comes three times. `...` leaves out the middle.
 - `wave`: `1x` triangle, `2x` saw, `4x` pulse, `8x` noise, `3x`, `5x` and more are mixtures. With an odd second digit the gate is on; with an even one the sound fades with its release. `x2`, `x3` are sync and `x4`, `x5` ring modulation with the voice before (voice 1 uses voice 3). `08` and `09` are silent.
 - `adsr`: attack, decay `/` sustain, release. `00/00*2` at the end is a hard restart: it lets the next note start clean.
+- `wait sid`: the player writes `adsr` and then the gate. The envelope of the SID then starts late, by 33 ms: of a noise click in the first ticks, only a faint rest is heard, and the hit after it has its full strength.
 - `hr 0`: nothing ends the note before the next one: no gate off, no hard restart.
 - `arp 2`: the notes of this sound are chords, and each tone lasts 2 ticks. `arp 1 2 2`: the ticks of each tone, from the first.
 - `noise 81 =49b8, one tick in 14, from tick 1`: a hi-hat or another drum that goes through the notes. The other lines are as if it was not there, and only the gate goes on as in `wave`.
@@ -156,7 +157,7 @@ The lines go tick by tick from the start of a note.
 
 The lines of a sound are the language of a score: write `sound NAME`, and put them below, indented. Then change them: these are examples to learn from.
 
-- `wave`, `adsr`, `hr`, `pitch`, `arp`, `width` and `vib` can be copied. A gate that closes early, `41*5 40*`, goes into the score as it is.
+- `wave`, `adsr`, `wait`, `hr`, `pitch`, `arp`, `width` and `vib` can be copied. Without its `wait sid`, the envelope of a drum has already fallen when the hit comes, and the hit is weak. A gate that closes early, `41*5 40*`, goes into the score as it is.
 - `filter low res 8 cutoff 1c0 low+band 012 -4 +0*`: give it a name, `filter thump low res 8 cutoff ...`, and write `filter thump` in the sound. The type can change between the cutoffs. In drums and basses these few ticks are a large part of the sound. A `cutoff` line without it is a sweep that goes on from note to note.
 - `loud` and `bright` are results: they are not in a score, but you can see yours in `music.transcribe(t)`.
 - `bend`, `late`, `noise`, a `width` without its step, and lists with `...` or `.` only describe: leave them out, and write a `vib` or a `pitch` of your own.

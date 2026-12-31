@@ -12,7 +12,7 @@ np = pytest.importorskip("numpy")
 
 import transcript_check  # noqa: E402
 from peek6510 import music, sound  # noqa: E402
-from peek6510.music import patterns, registers, transcript  # noqa: E402
+from peek6510.music import check, patterns, registers, transcript  # noqa: E402
 
 EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
 SONG = """tempo 5
@@ -537,6 +537,47 @@ def test_width_and_cutoff_only_where_they_can_be_copied() -> None:
     assert re.search(r"width  38\w\.\.c\w\w \+20 from \w+\n", a.sounds(voice=1) + "\n")
     assert "cutoff 600 -67*4 -66*6 +0*" in a.sounds(voice=2) and "step" not in a.sounds()
     assert "cutoff jumps at the start of S2" in a.overview()
+
+
+WAIT = "sound a wave 01 81 41* adsr 03/b4 width 800 pitch +0 =4e20 +0* wait sid"
+WAITS = "| @a C3:8 E3:4 F3:4 | . | .\n" * 3
+
+
+def test_a_player_that_writes_the_envelope_before_the_gate() -> None:
+    """The ADSR delay of the SID then keeps each note silent at its start."""
+    t = music.parse(f"tempo 3\nbar 16\n{WAIT}\n{WAITS}")
+    assert t.check().late == []
+    at = {note.row: ms for note, (_, ms, _) in zip(t.notes, check.waits(t.dump(), 0), strict=True)}
+    assert all(30 < ms < 34 for row, ms in at.items() if row)
+    assert "\n  wait   sid\n" in music.transcribe(t).sounds()
+    # the same registers, but the gate comes first
+    plain = music.parse(f"tempo 3\nbar 16\n{WAIT}\n{WAITS}".replace("wait sid", "wait 0"))
+    assert (plain.registers() == t.registers()).all()
+    assert "wait" not in music.transcribe(plain).sounds()
+    with pytest.raises(ValueError, match="use `wait sid`"):
+        music.parse(f"tempo 3\nbar 16\n{WAIT[:-3]}2\n{WAITS}")
+
+
+def test_a_width_that_jumps_in_each_note() -> None:
+    """In the first tick it can still be the one of the note before."""
+    lines = "wave 41* adsr 09/a8 width 800*4 220 +10*30 +0*"
+    t = music.parse(f"tempo 5\nbar 16\nsound a {lines}\n" + "| @a C3:8 E3:4 F3:4 | . | .\n" * 4)
+    states = t.registers()
+    for note in t.notes[1:]:
+        at = t.at(note.row)
+        states[at, 2:4] = states[at - 1, 2:4]
+        states[at - 3 : at, 2:4] = states[at - 4, 2:4]
+    a = music.transcribe(registers.to_dump(states), tick=registers.FRAME)
+    assert "width  800 +0*3 220 +10*" in a.sounds()
+
+
+def test_the_resonance_of_a_filter_moves() -> None:
+    t = music.parse(
+        "tempo 5\nbar 16\nfilter f low res 0*4 f* cutoff 780*2 6f0 440 low+band 01c*\n"
+        "sound a wave 41* adsr 09/a8 filter f\n" + "| @a C3:8 E3:4 F3:4 | . | .\n" * 4
+    )
+    assert t.registers()[:6, 23].tolist() == [0x01] * 4 + [0xF1] * 2
+    assert "filter low res 0*4 f* cutoff 780 " in music.transcribe(t).sounds()
 
 
 def test_noise_that_follows_the_note_is_one_sound() -> None:

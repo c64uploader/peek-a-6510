@@ -22,9 +22,9 @@ Open this file only when [music-score.md](./music-score.md) is not enough.
 
 **The end of a note** can also be written, in `wave`, in `adsr` or in both: `wave 41* 40*3` with `adsr 0a/a8* 00/00*3` is the same as `hr 3`. This is how a transcript shows it. An end takes the place of `hr`, so a sound has only one of them. A note that is too short has less of the start, but always its first tick, and after that the last ticks of the end. In the last tick the gate is off.
 
-To switch off what a sound takes from another one or from a default: `vib 0`, `glide 0`, `filter none`, `skip none`.
+To switch off what a sound takes from another one or from a default: `vib 0`, `glide 0`, `filter none`, `skip none`, `wait 0`.
 
-`default hr 2` before the first sound holds for all sounds that do not say it themselves. It also takes `adsr`, `vib`, `glide`, `skip` and `arp`.
+`default hr 2` before the first sound holds for all sounds that do not say it themselves. It also takes `adsr`, `vib`, `glide`, `skip`, `arp` and `wait`.
 
 A tied note or a slide does not start the lists of a sound again. A long slope in a list, such as `/180:20`, goes in whole steps of two sizes and ends exactly at its value. Counted steps must stay inside the limits: `width 800 +20*200` is an error. Steps that are held, `+20*`, go on from `000` after `fff`, like the sound chip does.
 
@@ -76,6 +76,8 @@ These have little use in your own tunes, except the first:
 | `wave 41* 40` with `adsr 2a/c9* 0f/00` | another hard restart: only 1 tick, with attack-decay `0f`. It leaves almost no gap between the notes of a melody |
 | `tuning +35` | a line at the top: all notes 35 cents higher |
 | `vib 8 =c after 20` | each tick adds or takes `$c` in the frequency register, the same at every pitch: 2 ticks up, 4 down, 2 up. Without `rise` |
+| `wait sid` | the gate is written after `adsr`. If the note before ends with release 0, as after a hard restart, and this one has another release and attack 0, its envelope starts 33 ms late: the ADSR delay of the SID, which many players have at each note |
+| `filter thump low res 0*4 f* cutoff ...` | `res` is a list too: here no resonance in the first 4 ticks, then the most |
 | `skip row` | pulse width and vibrato stand still on the first tick of each row |
 | `glide 3` | each new note, also a tied one, slides in from the pitch the voice had: fast at first, then slower. 95% of the way takes about 10 ticks with `glide 2`, 22 with 3, 46 with 4; from 1 to 7. A new note stays on the old pitch for its first tick; with `glide 1 now` it moves on that tick too |
 

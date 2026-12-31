@@ -125,7 +125,7 @@ def test_a_mistake_is_reported_once() -> None:
         ("filter z low res 8", "the cutoff is missing"),
         ("filter z low 200", "the list of values is `cutoff 600 ...`"),
         ("filter z low cutoff 800", "from 0 to 7ff"),
-        ("filter z low res 10 cutoff 200", "one digit"),
+        ("filter z low res 10 cutoff 200", "cannot read `10` in `res`"),
         ("filter z low voices 4 cutoff 200", "some of 1 2 3"),
         ("filter z low cutoff 200 cutoff 300", "`cutoff` is there twice"),
         ("filter vib low cutoff 200", "is a keyword"),

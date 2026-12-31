@@ -110,6 +110,9 @@ sh_phi: .res 3
 sh_ctl: .res 3
 sh_ad:  .res 3
 sh_sr:  .res 3
+.if WAITS
+sh_wait: .res 3                 ; the gate is written after `adsr`
+.endif
 sh_vol: .res 1
 turn:   .res 1                  ; voice that may calculate its swing in this tick
 busy:   .res 1                  ; larger work done in this tick
@@ -262,12 +265,23 @@ tune_play:
     sta $d402+7*V
     lda sh_phi+V
     sta $d403+7*V
+.if WAITS
+    lda sh_wait+V
+    bne :+
+.endif
     lda sh_ctl+V
     sta $d404+7*V
-    lda sh_ad+V
+:   lda sh_ad+V
     sta $d405+7*V
     lda sh_sr+V
     sta $d406+7*V
+.if WAITS                       ; 14 cycles later: the counter of the envelope is then past the
+    lda sh_wait+V               ; period of attack 0, but not yet at the one of any release over 0
+    beq :+
+    lda sh_ctl+V
+    sta $d404+7*V
+:
+.endif
 .endrepeat
 .if FILTERS
 .if FM
@@ -760,6 +774,10 @@ voice:
 .if ENVELOPES
     lda i_envelope,y
     sta e_pos,x
+.endif
+.if WAITS
+    lda i_wait,y
+    sta sh_wait,x
 .endif
     lda i_control,y
     sta c_pos,x
@@ -2014,12 +2032,20 @@ filter_start:                   ; filter Y
     lda ty_ticks,x
     sta f_wait
     lda ty_value,x
+    asl
+    asl
+    asl
+    asl
+    sta f_res
+    lda ty_value,x
+    and #$f0
+    sta f_mode
 .else
     lda fi_mode,y
-.endif
     sta f_mode
     lda fi_res,y
     sta f_res
+.endif
     lda fi_cutoff,y
     sta f_pos
 .if ft_banks
@@ -2053,6 +2079,13 @@ step_filter:
 :   sta f_wait
     sty f_type
     lda ty_value,y
+    asl
+    asl
+    asl
+    asl
+    sta f_res
+    lda ty_value,y
+    and #$f0
     sta f_mode
 @typed:
 .endif

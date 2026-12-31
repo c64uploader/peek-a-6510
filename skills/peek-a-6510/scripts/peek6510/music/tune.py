@@ -358,9 +358,9 @@ class Tune:
             table[f, 21:24] = (
                 0 if now.fm else cutoff & 7,
                 now.upper(cutoff),
-                now.res << 4 | (now.voices if alone else voices),
+                (now.mode[tick] & 15) << 4 | (now.voices if alone else voices),
             )
-            table[f, 24] |= now.mode[tick]
+            table[f, 24] |= now.mode[tick] & 0xF0
             depth[f] = now.fm
         return depth
 
@@ -372,7 +372,10 @@ class Tune:
         table, depth = self._registers()
         stop = len(table) if last == bars else self.at(last * self.rows_per_bar)
         part = slice(self.at((first - 1) * self.rows_per_bar), stop)
-        dump = to_dump(table[part], self.tick)
+        late = np.zeros((len(table), 3), bool)
+        for note in self.notes:
+            late[self.at(note.row) :, note.voice] = note.instrument.wait
+        dump = to_dump(table[part], self.tick, late[part])
         return _fm(dump, table[part], depth[part], self.tick) if depth[part].any() else dump
 
     def render(self, first: int = 1, last: int | None = None, chip: int = 6581) -> np.ndarray:

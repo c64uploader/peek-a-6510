@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from bisect import bisect
 from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -26,7 +27,7 @@ from typing import Literal
 from .. import sound
 from .._text import Text
 from ..sound import Dump, SidRun, np
-from . import heard, melody, patterns, score
+from . import check, heard, melody, patterns, score
 from . import notes as reader
 from .instrument import Sweep
 from .registers import FRAME, cutoff, from_dump, note_name
@@ -382,6 +383,8 @@ class Transcript:
         about = {"wave": wave, "adsr": adsr, "pitch": self._pitch(s, known)}
         if not any(re.search(r"\* \S+$", x) for x in (wave, adsr)):
             about["hr"] = "0"  # a score would close the gate and the envelope before the next note
+        if np.mean([(hit.voice, hit.start) in self._late for hit in s.hits]) >= 0.9:
+            about["wait"] = "sid"
         if s.arp:
             about["arp"] = " ".join(map(str, s.arp))
         if x := s.noise:
@@ -390,6 +393,24 @@ class Transcript:
         if late := sum(hit.late for hit in s.hits):
             about["late"] = f"the end is a tick longer in {late} of the notes"
         return about | self._bend(s) | self._sweeps(s) | self._sounding(s)
+
+    @cached_property
+    def _late(self) -> set[tuple[int, int]]:
+        """Voice and tick of the notes whose envelope opens late, because the player writes `adsr`
+        and then the gate: the ADSR delay of the SID."""
+        at = np.arange(len(self.states) + len(self.pauses))
+        place = {x: i for i, x in enumerate(at[~np.isin(at, self.pauses)].tolist())}
+        writes = [
+            [cycle for cycle, reg, _ in self.dump if reg in (o + 5, o + 6)] for o in (0, 7, 14)
+        ]
+        out = set()
+        for voice, starts in enumerate(self.attacks):
+            for cycle, ms, level in check.waits(self.dump, voice) if starts else ():
+                tick, n = int(cycle // self.tick), bisect(writes[voice], cycle)
+                before = n and writes[voice][n - 1] >= tick * self.tick
+                if before and ms > 12 and level < 64 and tick in place:
+                    out.add((voice, place[tick]))
+        return out
 
     @cached_property
     def _measured(self) -> tuple[np.ndarray, np.ndarray] | None:
@@ -562,8 +583,7 @@ class Transcript:
         for name, found in (("width", pulse), ("cutoff", filtered)):
             if len(found) < len(s.hits) or name == "cutoff" and own:
                 continue
-            long = max(found, key=len)
-            same = all((x == long[: len(x)]).all() for x in found)
+            long, same = _alike(found)
             if same and long.min() == long.max():
                 out[name] = f"{long[0]:03x}"
                 continue
@@ -606,7 +626,8 @@ class Transcript:
             ticks.insert(0, ticks[0])
         if len(ticks) < min(6, longest - 1) or not all(kind for kind, *_ in ticks):
             return ""
-        res = Counter(x for _, x, _ in ticks).most_common(1)[0][0]
+        res = _loop([f"{x:x}" for _, x, _ in ticks]) if len({x for _, x, _ in ticks}) > 1 else ""
+        res = res or f"{ticks[0][1]:x}"
         words, before = [], (ticks[0][0], None)
         for kind, _, value in ticks:
             old_kind, old = before
@@ -618,7 +639,7 @@ class Transcript:
                 words.append(f"{'-' if value < old else '+'}{abs(value - old):x}")
             before = kind, value
         more = " ..." if end < longest else ""
-        return f"{FILTERS[ticks[0][0]]} res {res:x} cutoff {_loop(words)}{more}"
+        return f"{FILTERS[ticks[0][0]]} res {res} cutoff {_loop(words)}{more}"
 
     def melody(
         self,
@@ -699,6 +720,22 @@ def _fit(form: np.ndarray, line: np.ndarray) -> tuple[float, float]:
     return depth, float(line.mean() - depth * form.mean())
 
 
+def _alike(notes: list[np.ndarray]) -> tuple[np.ndarray, bool]:
+    """The longest of these lists, and whether nine of ten are its start. The first tick can have
+    the value of the note before, and the value can stand still at the end of a note."""
+    long = max(notes, key=len)
+    if all((x == long[: len(x)]).all() for x in notes):
+        return long, True
+    moving = []
+    for x in notes:
+        last = np.flatnonzero(np.diff(x[1:])) + 3
+        moving.append(x[: last[-1]] if len(last) and last[-1] > len(x) / 2 else x)
+    long = max(moving, key=len).copy()
+    if len(long) > 1:
+        long[0] = long[1]
+    return long, np.mean([(x[1:] == long[1 : len(x)]).all() for x in moving]) >= 0.9
+
+
 def _sweep(notes: list[np.ndarray], begin: np.ndarray) -> str:
     """`380..c80 +20 every 2`: the same step in 9 of 10 changes, or nothing."""
     steps, gaps = [], []
@@ -711,6 +748,8 @@ def _sweep(notes: list[np.ndarray], begin: np.ndarray) -> str:
         return ""
     (step, often), (every, regular) = (Counter(x).most_common(1)[0] for x in (steps, gaps))
     if often < 0.9 * len(steps) or regular < 0.9 * len(gaps):
+        return ""
+    if sum(x > 4 * step for x in steps) > len(notes) / 2:  # each note jumps back
         return ""
     first = {int(x[0]) for x in notes}
     reset = len(first) == 1 and len(notes) > 1
