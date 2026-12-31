@@ -1,6 +1,6 @@
 """Read the SID score language: one line is one bar, or one sound with its parts below it.
 
-Syntax: references/music-score.md and music-details.md.
+Syntax: references/music-score.md.
 """
 
 from __future__ import annotations
@@ -592,6 +592,8 @@ class _Parser:
     def line(self, text: str, number: int, indented: bool = False) -> None:
         words = text.split()
         head = words[0]
+        if found := re.search(r"<[A-Z][A-Z_\d]*>", text):
+            raise ValueError(f"`{found[0]}` is a placeholder: put your own value there")
         if indented and self.block and "|" not in text:
             try:
                 self.add_parts(words)
@@ -863,6 +865,9 @@ class _Parser:
                     raise ValueError(f"cannot read the length in `{word}`: it counts rows")
                 rows = self.rows(own_length) if colon else length
                 if name in self.figures and voice is not None:
+                    if not colon and not any(x.degrees for x in self.figures[name]):
+                        out += self.figure(name, [], voice)
+                        continue
                     raise ValueError(f"`{name}` needs its notes: `{name}(Am)` or `{name}(C3 G3)`")
                 if rows is None:
                     raise ValueError(f"`{word}` has no length; write `{word}:2`, or `:2` before it")
@@ -925,7 +930,8 @@ class _Parser:
         if name not in self.figures:
             known = ", ".join(self.figures) or "none yet"
             raise ValueError(f"there is no figure `{name}`; figures: {known}")
-        notes, out = self.tones(words), []
+        fixed = not any(x.degrees for x in self.figures[name])
+        notes, out = [] if fixed and not words else self.tones(words), []
         for x in self.figures[name]:
             if x.degrees and max(x.degrees) > len(notes):
                 raise ValueError(f"`{name}` uses note {max(x.degrees)}, but gets {len(notes)}")

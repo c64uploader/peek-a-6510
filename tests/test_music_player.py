@@ -412,7 +412,7 @@ def test_a_program_and_a_sid_file(tmp_path: Path) -> None:
 
 @needs_cl65
 def test_the_program_in_the_guide_assembles(tmp_path: Path) -> None:
-    guide = (ROOT / "references/music-details.md").read_text()
+    guide = (ROOT / "references/music-assembly.md").read_text()
     found = re.search(r"```asm\n(.*?)```", guide, re.S)
     assert found
     (tmp_path / "main.s").write_text(found[1])

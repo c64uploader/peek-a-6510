@@ -38,6 +38,7 @@ def silent(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> N
     if request.path.name.startswith("test_music") and request.path.stem not in (
         "test_music_heard",
         "test_music_melody",
+        "test_music_part",
     ):
         pytest.importorskip("numpy")
         from peek6510.music.transcript import Transcript

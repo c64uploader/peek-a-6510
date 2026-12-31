@@ -6,7 +6,7 @@
 A song is the list of its writes to the SID, so it does not matter where it comes from. The text
 has only facts from this list: times are in ticks, the calls of the player, and parts that come
 again are patterns. Tempo, rows and bars are not in the list, so they are not in the text.
-How to read it: references/music.md.
+How to read it: references/music-compose.md.
 """
 
 from __future__ import annotations
@@ -30,11 +30,11 @@ from ..sound import Dump, SidRun, np
 from . import check, heard, melody, patterns, score
 from . import notes as reader
 from .instrument import Sweep
+from .part import FILTERS, Facts, Part
 from .registers import FRAME, cutoff, from_dump, note_name
 from .tune import Tune
 
 FRAMES = {sound.PAL: FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
-FILTERS = ("off", "low", "band", "low+band", "high", "low+high", "band+high", "low+band+high")
 
 
 # 1. The speed of the player -------------------------------------------------------------------
@@ -161,6 +161,7 @@ class Transcript:
     chip: int
     pauses: range = range(0)  # ticks in which the player does nothing, left out of the text
     length: int = 0  # ticks, if they are known: the last writes can come before the end
+    tune: Tune | None = None  # the score, if it is from one
 
     def __post_init__(self) -> None:
         if sum(map(len, self._table[1])) < 4:
@@ -227,6 +228,44 @@ class Transcript:
     @cached_property
     def _patterns(self) -> patterns.Patterns:
         return patterns.find(reader.items(self._sounds))
+
+    @cached_property
+    def _hits(self) -> list[list[reader.Hit]]:
+        """The notes of each voice, one after the other."""
+        hits = sorted((hit for s in self._sounds for hit in s.hits), key=lambda hit: hit.start)
+        return [[hit for hit in hits if hit.voice == voice] for voice in range(3)]
+
+    @cached_property
+    def _facts(self) -> dict[tuple[int, int], Facts]:
+        """What is measured of each note, by voice and tick."""
+        return {}
+
+    @cached_property
+    def _own(self) -> dict[tuple[int, int], tuple[str, str]]:
+        """In a tune: the sound of each note in the score, its bar and row; by voice and tick."""
+        if not (t := self.tune):
+            return {}
+        rows = t.rows_per_bar
+        return {
+            (n.voice, t.at(n.row)): (
+                n.instrument.name,
+                f"bar {n.row // rows + 1} row {n.row % rows}",
+            )
+            for n in t.notes
+        }
+
+    def _tick(self, seconds: float) -> int:
+        """The tick that plays at this time."""
+        at = seconds * self.clock / self.tick + 0.5  # times are rounded
+        if at >= self._at[-1] + 1:
+            return len(self._at)
+        return max(0, int(np.searchsorted(self._at, at, "right")) - 1)
+
+    def _clock(self, tick: int) -> str:
+        """The time of a tick, `0:07.60`."""
+        past = max(0, tick - len(self._at) + 1)  # the end of the song
+        at = round((self._at[tick - past] + past) * self.tick / self.clock, 2)
+        return f"{int(at // 60)}:{at % 60:05.2f}"
 
     # As text
 
@@ -419,9 +458,13 @@ class Transcript:
             sound.require("residfp")
         except ImportError:
             return None
+        return heard.measure(self.dump, self.states, self._at, self.tick, self.clock, self.chip)
+
+    @cached_property
+    def _at(self) -> np.ndarray:
+        """The tick of each row of `states` with the pauses, for its time in seconds."""
         at = np.arange(len(self.states) + len(self.pauses))
-        at = at[~np.isin(at, self.pauses)][: len(self.states)]
-        return heard.measure(self.dump, self.states, at, self.tick, self.clock, self.chip)
+        return at[~np.isin(at, self.pauses)][: len(self.states)]
 
     def _sounding(self, s: reader.Sound) -> dict[str, str]:
         """What is heard: until the gate goes off, and then after `|`."""
@@ -673,29 +716,25 @@ class Transcript:
         about = "\n".join(f"{letter}  {text}" for letter, text in legend)
         return Text(f"{about}\n\nlines of {ticks} ticks, {melody.text(found)}")
 
+    def part(
+        self,
+        start: int | str | None = None,
+        end: int | str | None = None,
+        *,
+        bars: int | tuple[int, int] | None = None,
+        voice: int | None = None,
+        sound: str | None = None,
+        has: str | None = None,
+    ) -> Part:
+        """A part of the song, to look at closely, from a time "0:07.6" or a tick 381 to
+        another; without an end, only this moment. `sound`: "S5". In your own
+        tune also its name in the score, and `bars`: 5, or (5, 8). `has`: "glide" or
+        "vibrato", only the notes with one, and what is beside them."""
+        return Part.of(self, start, end, bars, voice, sound, has)
+
     def music(self) -> Text:
         """The patterns, and what each voice plays."""
         return Text(self._patterns.text())
-
-    def notes(self, first: int = 0, last: int | None = None, voice: int | None = None) -> Text:
-        """The notes from one tick to another, without patterns: tick, voice, sound, pitches and
-        length, ticks with the gate on, waveforms."""
-        lines = []
-        for hit in (hit for s in self._sounds for hit in s.hits):
-            if hit.stop <= first or last is not None and hit.start > last:
-                continue
-            if voice and hit.voice != voice - 1:
-                continue
-            control = self.states[hit.start : hit.stop, 7 * hit.voice + 4]
-            ends = [*(x.tick for x in hit.parts[1:]), hit.stop - hit.start]
-            pitches = " ".join(
-                f"{x.how}{patterns.pitch_name(x.pitch, x.tones)}:{end - x.tick}"
-                for x, end in zip(hit.parts, ends, strict=True)
-            )
-            waves = " ".join(dict.fromkeys(f"{x:02x}" for x in control[:16]))
-            text = f"{hit.start} v{hit.voice + 1} @{hit.sound} {pitches} gate {(control & 1).sum()}"
-            lines.append((hit.start, hit.voice, f"{text} | {waves}"))
-        return Text("\n".join(text for *_, text in sorted(lines)))
 
 
 def _swing(ticks: np.ndarray, period: int) -> np.ndarray:
@@ -823,6 +862,7 @@ def transcribe(
         use = " or ".join(fitting) or "no emulator"
         raise ValueError(f"emulator {emulator!r} does not fit: {kind or 'this source'} uses {use}")
     title, chip, clock, found, pauses, length = "", None, sound.PAL, None, range(0), 0
+    tune = None
     if isinstance(source, str | Path):
         path = Path(source)
         title = path.stem
@@ -850,7 +890,7 @@ def transcribe(
         dump, chip, clock, found = source.dump, source.chip, source.clock, source.tick
         pauses = range(0) if tick else _pauses(source)
     elif isinstance(source, Tune):
-        title = source.title or title
+        title, tune = source.title or title, source
         dump, found = source.dump(), source.tick
         length = source.at(len(source.bars) * source.rows_per_bar)
     else:
@@ -866,7 +906,7 @@ def transcribe(
     if seconds:
         dump = [write for write in dump if write[0] < seconds * clock]
         length = min(length, int(seconds * clock // tick))
-    return Transcript(title, dump, tick, clock, chip or 8580, pauses, length)
+    return Transcript(title, dump, tick, clock, chip or 8580, pauses, length, tune)
 
 
 def _record(path: Path, seconds: float, subtune: int | None = None) -> Dump:

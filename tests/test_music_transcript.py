@@ -70,7 +70,7 @@ def test_a_song_as_text() -> None:
     assert "cutoff 600 -67*4 -66*6 +0*" in bass and "filter low res a" in a.overview()
     assert "voice 2: 3 chords" in a.sounds() and "  arp    1\n" in a.sounds(voice=2)
     assert "[C4 E4 G4]" in a.music()
-    second = a.notes(80, 159).splitlines()
+    second = a.part(80, 160).notes().splitlines()
     assert len(second) == 5 and re.match(r"80 v1 @S\d D2:20 gate 18 \| 81 41$", second[0])
 
 
@@ -314,7 +314,7 @@ def test_chords_are_notes() -> None:
     assert song(a) == f":40 {words}"
     assert a.sounds().startswith("S1 voice 1: 4 chords\n  wave   41* 40*2\n")
     assert "arp    2" in a.sounds() and "pitch" not in a.sounds()
-    assert "v1 @S1 [G#3 C4 Eb4 G4]:40 ~[G3 Bb3 D4 F4]:40 gate 78" in a.notes(0, 10)
+    assert "v1 @S1 [G#3 C4 Eb4 G4]:40 ~[G3 Bb3 D4 F4]:40 gate 78" in a.part(0, 10).notes()
 
 
 def test_a_chord_that_goes_round_once() -> None:
@@ -594,7 +594,7 @@ def test_late_slides_are_not_cut_off() -> None:
     text = SONG + "| @chord C4:12 /C5:4 | . | .\n| @bass C3:12 /C2:4 | . | .\n"
     a = music.transcribe(dump_of(text), tick=registers.FRAME)
     assert transcript_check.check(a)["wrong"] == []
-    assert re.search(r"@S\d+ C3:\d+ /C2:\d+ gate", a.notes(240, voice=1))
+    assert re.search(r"@S\d+ C3:\d+ /C2:\d+ gate", a.part(voice=1).notes())
 
 
 def test_the_same_text_from_a_recording(tmp_path: Path) -> None:
@@ -611,8 +611,9 @@ def test_the_same_text_from_a_recording(tmp_path: Path) -> None:
     lines = [f"{c - b} {reg} {v}\n" for b, (c, reg, v) in zip(before, dump, strict=False)]
     (tmp_path / "vice.dump").write_text("0 24 0\n" + "".join(lines))
     found = music.transcribe(tmp_path / "vice.dump")
-    for name in ("sounds", "music", "notes"):
+    for name in ("sounds", "music"):
         assert getattr(found, name)() == getattr(known, name)()
+    assert found.part().notes() == known.part().notes()
 
 
 @pytest.mark.parametrize("kind", ["prg", "sid"])

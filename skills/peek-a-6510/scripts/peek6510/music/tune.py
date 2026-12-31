@@ -16,6 +16,8 @@ from .registers import FRAME, note_name, to_dump
 
 if TYPE_CHECKING:
     from .check import Report
+    from .part import Part
+    from .transcript import Transcript
 
 FM_PERIOD = 160  # cycles between two samples of a filter with `fm`
 
@@ -167,6 +169,28 @@ class Tune:
         from .check import check
 
         return check(self, first, last, chip, every)
+
+    def part(
+        self,
+        start: int | str | None = None,
+        end: int | str | None = None,
+        *,
+        bars: int | tuple[int, int] | None = None,
+        voice: int | None = None,
+        sound: str | None = None,
+        has: str | None = None,
+    ) -> Part:
+        """A part of the tune, to look at closely, from a time "0:07.6" or a tick 381 to
+        another; without an end, only this moment. `bars`: 5, or (5, 8). `sound`:
+        its name in the score. `has`: "glide" or
+        "vibrato", only the notes with one, and what is beside them."""
+        return self._played.part(start, end, bars=bars, voice=voice, sound=sound, has=has)
+
+    @cached_property
+    def _played(self) -> Transcript:
+        from .transcript import transcribe
+
+        return transcribe(self)
 
     @cached_property
     def _starts(self) -> list[int]:

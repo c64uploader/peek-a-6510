@@ -336,24 +336,43 @@ def test_a_figure_changes_its_sound_and_takes_notes() -> None:
     assert {n.instrument.name for n in plain.notes} == {"c"}
 
 
-def test_the_example_in_the_guide_is_valid() -> None:
+def filled(text: str) -> str:
+    """A text of the guide with a value for each placeholder."""
+    values = {
+        "TITLE": "A name", "BAR": "16", "ROWS": "8", "TEMPO": "6", "TICKS": "4", "VOLUME": "15",
+        "TYPE": "low", "RES": "8", "CUTOFF": "600", "STEP": "20", "LOW": "300", "HIGH": "c00",
+        "START": "400", "DEPTH": "0.1", "WAVE": "41", "GATE_OFF": "40", "AD": "09", "SR": "a8",
+        "FREQUENCY": "2000", "NOTE": "C4", "CHORD": "Xm", "FIG": "shape", "SOUND": "tone",
+        "OTHER": "other", "FILTER": "sweep", "LONG": "8", "SHORT": "6",
+    }  # fmt: skip
+
+    def value(m: re.Match[str]) -> str:
+        return values.get(m[1]) or m[1].title().replace("_", "")  # <SOUND_1>: a name
+
+    return re.sub(r"<([A-Z]+(?:_[A-Z]+)*(?:_\d)?)>", value, text)
+
+
+def test_the_examples_in_the_guide_are_valid() -> None:
     guide = (EXAMPLES.parent.parent / "references/music-score.md").read_text()
-    tune, rest = guide.split("```tune\n")[1].split("```")
-    assert list(music.parse(tune).sections) == ["Intro", "A", "B", "End"]
-    rows = re.findall(r"^\| (.+?) \| .*\|$", rest.split("## Bars")[1].split("## Sections")[0], re.M)
+    form = guide.split("```tune\n")[1].split("```")[0]
+    t = music.parse(filled(form))
+    assert list(t.sections) == ["Part1", "Part2"] and len({n.voice for n in t.notes}) == 3
+    with pytest.raises(ValueError, match="line 1: `<TITLE>` is a placeholder"):
+        music.parse(form)
+    rest = guide.split("## Bars")[1]
+    rows = re.findall(r"^\| (.+?) \| .*\|$", rest.split("## Sections")[0], re.M)
     bars = [x.strip("`") for x in rows if x.startswith("`")]
     head = "tempo 6\nbar 16\nsound bass wave 21* adsr 09/96 arp 2\nsound kick = bass\n"
     head += "| @bass C4:16 | . | .\n"
     for bar in bars:
         music.parse(f"{head}| {bar} | . | .\n")
-    recipes = rest.split("## Sounds")[1].split("\n## ")[0].splitlines()
-    found = [(re.findall(r"`(\w+ \w+ .+?)`", x), re.search(r"`sound (\w+)", x)) for x in recipes]
-    made = [
-        music.parse("\n".join(["tempo 6", "bar 16", *lines, f"| @{name[1]} C4:16 | . | .", ""]))
-        for lines, name in found
-        if name
-    ]
-    assert len(bars) == 12 and len(made) == 11
+    recipes = filled(rest.split("## Sounds")[1].split("\n`wave`, `adsr`")[0]).splitlines()
+    parts = [x.split("`")[1] for x in recipes if x.startswith("| `")]
+    head = "tempo 6\nbar 16\nfilter sweep low res 8 cutoff 600\nsound other wave 41* adsr 09/a8\n"
+    for part in parts:
+        line = part if part.startswith("sound") else f"sound tone = other {part}"
+        music.parse(f"{head}{line}\n| @tone C4:16 | . | .\n")
+    assert len(bars) == 12 and len(parts) == 12
 
 
 def test_the_parts_of_a_sound_come_in_any_order() -> None:
@@ -663,21 +682,20 @@ def test_a_filter_changes_its_type() -> None:
 
 
 FAULTY = """
-sound click wave 81 11* adsr 09/a8
+sound hit wave 81 11* adsr 09/a8
 sound slow wave 11* adsr c9/a8
-| @click A3:8 | @b C4:8 | @slow C3:8
+| @hit A3:8 | @b C4:8 | @slow C3:8
 | A3:8 | C4:8 | C3:8
 | A3:8 | C4:8 | C3:1 C3:7
 """
 
 
-def test_check_finds_clicks_and_lost_notes() -> None:
+def test_check_finds_lost_notes() -> None:
     pytest.importorskip("pyresidfp")
     result = check.check(make(FAULTY))
-    assert set(result.clicks) == {("click", 0)}
     assert [(n.voice, n.row) for n in result.quiet] == [(2, 16)]
     assert list(result.loudness) == [(1, 3)]
-    assert "click click (voice 1): " in repr(result)
+    assert "attack hit (voice 1): " in repr(result)
     assert abs(sound.level(result.mix) - result.loudness[1, 3][0]) < 3
 
 
@@ -694,7 +712,24 @@ def test_check_of_some_bars_and_what_a_change_did(monkeypatch: pytest.MonkeyPatc
     after = check.check(t.edit("wave 81 11* adsr 09/a8", "wave 11* adsr 39/a8"), 2, 3)
     assert len(jobs) == 2  # the mix and voice 1; the other voices are in memory
     changes = after.diff(before)
-    assert re.search(r"click click \(voice 1\): \d+ dB on 2 notes -> \d+ dB", changes)
+    assert re.search(r"attack hit \(voice 1\): .+ -> .+", changes)
+
+
+def test_check_finds_notes_too_short_for_their_sound() -> None:
+    pytest.importorskip("pyresidfp")
+    t = make("""tempo 6
+sound pluck wave 41*4 40* adsr 00/f8
+sound snare wave 81 41*2 81*5 80* adsr 09/a9
+| . | @pluck C4:8 | @snare C4:1 C4:1 C4:6
+| . | C4:8 | C4:8""")
+    result = check.check(t)
+    assert result.cut == {("snare", 2): (2, 4, 0x81, 3)}
+    assert "cut snare (voice 3): 2 of 4 notes end before the `81` in tick 4" in repr(result)
+
+
+def test_a_figure_of_fixed_notes_needs_no_brackets() -> None:
+    t = make("fig beat = @b C3:4 C4:4\n| beat | . | .\n| beat() | . | .")
+    assert pitches(t) == [(0, 4, "C3"), (4, 4, "C4"), (8, 4, "C3"), (12, 4, "C4")]
 
 
 # In a session -----------------------------------------------------------------------------------

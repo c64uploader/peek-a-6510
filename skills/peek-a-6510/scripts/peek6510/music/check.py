@@ -1,6 +1,6 @@
-"""Technical check of a tune: loudness, attacks, clicks and lost notes, as numbers to read.
+"""Technical check of a tune: loudness, attacks and lost notes, as numbers to read.
 
-It hears faults, not music. How to use the numbers: references/music.md.
+It hears faults, not music. How to use the numbers: references/music-compose.md.
 """
 
 from __future__ import annotations
@@ -38,10 +38,12 @@ class Report:
     mix: np.ndarray  # -1..1 at 48 kHz
     loudness: dict[tuple[int, int], tuple[float, ...]]  # (first bar, last bar): dB of all, 1, 2, 3
     attacks: dict[tuple[str, int], tuple[float, float]]  # (instrument, voice): dB to voice 1, ms
-    clicks: dict[tuple[str, int], tuple[float, int]]  # (instrument, voice): dB, notes
     quiet: list[Note]  # 12 dB or more below the other notes of their voice
     buried: list[tuple[int, int, int, float]]  # voice, first bar, last bar, dB below the mix
     late: list[tuple[Note, float]]  # silent for this many ms at the start
+    # (instrument, voice): notes that end before its last waveform, all notes, and this waveform
+    # with its tick
+    cut: dict[tuple[str, int], tuple[int, int, int, int]]
     clashes: dict[tuple[int, int, int], int]  # bar and two pitches a semitone apart: rows
 
     def rows(self) -> dict[str, str]:
@@ -52,8 +54,10 @@ class Report:
             out[f"dB bars {a}-{b}"] = f"{mix} | {' '.join(voices)}"
         for (name, voice), (db, ms) in sorted(self.attacks.items(), key=lambda x: x[0][1]):
             out[f"attack {name} (voice {voice + 1})"] = f"{db:+.0f} dB in {ms:.0f} ms"
-        for (name, voice), (db, n) in self.clicks.items():
-            out[f"click {name} (voice {voice + 1})"] = f"{db:.0f} dB on {n} notes"
+        for (name, voice), (short, n, control, tick) in self.cut.items():
+            out[f"cut {name} (voice {voice + 1})"] = (
+                f"{short} of {n} notes end before the `{control:02x}` in tick {tick + 1}"
+            )
         if self.quiet:
             places = [
                 f"voice {x.voice + 1} bar {x.row // self.tune.rows_per_bar + 1}" for x in self.quiet
@@ -136,15 +140,15 @@ def check(
             )
             if low > BURIED:
                 buried.append((voice, n, stop, low))
-    clicks, quiet, late = {}, [], []
+    cut, quiet, late = {}, [], []
     for voice, x in enumerate(voices):
         mine = [note for note in notes if note.voice == voice]
-        clicks |= _clicks(tune, x, mine, sound.level(mix), zero)
+        cut |= _cut(tune, mine)
         quiet += _quiet(tune, x, mine, zero)
         late += _late(tune, dump, mine, zero)
     attacks = _attacks(tune, voices, notes, zero)
     clashes = _clashes(tune, zero, last * tune.rows_per_bar)
-    return Report(tune, first, last, mix, loudness, attacks, clicks, quiet, buried, late, clashes)
+    return Report(tune, first, last, mix, loudness, attacks, quiet, buried, late, cut, clashes)
 
 
 Job = tuple[Dump, int, int]  # dump, chip, end
@@ -263,24 +267,19 @@ def _attacks(
     }
 
 
-def _clicks(
-    tune: Tune, x: np.ndarray, notes: list[Note], whole: float, zero: int
-) -> dict[tuple[str, int], tuple[float, int]]:
-    """Instruments whose treble is far louder in the first 40 ms than in the rest of the note."""
-    treble = _weigh(x, (np.linspace(0, RATE / 2, 4097) > 2500).astype(float))
+def _cut(tune: Tune, notes: list[Note]) -> dict[tuple[str, int], tuple[int, int, int, int]]:
+    """Sounds with notes too short for all of their waveforms, such as a snare without its noise."""
     found = defaultdict(list)
     for note in notes:
-        a, b = (_sample(tune, row, zero) for row in (note.row, note.row + note.rows))
-        if note.instrument.is_drum or b - a < RATE // 5:
-            continue
-        start = max(_db(treble[a + k : a + k + 480]) for k in range(0, 1920, 240))
-        body = _db(treble[a + 4800 : min(b, a + 9600) - 1500])
-        found[note.instrument.name, note.voice].append((start - body, start))
+        ins = note.instrument
+        length = tune.at(note.end) - tune.at(note.row)
+        found[ins, note.voice].append(max(1, length - max(1, ins.end)))
     out = {}
-    for key, values in found.items():
-        jump, loud = (float(np.median([v[k] for v in values])) for k in (0, 1))
-        if jump > 12 and loud - whole > -25:
-            out[key] = jump, len(values)
+    for (ins, voice), lengths in found.items():
+        values = ins.control.values
+        changes = [j for j in range(1, len(values)) if (values[j] ^ values[j - 1]) & 0xF0]
+        if changes and (short := sum(length <= changes[-1] for length in lengths)):
+            out[ins.name, voice] = short, len(lengths), values[changes[-1]], changes[-1]
     return out
 
 

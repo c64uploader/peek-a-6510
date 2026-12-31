@@ -7,7 +7,7 @@
     t.check()
     t.export("new.sid", "new.prg", "new.mp3")
 
-Guide: references/music.md. The SID score language: references/music-score.md.
+Guides: references/music-*.md, one for each task.
 """
 
 from __future__ import annotations
