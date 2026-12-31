@@ -396,18 +396,18 @@ def _vib(words: Sequence[str]) -> _Vib:
     if list(words) == ["0"]:
         return _Vib(None)
     if len(words) < 2 or not re.fullmatch(r"\d*\.?\d+|=[0-9a-f]{1,3}", words[1]):
-        raise ValueError("`vib` needs its ticks and its depth: `vib 8 0.1`, or `vib 8 =c`")
+        raise ValueError("`vib` needs its ticks and its depth: `vib <TICKS> <DEPTH>`")
     ticks, depth = _decimal("vib", words[0]), words[1]
     if ticks < 2:
         raise ValueError("a vibrato swing takes 2 ticks or more")
     more = _pairs("vib", words[2:], (), ("after", "rise"))
-    after, rise = (_decimal(key, more.get(key, "20")) for key in ("after", "rise"))
+    after, rise = (_decimal(key, more.get(key, "10")) for key in ("after", "rise"))
     if depth[0] != "=":
         return _Vib((ticks, float(depth), after, rise))
     if ticks % 2 or depth.strip("=0") == "":
         raise ValueError("`vib` with a step needs an even number of ticks and a step: `vib 8 =c`")
     if "rise" in more:
-        raise ValueError("`rise` needs a depth in semitones, such as `vib 8 0.1`")
+        raise ValueError("`rise` needs a depth in semitones, `vib <TICKS> <DEPTH> rise <TICKS>`")
     return _Vib((ticks, 0.0, after, 0), int(depth[1:], 16))
 
 

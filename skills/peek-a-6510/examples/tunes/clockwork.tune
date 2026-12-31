@@ -53,7 +53,7 @@ sound vox
   pitch -0.06*
   glide 3
 sound vox2 = vox
-sound choir wave 21* adsr 7a/f9 pitch +0.08* vib 9 0.1 after 10 glide 2 now
+sound choir wave 21* adsr 7a/f9 pitch +0.08* vib 9 0.1 after 10 rise 20 glide 2 now
 sound choir2 = choir wave 21*135 20* pitch +0.07*
 sound ring
   wave  51*
@@ -61,7 +61,7 @@ sound ring
   width 380..c80 +48 from 800 reset
   pitch +0.07*
   glide 3
-sound drone wave 11* adsr 00/f0 vib 9 0.1 after 10 glide 2 now
+sound drone wave 11* adsr 00/f0 vib 9 0.1 after 10 rise 20 glide 2 now
 sound modul wave 11* adsr 00/f0 pitch =08b7*
 sound low wave 41* adsr 4a/ca width 600..a00 +40 from 800 reset glide 3
 sound low2
@@ -73,7 +73,7 @@ sound glass
   wave  51*
   adsr  9a/79
   width 380..c80 +48 from 800 reset
-  vib   9 0.1 after 10
+  vib   9 0.1 after 10 rise 20
   glide 2 now
 sound harp
   wave  41*
@@ -128,7 +128,7 @@ sound lead
   adsr  2a/c9
   width 280..b80 +48 from 832
   pitch +0.07*
-  vib   9 0.1 after 10
+  vib   9 0.1 after 10 rise 20
   glide 2 now
 sound last wave 21*360 20* adsr 2a/fa pitch +0.09*
 sound last2

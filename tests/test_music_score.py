@@ -216,7 +216,7 @@ sound g = b vib 8 =c
     a, b, c, d, e, f, g = t.values()
     assert (a.end, a.skip_row, a.glide, a.glide_now) == (2, True, 2, True)
     assert (a.control_end, a.envelope_end) == ((0x40, 0x40), (0, 0))
-    assert a.vibrato == (8, 0.1, 20, 5) and a.width == b.width == d.width == g.width
+    assert a.vibrato == (8, 0.1, 10, 5) and a.width == b.width == d.width == g.width
     assert (b.envelope.values, b.control.values[11:], b.filter) == (
         [0x0A89],
         [0x41, 0x40],
@@ -228,7 +228,7 @@ sound g = b vib 8 =c
     assert (d.control_end, d.envelope_end) == ((0x40,) * 4, ())
     assert (e.control_end, e.envelope_end) == ((0x40,), (0,))
     assert (f.control_end, f.envelope_end) == ((), (0x0F00, 0x0F00))
-    assert (g.vibrato, g.vibrato_step) == ((8, 0.0, 20, 0), 12)
+    assert (g.vibrato, g.vibrato_step) == ((8, 0.0, 10, 0), 12)
 
 
 def test_the_parts_of_a_sound_on_lines_below_it() -> None:

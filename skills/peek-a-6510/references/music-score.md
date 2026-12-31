@@ -11,14 +11,14 @@ bar <BAR>                                 # rows in each bar
 filter <FILTER_1> <TYPE> res <RES> cutoff <CUTOFF> -<STEP>*<TICKS> +0*
 
 sound <SOUND_1>                           # the parts of a sound can stand in lines
-  wave   <WAVE>*                          # one waveform for the whole note
+  wave   <WAVE>*                          # stays at its level until the next note cuts it off
   adsr   <AD>/<SR>
   width  <LOW>..<HIGH> +<STEP> from <LOW> # goes up and down between the two
   vib    <TICKS> <DEPTH> after <TICKS>
   filter <FILTER_1>
 sound <SOUND_2> = <SOUND_1> adsr <AD>/<SR>             # like the first, with another adsr
 sound <SOUND_3> wave <WAVE> <WAVE>* adsr <AD>/<SR> pitch =<FREQUENCY> =<FREQUENCY> +0*
-sound <SOUND_4> wave <WAVE>* adsr <AD>/<SR> arp <TICKS>  # can play chords
+sound <SOUND_4> wave <WAVE>*<TICKS> <GATE_OFF>* adsr <AD>/<SR> arp <TICKS>  # plays chords; fades after <TICKS>
 
 chord <CHORD_1> <NOTE> <NOTE> <NOTE>
 fig <FIG_1> = @<SOUND_3> 1:<ROWS> 2:<ROWS>             # 1 and 2: notes that it gets
@@ -35,7 +35,7 @@ The title is a name for this one song. Think of it last, from what the song soun
 
 ## Bars
 
-One line is one bar: `v<VOLUME> | voice 1 | voice 2 | voice 3`, from `v0` to `v15`. The lengths in a voice add up to the bar. They are in rows.
+One line is one bar: `v<VOLUME> | voice 1 | voice 2 | voice 3`, from `v0` to `v15`. The lengths in a voice add up to the bar. They are in rows. Two sounds on one voice cannot start on the same row: a chord after a hi-hat on the beat is heard late.
 
 | Write | Plays |
 |---|---|
@@ -82,7 +82,7 @@ A sound says tick by tick what a note does. Its parts stand in one line, or inde
 | `adsr <AD>/<SR>` | attack, decay `/` sustain, release. The sustain is a level, not a time: the note falls to it with its decay and stays there until the gate closes. At `8` or more it hardly falls. A note fades if its sustain is low, or if the gate closes early and leaves ticks for the release. The hard restart and a rest cut the release off |
 | `pitch =<FREQUENCY> =<FREQUENCY> +0*` | semitones from the note, or `=` and a frequency register, for the jumps in drums. `+0.07*` detunes. In a chord, `+0` is the tone that is due, and other values count from the first tone |
 | `width <LOW>..<HIGH> +<STEP> from <START>` | a pulse width that goes up and down between two limits, on from note to note. `every 2`: a step in each second tick. `reset`: each note starts it again. One step must fit between the limits and `000` or `fff`. Without `width`, a pulse has `800`, the hollow middle |
-| `vib <TICKS> <DEPTH> after <TICKS> rise <TICKS>` | vibrato: the ticks of one swing up and down, its depth in semitones, such as `0.1`, when it starts, and how long it grows. Without them: `after 20 rise 20`. A shorter note has no vibrato |
+| `vib <TICKS> <DEPTH> after <TICKS> rise <TICKS>` | vibrato: the ticks of one swing up and down, its depth in semitones, when it starts, and how long it grows. In real songs the depth is about 0.2 to 0.5, and it starts early enough that notes of normal length have it. Without them: `after 10 rise 10` |
 | `arp <TICKS>` | plays chords: the ticks of each tone. `arp 1 2 2`: one number for each tone. Single notes play as usual |
 | `filter <FILTER>` | each note starts this filter |
 | `wait sid` | the gate is written after `adsr`. If the note before ends with release 0, as after a hard restart, and this one has another release and attack 0, its envelope starts 33 ms late: the ADSR delay of the SID, which many players have at each note. The other lists run on |
