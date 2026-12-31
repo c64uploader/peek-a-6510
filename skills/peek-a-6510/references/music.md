@@ -22,7 +22,7 @@ A transcript (`a`, from `music.transcribe`) writes:
 
 | File | Contains |
 |---|---|
-| `.txt` | the transcript as text: overview, sounds and notes |
+| `.txt` | the transcript as text: overview, sounds, patterns and song |
 | `.dump` | the SID dump: each register write with its time |
 | `.wav` `.mp3` | the sound |
 
@@ -56,7 +56,7 @@ b = music.transcribe("/music/b.sid").export("/tmp/b.txt")
 EOF
 ```
 
-Then read all the files, in the same turn. Each has an overview, the sounds and the music, 5,000 to 20,000 characters. Do not print a transcript in the session: pysess cuts long output.
+Then read all the files, in the same turn. Each has 3,000 to 15,000 characters, a few have up to 30,000. Do not print a transcript in the session: pysess cuts long output.
 
 A `.sid` takes about 3 s, one after another. A program recorded in VICE takes about 30 s: record several at the same time, also in this one call:
 
@@ -72,23 +72,72 @@ b = g.result().export("/tmp/b.txt")
 | `music.transcribe("demo.prg")` | also `.d64` and `.crt`: recorded in VICE |
 | `music.transcribe("a.sid", emulator="vsid")` | the SID player of VICE, a whole C64: about 15 s instead of 3 s. Use it if the default, `py65`, says that it cannot play the file |
 | `music.transcribe("x.dump")` | your own recording, such as a part of a game without sound effects: [sound.md](./sound.md) |
-| `a` | the overview: length, tempo, waveforms of each voice, volume and cutoff bar by bar |
-| `a.sounds(1)`, `a.music(1)` | only voice 1. Notes that start alike are one sound: `S1`, `S2` |
-| `a.notes(9, 10)` | every note of bars 9 and 10: length, ticks with the gate on, waveforms, pitch |
+| `a` | the overview: length, waveforms of each voice, volume, filter and cutoff |
+| `a.sounds(1)` | only the sounds of voice 1 |
+| `a.notes(512, 1024)` | every note between these ticks, without patterns. `voice=1`: only of this voice |
 | `a.export("a.txt", "a.dump", "a.mp3")` | the transcript, the register writes, the sound |
 | `music.transcribe(t)` | your own tune, seen the same way |
 
-`transcribe` needs `bar=24` for a waltz, and `tick=`, the cycles between two calls of the player, if it asks for that or a recording shows an odd tempo. Bars count from the first note, so a pickup moves the bar lines. The bars after a change of tempo are an estimate: rows can count double or half.
+`transcribe` needs `tick=`, the cycles between two calls of the player, if it asks for that.
 
-The music is written as in a [score](./music-score.md), with the sounds as instruments: `:4 @S1 C2 G2 @S2 C3:8` is a C2 and a G2 of 4 rows with sound S1, then a C3 of 8 rows with S2. `>` holds the note before, `.` is a rest. The length lasts until the next note or until the gate is off. `tempo 5` stands before the first bar that has this tempo: 5 ticks per row. `17-24: = bars 9-16` is a part that comes again, `x3` three times, `+2` two semitones higher.
+### How to read a transcript
 
-### Notation
+All times are in **ticks**, the calls of the player: about 50 in a second, the overview has the exact number. A transcript has only what is in the register writes. Tempo, rows and bars are not there, so it does not guess them. Estimate them yourself from the usual lengths, and remember that this is your guess. If most notes last 6, 12 and 24 ticks, write `tempo 6` with notes of 1, 2 and 4 rows, or `tempo 3` with 2, 4 and 8. Lengths such as 20, 21, 42 and 125 are a tempo that is not a whole number: a row of 5.2 ticks.
 
-- `41*77` is the same value for 77 ticks. `(+0*4 +7*4)x10` is a part that comes 10 times. `...` leaves out the middle.
+```
+SOUNDS
+
+S1 voice 3: 96 notes, C2 to G2
+  wave   41* 40*2
+  adsr   09/80* 00/00*2
+  width  2a0
+
+PATTERNS
+
+P1 [64] = P2 P2+5
+P2 [32] = :8 @S1 C2x2 C3x2
+
+SONG
+
+voice 1: :128 0: @S2 G4:256 D5 E5 512:P3
+voice 3: 0:P1x8 512:P1+3x4 768:P1~
+
+FORM
+
+512: P3 | - | P1+3
+```
+
+| Written | Means |
+|---|---|
+| `C5:24` | a note: C5, and 24 ticks until the next element of the voice. How long it sounds is in its sound: `wave` shows when the gate goes off |
+| `:8 C2 C3 G2:16` | notes of 8, 8 and 16 ticks: `:8` is for all in this line that have no length |
+| `@S1` | the sound of the notes that follow in this line, also after a pattern. A pattern has its own sounds and its own `:8`, and does not change those of the line |
+| `>E3`, `/E3` | a new pitch without an attack: at once, or as a slide that ends there. In a score: `~E3`, `//E3` |
+| `.` | silence: the gate stays off much longer than usual in this sound |
+| `hit` | a sound that always has the same pitch, such as a drum: see its `pitch` line |
+| `P2 [32] =` | a pattern: notes that come again. It lasts 32 ticks |
+| `P2+5` | the pattern, 5 semitones higher |
+| `P2~` | the pattern, but some lengths are a tick longer or shorter, so its total can differ too. The next tick number is exact |
+| `C2x2`, `P1x8` | 2 times, 8 times in a row |
+| `512:P3`, `499: @S4 E5` | P3, or this note, starts at tick 512, or 499. Before the first one, the voice is silent |
+| `FORM` | ticks at which several voices start a pattern: voice 1, 2 and 3, `-` for a voice that starts no pattern there. A new part can also start at other ticks: look at the numbers in `SONG` too |
+
+A pattern is only something that comes again. It can start in the middle of a phrase, and it can have less or more than a bar.
+
+### Sounds
+
+The lines go tick by tick from the start of a note.
+
+- `81 41* 40*2`: one tick `81`, two ticks `40` at the end, and `41` in all ticks between them. The value with only a star lasts until the rest fits the length of the note. A note that is too short for all of it has the whole end, and only the first ticks of the start. `(+0 +4 +7)*` goes round until then, `(a b)x3` comes three times. `...` leaves out the middle.
 - `wave`: `1x` triangle, `2x` saw, `4x` pulse, `8x` noise, `3x`, `5x` and more are mixtures. With an odd second digit the gate is on; with an even one the sound fades with its release. `x2`, `x3` are sync and `x4`, `x5` ring modulation with the voice before (voice 1 uses voice 3). `08` and `09` are silent.
-- `pitch`: semitones from the note. `=1f04` is a frequency register: in noise, and where notes of different pitch have the same frequency, as in a kick. `.` is a silent tick.
-- `width` shows steps: `(+30*4 +0)x9` is a steady sweep. Width `w` and `1000 - w` sound the same, so a width that runs over the top and starts again is a sweep that turns back.
-- The first tick of `width`, `cutoff` and sometimes `pitch` still has the value of the note before.
+- `adsr`: `09/80` is `adsr 09 80` in a score. `00/00*2` at the end is a hard restart: `hr 2`.
+- `pitch`: semitones from the note. `=1f04` is the frequency register: in noise, and where notes of different pitch have the same, as in a kick. `=48--`: only its high byte is always the same. `.` is silent, or another pitch in each note. `from any place`: the loop does not start again with each note. No `pitch` line: the note, and nothing else.
+- `bend`: how far a vibrato or a small slide goes.
+- A note starts when the gate opens. Some players leave it open and restart the voice with the test bit, `09`. The note then starts at the first `09`, and is heard when the `09` ends.
+- `width`, `cutoff`: tick by tick if it is the same in all notes, with `+20` for a step. If not, the lowest and highest value and the usual step in a tick: it often runs on from note to note. The first tick can have the value of the note before. Width `w` and `1000 - w` sound the same.
+- `late`: in so many of the notes, the first value of the end lasts a tick longer.
+- Several sounds with the same waveform and envelope, but another number of ticks with the gate on, are often one instrument.
+- `S5 ...; as S2, but`: all lines of S2, except the ones shown.
 
 ### Common sounds
 
@@ -109,7 +158,7 @@ The music is written as in a [score](./music-score.md), with the sounds as instr
 - **Sounds:** what makes each one work?
 - **Voices:** what does each voice do, and when does it change its job? How do the voices leave room for each other, in time and in pitch?
 - **Main idea:** how is it built, how does it come back, and what is changed then?
-- **Form:** what happens every 1, 2, 4 and 8 bars? What announces a new part?
+- **Form:** which patterns come back, and when? How long are the parts, in ticks and then in bars? What announces a new part?
 - **Harmony:** how do bass and chords move together? Where is tension, and how is it resolved?
 
 The songs belong to their authors: learn from them, but do not publish them or use their melodies.

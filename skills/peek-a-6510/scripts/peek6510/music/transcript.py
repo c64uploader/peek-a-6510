@@ -1,10 +1,11 @@
 """Music from anywhere, as short text to read and learn from.
 
-    print(transcribe("a.sid"))                     # its tempo, sounds and notes
+    print(transcribe("a.sid"))                       # its sounds, patterns and song
     transcribe("demo.prg").export("a.txt", "a.mp3")  # recorded in VICE
 
 A song is the list of its writes to the SID, so it does not matter where it comes from. The text
-groups, counts and folds repeats. It does not say what a sound or a note is for.
+has only facts from this list: times are in ticks, the calls of the player, and parts that come
+again are patterns. Tempo, rows and bars are not in the list, so they are not in the text.
 How to read it: references/music.md.
 """
 
@@ -13,24 +14,24 @@ from __future__ import annotations
 import shutil
 import subprocess
 import tempfile
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import groupby
 from pathlib import Path
 from typing import Literal
 
 from .. import sound
 from .._text import Text
 from ..sound import Dump, SidRun, np
-from . import score
-from .registers import FRAME, cutoff, from_dump, note_name, pitch
+from . import notes as reader
+from . import patterns, score
+from .registers import FRAME, cutoff, from_dump, note_name
 from .tune import Tune
 
 FRAMES = {sound.PAL: FRAME, sound.NTSC: sound.NTSC_FRAME}  # cycles
 FILTERS = ("off", "low", "band", "low+band", "high", "low+high", "band+high", "low+band+high")
-ALIKE = 12  # ticks in which two notes must have the same waveforms to count as one sound
-START = 24  # ticks from the start of a note in which the sounds view compares notes
 
 
 # 1. The speed of the player -------------------------------------------------------------------
@@ -65,182 +66,7 @@ def _speed(dump: Dump) -> tuple[float, int, int]:
     return tick, phase, clock
 
 
-def _grid(starts: list[int]) -> tuple[float, float, float]:
-    """Ticks in a row, tick of the first row, and the share of notes that are on a row."""
-    at = np.array(starts, float)
-    gaps = np.diff(at)
-    best = (0.0, 1.0, at[0])
-    for guess in np.arange(24, 1.45, -0.02):
-        if np.mean(np.abs(gaps - np.round(gaps / guess) * guess) <= 1) < 0.85:
-            continue
-        rows = np.concatenate([[0], np.cumsum(np.round(gaps / guess))])
-        if rows[-1] == 0:
-            continue
-        size, first = np.polyfit(rows, at, 1)
-        for _ in range(4):  # long gaps can be a row off with the first guess
-            rows = np.round((at - first) / size)
-            near = np.abs(at - first - rows * size) <= 1
-            if np.ptp(rows[near]) == 0:
-                break
-            size, first = np.polyfit(rows[near], at[near], 1)
-        # A step of `size` ticks can only be proven by notes that would miss it.
-        near = np.mean(np.abs(at - first - rows * size) <= min(1.0, size / 5))
-        if near > best[0] + 0.02:
-            best = (float(near), float(size), float(first))
-        if near >= 0.97:
-            break
-    near, size, first = best
-    first += round((at[0] - first) / size) * size  # row 0 is the first note
-    if abs(size - round(size)) < 0.004:
-        size = float(round(size))
-        first = float(np.median(at - np.round((at - first) / size) * size))
-    return size, first, near
-
-
-@dataclass(frozen=True)
-class Tempo:
-    """From a row on, each row takes `size` ticks."""
-
-    row: int
-    start: float  # tick of this row
-    size: float
-
-
-STEPS = sorted({*range(2, 25), *(n + part / 12 for n in range(2, 9) for part in (3, 4, 6, 8, 9))})
-CHANGE = 30.0  # what a change of tempo costs: a few odd notes are cheaper, a new tempo is not
-
-
-def _length_costs(most: int) -> np.ndarray:
-    """What a distance of n rows costs: 1, 2, 4, 8 are usual, 3, 6, 12 less, 5 or 7 are rare."""
-    rows = np.arange(1, most + 1)
-    odd = rows // (rows & -rows)
-    more = np.select([odd == 1, odd == 3], [0.0, 1.5], 3 + 0.5 * np.log2(odd))
-    return np.concatenate([[14.0], 1 + 0.5 * np.log2(rows) + more])
-
-
-def _parts(at: np.ndarray, sizes: np.ndarray) -> list[tuple[int, float]]:
-    """The cheapest way to explain all distances between notes: first note and row of each part."""
-    gaps = np.diff(at)
-    rows = np.clip(np.round(gaps / sizes[:, None]), 0, 399).astype(int)
-    off = np.abs(gaps - rows * sizes[:, None])
-    whole = (sizes % 1 == 0)[:, None]
-    late = np.where(whole, np.where(off < 0.01, 0, np.where(off <= 1, 7, 12)), 0)
-    cost = _length_costs(399)[rows] + np.where(whole, late, np.where(off < 1, 1.2, 12))
-    total, back = cost[:, 0], []
-    for column in cost.T[1:]:
-        best = int(total.argmin())
-        stay = total <= total[best] + CHANGE
-        back.append(np.where(stay, np.arange(len(sizes)), best))
-        total = np.where(stay, total, total[best] + CHANGE) + column
-    path = [int(total.argmin())]
-    for before in reversed(back):
-        path.append(int(before[path[-1]]))
-    path.reverse()
-    return [(i, float(sizes[x])) for i, x in enumerate(path) if i == 0 or x != path[i - 1]]
-
-
-def _joined(parts: list[tuple[int, float]], notes: int) -> list[tuple[int, float]]:
-    """Without parts of a few notes, and without those that only play twice as many notes."""
-    parts = list(parts)
-    while len(parts) > 1:
-        ends = [first for first, _ in parts[1:]] + [notes]
-        counts = [end - first for (first, _), end in zip(parts, ends, strict=True)]
-        short = counts.index(min(counts))
-        if counts[short] < 8:
-            del parts[short]
-            parts[0] = (0, parts[0][1])
-            continue
-        for i, ((first, a), (_, b)) in enumerate(zip(parts, parts[1:], strict=False)):
-            ratio = max(a, b) / min(a, b)
-            if abs(ratio / round(ratio) - 1) < 0.04:
-                parts[i : i + 2] = [(first, min(a, b))]
-                break
-        else:
-            break
-    return parts
-
-
-def _fit(at: np.ndarray, guess: float) -> tuple[float, float, float]:
-    """The best row length near `guess`, the tick of a row, and the share of notes on a row."""
-    best = (guess, float(at[0]), 0.0)
-    for start in sorted(guess * np.arange(0.92, 1.085, 0.01), key=lambda x: abs(x - guess)):
-        size, first = float(start), float(at[0])
-        for _ in range(4):
-            rows = np.round((at - first) / size)
-            near = np.abs(at - first - rows * size) <= 1
-            if np.ptp(rows[near]) == 0:
-                break
-            size, first = map(float, np.polyfit(rows[near], at[near], 1))
-        if abs(size - round(size)) < 0.02:
-            size = float(round(size))
-            first = float(np.median(at - np.round((at - first) / size) * size))
-        share = float(np.mean(np.abs(_beside(at, size, first)) <= min(1.0, size / 5)))
-        if share > best[2] + 0.02 and abs(size / guess - 1) < 0.1:
-            best = (size, first, share)
-    return best
-
-
-def _beside(at: np.ndarray, size: float, first: float) -> np.ndarray:
-    """Ticks from the next row."""
-    return at - first - np.round((at - first) / size) * size
-
-
-def _change(at: np.ndarray, i: int, old: Tempo, size: float, first: float, bar: int) -> Tempo:
-    """Where near note i a new tempo starts: on a row of both, if possible on a bar line."""
-    low, high = (int((at[k] - old.start) / old.size + 0.5) for k in (max(i - 1, 0), i + 1))
-    best = (99.0, 0, 0.0)
-    for row in range(low, high + 1):
-        time = old.start + row * old.size
-        after = at[max(i - 1, 0) : i + 2]
-        off = np.abs(_beside(np.array([time, *after[after >= time - 1]]), size, first)).max()
-        place = next(k for k, n in enumerate((bar, 8, 4, 2, 1)) if (old.row + row) % n == 0)
-        best = min(best, (place + 10.0 * (off > 1), old.row + row, time))
-    _, row, time = best
-    return Tempo(row, first + round((time - first) / size) * size, size)
-
-
-def _tempos(starts: list[int], bar: int) -> tuple[list[Tempo], float]:
-    """Each tempo of a song, and the share of the notes that are on a row."""
-    size, first, near = _grid(starts)
-    one = [Tempo(0, first, size)], near
-    at = np.array(starts, float)
-    own = [size * n for n in range(1, 9) if 2 <= size * n <= 24]
-    sizes = np.array(sorted({*STEPS, *(own if near >= 0.97 else [])}), float)
-    parts = _joined(_parts(at, sizes), len(at))
-    if len(parts) == 1:
-        return one
-    while True:
-        ends = [i + 1 for i, _ in parts[1:]] + [len(at)]
-        fits: list[tuple[float, float, float]] = []
-        for (a, guess), b in zip(parts, ends, strict=True):
-            # the first distance of a part can hold the change itself
-            some = at[a + (a > 0) : b]
-            fit = _fit(some, guess)
-            if fits:  # The same notes also fit rows of half the size: as long as the rows before
-                old = fits[-1][0]
-                more = [_fit(some, fit[0] * n) for n in (0.25, 0.5, 2, 4)]
-                good = [fit, *(x for x in more if x[2] >= max(0.97, fit[2]) and x[0] > 1)]
-                fit = min(good, key=lambda x: abs(np.log2(x[0] / old)) + 0.2 * (x is not fit))
-            fits.append(fit)
-        same = [i for i in range(1, len(fits)) if abs(fits[i][0] / fits[i - 1][0] - 1) < 0.03]
-        if not same:
-            break
-        del parts[same[0]]
-    share = sum(x[2] * (b - a) for x, (a, _), b in zip(fits, parts, ends, strict=True)) / len(at)
-    apart = [x / size - round(x / size) for x, *_ in fits]  # rows that one short row could explain
-    if len(parts) == 1 or share < near - 0.02 or near >= 0.97 and max(map(abs, apart)) > 0.1:
-        return one
-    for i in range(len(fits) - 1, 0, -1):  # 12 and 5 are 6 and 5
-        while fits[i - 1][0] > 1.6 * fits[i][0]:
-            fits[i - 1] = (fits[i - 1][0] / 2, *fits[i - 1][1:])
-    size, first, _ = fits[0]
-    out = [Tempo(0, first + round((at[0] - first) / size) * size, size)]
-    for (i, _), (size, first, _) in zip(parts[1:], fits[1:], strict=True):
-        out.append(_change(at, i, out[-1], size, first, bar))
-    return out, min(1.0, share)
-
-
-# 2. Fold ---------------------------------------------------------------------------------------
+# 2. Text of register values ----------------------------------------------------------------------
 
 
 def _groups(parts: list[str], least: int) -> list[str]:
@@ -265,134 +91,83 @@ def _groups(parts: list[str], least: int) -> list[str]:
 
 def fold(values: Sequence[str], most: int = 40) -> str:
     """Equal values as `x*n`, parts that come again as `(...)xn`. Of a long list, start and end."""
-    runs: list[list] = []
-    for value in values:
-        if runs and runs[-1][0] == value:
-            runs[-1][1] += 1
-        else:
-            runs.append([value, 1])
-    parts = _groups([value + (f"*{n}" if n > 1 else "") for value, n in runs], 2)
+    parts = [x + (f"*{n}" if n > 1 else "") for x, n in _runs(values)]
+    parts = _groups(parts, 2)
     if len(parts) > most + 4:
         parts = [*parts[:most], "...", *parts[-4:]]
     return " ".join(parts)
 
 
-# 3. Bars ---------------------------------------------------------------------------------------
-
-# What a bar has: a note, its sound and its rows; or None, `>` (hold) or `.` (rest), and rows.
-Bar = list[tuple[int | None, str, int]]
+def _runs(values: Sequence[str]) -> list[tuple[str, int]]:
+    return [(value, len(list(same))) for value, same in groupby(values)]
 
 
-def _bar_text(bar: Bar) -> str:
-    """A bar as in a score: `:4 @S1 C4 E4 G4:8`."""
-    if len(bar) == 1 and bar[0][0] is None:
-        return bar[0][1]
-    lengths = [rows for *_, rows in bar if rows]
-    common = max(sorted(set(lengths)), key=lengths.count)
-    if lengths.count(common) == 1:
-        common = 0  # each note has its own length
-    out, sound = [f":{common}"] if common else [], ""
-    for note, name, rows in bar:
-        if note is not None and name != sound:
-            out.append(f"@{name}")
-            sound = name
-        out.append(
-            (name if note is None else note_name(note))
-            + ("" if common and rows == common else f":{rows}")
-        )
-    return " ".join(out)
+def _held(start: Sequence[str], held: Sequence[str], end: Sequence[str], shortest: int = 0) -> str:
+    """`81 41* 40*2`: the value with only a star lasts until the rest fits the note. `shortest`:
+    ticks of the shortest note, which can have less than the whole start."""
+    whole = shortest >= len(start) + len(end)
+    if len(set(held)) == 1:
+        held = held[:1]
+    start, end = list(start), list(end)
+    if len(held) == 1:  # the same value before it belongs to it
+        while start and start[-1] == held[0]:
+            start.pop()
+        if (whole or not start) and set(end) == {held[0]}:
+            end = []
+    text = fold(held)
+    return " ".join(filter(None, (fold(start), f"({text})*" if len(held) > 1 else f"{text}*",
+                                  fold(end))))  # fmt: skip
 
 
-def _shift(bar: Bar, old: Bar) -> int | None:
-    """Semitones from an old bar to this one, 0 for bars without notes; None: another bar."""
-    if [x[1:] for x in bar] != [x[1:] for x in old]:
-        return None
-    pairs = [(a[0], b[0]) for a, b in zip(bar, old, strict=True)]
-    if any((a is None) != (b is None) for a, b in pairs):
-        return None
-    shifts = {a - b for a, b in pairs if a is not None and b is not None}
-    return None if len(shifts) > 1 else shifts.pop() if shifts else 0
+def _loop(values: list[str]) -> str:
+    """A list up to its last value or loop, which lasts until the next note."""
+    n = len(values)
+    best = (n, 1)
+    for size in range(1, min(reader.LOOP, n // 2) + 1):
+        first = n - size
+        while first > 0 and values[first - 1] == values[first - 1 + size]:
+            first -= 1
+        if size == 1 or n - first >= 2 * size:
+            best = min(best, (first + size, size))
+    stop, size = best
+    if stop == n and size == 1 and n > 1:
+        return fold(values)
+    return _held(values[: stop - size], values[stop - size : stop], [])
 
 
-def _repeats(bars: list[Bar], tempos: dict[int, str]) -> list[str]:
-    """A line for each bar, or for several that are the same as earlier ones. `tempos`: lines that
-    stand before a bar."""
-    lines, i = [], 0
-    while i < len(bars):
-        if i in tempos:
-            lines.append(tempos[i])
-        end = min([x for x in tempos if x > i] + [len(bars)])
-        best = (0, 0, 0)  # bars, the first old bar, semitones
-        for old in range(i):
-            shift = _shift(bars[i], bars[old])
-            if shift is None:
-                continue
-            n = 1
-            # a moved copy cannot go on into itself: it would move again
-            most = end - i if shift == 0 else min(end - i, i - old)
-            while n < most and _shift(bars[i + n], bars[old + n]) == shift:
-                n += 1
-            if n > i - old:
-                n -= n % (i - old)  # whole copies
-            if (n, shift == 0) > (best[0], best[2] == 0):
-                best = (n, old, shift)
-        n, old, shift = best
-        rests = 0
-        while i + rests < end and len(bars[i]) == 1 and bars[i][0][0] is None:
-            if bars[i + rests] != bars[i]:
-                break
-            rests += 1
-        if n > rests:
-            size = min(n, i - old)
-            text = f"= bar{'s' if size > 1 else ''} {_span(old, size)}"
-            text += f" x{n // size}" if n > size else f" {shift:+d}" if shift else ""
-        else:
-            n, text = max(rests, 1), _bar_text(bars[i])
-        lines.append(f"{_span(i, n)}: {text}")
-        i += n
-    return lines
+def _steps(values: np.ndarray) -> str:
+    """The usual change in a tick."""
+    steps = np.abs(np.diff(values))
+    count = Counter(steps[steps > 0].tolist()).most_common(1)
+    return f", step {count[0][0]:x}" if count else ""
 
 
-def _span(first: int, count: int) -> str:
-    return f"{first + 1}" + (f"-{first + count}" if count > 1 else "")
-
-
-# 4. A transcript --------------------------------------------------------------------------------
-
-
-@dataclass(frozen=True)
-class Hit:
-    """One attack of a voice, in ticks."""
-
-    voice: int
-    start: int
-    stop: int  # the next attack
-    off: int  # first tick without gate, or `stop`
+# 3. A transcript --------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True, repr=False)
 class Transcript:
-    """What a song does. `print(transcript)` shows all of it but the single notes.
-
-    Rows and bars count from the first note."""
+    """What a song does. `print(transcript)` shows all of it. Ticks count from the start."""
 
     title: str
     dump: Dump
     tick: float  # cycles between two calls of the player
     clock: int
     chip: int
-    bar: int  # rows in a bar
+    pauses: range = range(0)  # ticks in which the player does nothing, left out of the text
 
     def __post_init__(self) -> None:
-        if sum(map(len, self.hits)) < 4:
+        if sum(map(len, self._table[1])) < 4:
             raise ValueError("fewer than four notes: nothing to read")
 
     def __repr__(self) -> str:
         return self.overview()
 
     def __str__(self) -> str:
-        parts = (self.overview(), "SOUNDS", self.sounds(), "MUSIC", self.music())
-        return "\n\n".join(map(str, parts))
+        parts = [self.overview(), "SOUNDS", self.sounds(), self._patterns.text()]
+        if form := self._patterns.form():
+            parts += ["FORM", form]
+        return "\n\n".join(parts)
 
     def export(self, *paths: str | Path) -> Transcript:
         """Write files, by the end of the name: .txt (as `print`), .dump, .wav or .mp3."""
@@ -409,271 +184,255 @@ class Transcript:
 
     @cached_property
     def _table(self) -> tuple[np.ndarray, list[list[int]]]:
-        return from_dump(self.dump, self.tick)
+        states, attacks = from_dump(self.dump, self.tick)
+        for voice, starts in enumerate(attacks):  # and where the test bit stops an open voice
+            on = states[:, 7 * voice + 4] & 9
+            for a in (np.flatnonzero((on[1:] == 9) & (on[:-1] == 1)) + 1).tolist():
+                # only if the voice then sounds again, still open: some players mute it like this
+                after = next((x for x in states[a:, 7 * voice + 4].tolist() if x & 9 != 9), 0)
+                if after & 9 == 1 and after & 0xF0:
+                    starts.append(a)
+            starts[:] = sorted({*starts})
+        if self.pauses:
+            stop = np.zeros(len(states), int)
+            stop[[x for x in self.pauses if x < len(stop)]] = 1
+            before = np.cumsum(stop)
+            states = states[stop == 0]
+            attacks = [[a - int(before[a]) for a in x] for x in attacks]
+        return states, attacks
 
     @property
     def states(self) -> np.ndarray:
-        """25 registers per tick."""
+        """25 registers per tick, without pauses."""
         return self._table[0]
 
-    @cached_property
-    def hits(self) -> list[list[Hit]]:
-        """The attacks of each voice."""
-        out = []
-        for voice, starts in enumerate(self._table[1]):
-            gate = self.states[:, 7 * voice + 4] & 1
-            hits = []
-            for a, b in zip(starts, [*starts[1:], len(gate)], strict=False):
-                closed = np.flatnonzero(gate[a:b] == 0)
-                hits.append(Hit(voice, a, b, a + int(closed[0]) if len(closed) else b))
-            out.append(hits)
-        return out
-
-    @cached_property
-    def _grid(self) -> tuple[list[Tempo], float]:
-        return _tempos(sorted({hit.start for hits in self.hits for hit in hits}), self.bar)
-
     @property
-    def tempos(self) -> list[Tempo]:
-        """The tempo of the song, and each change of it."""
-        return self._grid[0]
-
-    def _rows(self, tick: float) -> float:
-        now = next((x for x in reversed(self.tempos) if tick >= x.start - 1), self.tempos[0])
-        return now.row + (tick - now.start) / now.size
-
-    def _tick(self, row: int) -> int:
-        now = next(x for x in reversed(self.tempos) if row >= x.row)
-        return round(now.start + (row - now.row) * now.size)
-
-    def row(self, start: int) -> int:
-        return round(self._rows(start))
-
-    def place(self, start: int) -> str:
-        bar, row = divmod(self.row(start), self.bar)
-        return f"{bar + 1}.{row}"
-
-    def _columns(self, hit: Hit) -> tuple[int, dict[str, list[str]]]:
-        """The note that is heard longest, and what moves in each tick."""
-        a, b, o = hit.start, min(hit.stop, hit.start + 400), 7 * hit.voice
-        part = self.states[a:b]
-        control = part[:, o + 4]
-        line = pitch(part, hit.voice, self.clock)
-        tone = (control & 0x70 > 0) & (control & 0x88 == 0)
-        base = Counter(np.round(line[tone if tone.any() else slice(None)]).tolist())
-        note = int(base.most_common(1)[0][0])
-        frequency = part[:, o] | part[:, o + 1] << 8
-        relative = [f"{round(x - note, 1) + 0:+g}" for x in line]
-        out = {
-            "wave": [f"{x:02x}" for x in control],
-            "adsr": [f"{x:02x}/{y:02x}" for x, y in part[:, o + 5 : o + 7]],
-            "pitch": [
-                "." if c & 8 else f"={q:04x}" if c & 0x80 else x
-                for x, c, q in zip(relative, control, frequency, strict=True)
-            ],
-            "relative": ["." if c & 8 else x for x, c in zip(relative, control, strict=True)],
-        }
-        if (control & 0x40).any():
-            width = part[:, o + 2] | (part[:, o + 3] & 15) << 8
-            out["width"] = [f"{width[0]:03x}"] + [
-                f"{x:03x}" if abs(d) > 0x100 else f"{'-' if d < 0 else '+'}{abs(d):x}"
-                for x, d in zip(width[1:].tolist(), np.diff(width).tolist(), strict=True)
-            ]
-        if (part[:, 23] >> hit.voice & 1).any():
-            out["cutoff"] = [f"{x:03x}" for x in cutoff(part)]
-            out["filter"] = [
-                f"{FILTERS[mode >> 4 & 7]} res {res >> 4:x}" for res, mode in part[:, 23:25]
-            ]
-        return note, out
+    def attacks(self) -> list[list[int]]:
+        """The ticks in which each voice starts a note."""
+        return self._table[1]
 
     @cached_property
-    def _sounds(self) -> list[tuple[str, list[tuple[Hit, int, dict[str, list[str]]]]]]:
-        """Notes that start alike, as S1, S2 and so on: by voice, the most frequent first."""
-        found = defaultdict(list)
-        for hit in (hit for hits in self.hits for hit in hits):
-            note, columns = self._columns(hit)
-            adsr = columns["adsr"]
-            waves = tuple(dict.fromkeys(columns["wave"][:ALIKE]))
-            found[hit.voice, waves, adsr[min(2, len(adsr) - 1)]].append((hit, note, columns))
-        for notes in found.values():
-            self._noise([columns for _, _, columns in notes])
-        order = sorted(found.items(), key=lambda x: (x[0][0], -len(x[1])))
-        return [(f"S{n}", notes) for n, (_, notes) in enumerate(order, 1)]
-
-    @staticmethod
-    def _noise(notes: list[dict[str, list[str]]]) -> None:
-        """Keep the pitch of the noise in a sound as `=1f04`, or relative to the note: what is the
-        same in more of its notes."""
-        fixed, relative = set(), set()
-        for columns in notes:
-            for i, (x, y) in enumerate(
-                zip(columns["pitch"][:START], columns["relative"], strict=False)
-            ):
-                if x[0] == "=":
-                    fixed.add((i, x))
-                    relative.add((i, y))
-        for columns in notes:
-            line = columns.pop("relative")
-            if len(relative) < len(fixed):
-                columns["pitch"] = line
+    def _sounds(self) -> list[reader.Sound]:
+        return reader.read(self.states, self.attacks, self.clock)
 
     @cached_property
-    def _named(self) -> list[list[tuple[Hit, int, str, dict[str, list[str]]]]]:
-        """By voice: each note with its pitch, the name of its sound, and what moves."""
-        out: list[list] = [[], [], []]
-        for name, notes in self._sounds:
-            for hit, note, columns in notes:
-                out[hit.voice].append((hit, note, name, columns))
-        return [sorted(notes, key=lambda x: x[0].start) for notes in out]
-
-    def _frequency(self, hit: Hit, i: int) -> int:
-        low, high = self.states[hit.start + i, 7 * hit.voice : 7 * hit.voice + 2]
-        return int(low | high << 8)
-
-    def _fixed(self, notes: list[tuple[Hit, int, dict[str, list[str]]]]) -> dict[int, int]:
-        """Ticks in which notes of different pitch have the same frequency, as in most drums."""
-        out = {}
-        for i in range(1, START):  # the first tick can have the pitch of the note before
-            rows = [(hit, note) for hit, note, _ in notes if hit.start + i < hit.stop]
-            if not rows:
-                break
-            values = [self._frequency(hit, i) for hit, _ in rows]
-            value, n = Counter(values).most_common(1)[0]
-            same = {note for (_, note), x in zip(rows, values, strict=True) if x == value}
-            if len(same) > 1 and n >= 0.8 * len(rows):
-                out[i] = value
-        return out
+    def _patterns(self) -> patterns.Patterns:
+        return patterns.find(reader.items(self._sounds))
 
     # As text
 
     def overview(self) -> Text:
-        near = self._grid[1]
-        bars = self.row(max(hit.start for hits in self.hits for hit in hits)) // self.bar + 1
+        count, second = len(self.states), self.clock / self.tick
+        if self.pauses:
+            second *= 1 - 1 / self.pauses.step
         lines = [
-            f"{self.title or 'no title'}: {len(self.states) * self.tick / self.clock:.0f} s, "
-            f"{bars} bars of {self.bar} rows, {self.tick:g} cycles per tick; "
-            f"{near:.0%} of the notes start on a row"
+            f"{self.title or 'no title'}: {count / second:.0f} s, {count} ticks, "
+            f"{second:.4g} ticks per second"
         ]
-        if near < 0.9:
-            lines.append("The tempo changes, or notes start between rows: bars and rows can be off")
-        for voice, hits in enumerate(self.hits):
-            if not hits:
+        if self.pauses:
+            step = self.pauses.step
+            lines.append(f"the player does nothing in every {step}th tick: these are not counted")
+        for voice, starts in enumerate(self.attacks):
+            if not starts:
                 lines.append(f"voice {voice + 1}: no notes")
                 continue
             control = self.states[:, 7 * voice + 4]
             waves = Counter((control & 0xF6).tolist()).most_common(7)
-            share = ", ".join(f"{x:02x} {n / len(control):.0%}" for x, n in waves)
+            share = ", ".join(f"{x:02x} {n / count:.0%}" for x, n in waves)
             filtered = np.mean(self.states[:, 23] >> voice & 1)
             lines.append(
-                f"voice {voice + 1}: {len(hits)} notes; wave {share}; filtered {filtered:.0%}"
+                f"voice {voice + 1}: {len(starts)} notes; wave {share}; filtered {filtered:.0%}"
             )
             for bit, name in ((2, "sync"), (4, "ring modulation")):
                 if (control & bit).any():
                     lines.append(f"voice {voice + 1} uses {name} from voice {(voice + 2) % 3 + 1}")
-        edges = [0, *(self._tick(i * self.bar) for i in range(1, bars)), len(self.states)]
-        for name, x, base in (
-            ("volume", self.states[:, 24] & 15, "d"),  # as in a score
-            ("cutoff", cutoff(self.states), "x"),
-        ):
-            if not x.any():
-                continue
-            top = [
-                f"{x[a:b].max():{base}}" for a, b in zip(edges, edges[1:], strict=False) if a < b
-            ]
-            lines.append(f"highest {name} in each bar: {fold(top)}")
+        lines.append(f"volume {self._changes(self.states[:, 24] & 15, 'x')}")
+        if (self.states[:, 23] & 7).any():
+            modes = [f"{FILTERS[m >> 4 & 7]} res {r >> 4:x}" for r, m in self.states[:, 23:25]]
+            lines.append(f"filter {self._changes(modes)}")
+            lines.append(f"cutoff {self._changes(cutoff(self.states), '03x')}")
         return Text("\n".join(lines))
+
+    @staticmethod
+    def _changes(values: np.ndarray | list[str], base: str = "") -> str:
+        """Each value with the tick from which it is there, or the range of many."""
+        shown = [f"{x:{base}}" for x in values]
+        runs, at, out = _runs(shown), 0, []
+        if len(runs) > 12:
+            if isinstance(values, np.ndarray):
+                return f"{min(values):{base}} to {max(values):{base}}{_steps(values)}"
+            most = Counter(shown).most_common(6)
+            return ", ".join(f"{x} {n / len(shown):.0%}" for x, n in most)
+        for x, n in runs:
+            out.append(f"{at}: {x}" if at else x)
+            at += n
+        return ", ".join(out)
 
     def sounds(self, voice: int | None = None) -> Text:
-        """Each sound, with a long note of it tick by tick."""
-        lines = []
-        for name, notes in self._sounds:
-            # the longest, but not the last of the song, which holds through the silence after it
-            end = len(self.states)
-            hit, _, columns = max(notes, key=lambda x: (x[0].stop < end, x[0].stop - x[0].start))
-            if voice and hit.voice != voice - 1:
+        """Each sound: its registers, tick by tick from the start of a note."""
+        known = reader.registers(self._sounds, self.states)
+        lines: list[str] = []
+        full: list[tuple[str, dict[str, str]]] = []  # the sounds with all of their lines
+        for s in self._sounds:
+            voices = sorted({hit.voice + 1 for hit in s.hits})
+            if voice and voice not in voices:
                 continue
-            low, high = (note_name(f(note for _, note, _ in notes)) for f in (min, max))
-            lines += [
-                "",
-                f"{name} voice {hit.voice + 1}: {len(notes)} notes, "
-                f"{low if low == high else f'{low} to {high}'}; shown: {self.place(hit.start)}",
+            tones = [number for hit in s.hits for _, number, _ in hit.parts]
+            low, high = note_name(min(tones)), note_name(max(tones))
+            count = len(s.hits)
+            head = (
+                f"{s.name} voice {'+'.join(map(str, voices))}: {count} note{'s' * (count > 1)}, "
+                + (low if low == high else f"{low} to {high}")
+            )
+            shape = (s.shape.start, s.shape.held, s.shape.end)
+            short = min(hit.stop - hit.start - hit.rest - hit.late for hit in s.hits)
+            wave, adsr = (
+                _held(*([text.format(*known[x]) for x in part] for part in shape), short)
+                for text in ("{0:02x}", "{1:02x}/{2:02x}")
+            )
+            about = {"wave": wave, "adsr": adsr, "pitch": self._pitch(s, known)}
+            if late := sum(hit.late for hit in s.hits):
+                about["late"] = f"the end is a tick longer in {late} of the notes"
+            about |= self._bend(s) | self._sweeps(s)
+            # as an earlier sound, if that has the same kinds of lines, and two or more are equal
+            alike = [
+                (sum(len(about[k]) for k in both), -i)
+                for i, (_, other) in enumerate(full)
+                if other.keys() <= about.keys()
+                and len(both := [k for k in other if other[k] == about[k] != "+0*"]) > 1
             ]
-            fixed = self._fixed(notes)
-
-            def heard(hit: Hit, values: list[str], fixed: dict[int, int] = fixed) -> list[str]:
-                """With the frequency register where the notes of the sound share it."""
-                out = list(values)
-                for i, value in fixed.items():
-                    if i < len(out) and out[i] != "." and self._frequency(hit, i) == value:
-                        out[i] = f"={value:04x}"
-                return out
-
-            for key, values in columns.items():
-                lines.append(f"  {key:7}{fold(heard(hit, values) if key == 'pitch' else values)}")
-            for key in ("pitch", "cutoff"):
-                other: Counter[str] = Counter()
-                for one, _, moves in notes:
-                    a, b = moves.get(key, [])[:START], columns.get(key, [])
-                    if key == "pitch":
-                        a, b = heard(one, a), heard(hit, b)
-                    if a[1:] != b[1 : len(a)]:  # the first tick often has the value of before
-                        other[fold(a, 14)] += 1
-                lines += [f"  {key} of {n} others: {x}" for x, n in other.most_common(4)]
+            if alike:
+                name, before = full[-max(alike)[1]]
+                head += f"; as {name}, but"
+            else:
+                before = {"pitch": "+0*"}
+                full.append((s.name, about))
+            lines += ["", head]
+            lines += [f"  {k:7}{x}" for k, x in about.items() if before.get(k) != x]
         return Text("\n".join(lines[1:]))
 
-    def music(self, voice: int | None = None) -> Text:
-        """The notes of each voice, bar by bar, as in a score. `@S1` is a sound."""
-        lines, tempos = [], {}
-        for x in self.tempos:
-            bar, row = divmod(x.row, self.bar)
-            place = f" from row {row}" if row else ""
-            if x.row:
-                place += f" at {x.start * self.tick / self.clock:.1f} s"
-            long = x.size * self.bar * self.tick / self.clock
-            tempos[bar] = (
-                f"tempo {x.size:.4g}  #{place}{',' if place else ''} a bar is {long:.3g} s"
-            )
-        for v, notes in enumerate(self._named):
-            if notes and voice in (None, v + 1):
-                lines += [f"voice {v + 1}", *_repeats(self._bars(notes), tempos)]
-        return Text("\n".join(lines))
+    @staticmethod
+    def _pitch(s: reader.Sound, known: dict[str, tuple[int, int, int]]) -> str:
+        """What the pitch does around the note: `+7` semitones, or `=1f04`, the register, in noise
+        and where notes of different pitch have the same."""
+        if s.loop:
+            return f"({fold(s.loop)})* from any place"
+        values = []
+        for x, code in zip(s.moves, s.shape.of(len(s.moves)), strict=True):
+            ways = sorted(x)  # + and - come before =, and =48-- before =48c1
+            fixed = "+0" not in x and (s.fixed or known[code][0] & 0x80)
+            values.append((ways[-1] if fixed else ways[0]) if ways else ".")
+        while len(values) > 1 and values[-1] == ".":
+            values.pop()
+        plain = set(values) <= {"+0", "."} and s.moves[0] != reader.VARIES
+        return "+0*" if plain else _loop(values)
 
-    def _bars(self, notes: list[tuple[Hit, int, str, dict[str, list[str]]]]) -> list[Bar]:
-        """The bars of a voice, up to its last note."""
-        rows = [self.row(hit.start) for hit, *_ in notes]
-        last = notes[-1][0]
-        end = -(-(rows[-1] + 1) // self.bar) * self.bar  # the last note fills its bar
-        ends = [*rows[1:], max(end, self.row(last.off))]
-        bars: list[Bar] = [[] for _ in range(-(-ends[-1] // self.bar))]
-        before, rest = divmod(rows[0], self.bar)
-        for i in range(before):
-            bars[i].append((None, ".", self.bar))
-        if rest:
-            bars[before].append((None, ".", rest))
-        for (hit, note, name, _), start, stop in zip(notes, rows, ends, strict=True):
-            bar, row = divmod(start, self.bar)
-            bars[bar].append((note, name, min(stop - start, self.bar - row)))
-            for later in range((bar + 1) * self.bar, stop, self.bar):
-                sign = ">" if self.row(hit.off) > later else "."
-                bars[later // self.bar].append((None, sign, min(stop - later, self.bar)))
-        return bars
+    @staticmethod
+    def _bend(s: reader.Sound) -> dict[str, str]:
+        """How far a vibrato goes, in the notes that have one."""
+        depth, first, turns, count = 0.0, [], [], 0
+        for hit in s.hits:
+            assert hit.bend is not None
+            held = np.flatnonzero(~np.isnan(hit.bend))
+            if len(held) < reader.HELD:
+                continue
+            line = hit.bend[held]
+            middle = float(np.median(line))
+            away = np.flatnonzero(np.abs(line - line[0]) > 0.04)
+            if not len(away) or np.ptp(line) < 0.08:
+                continue
+            count += 1
+            depth = max(depth, float(np.abs(line - middle).max()))
+            first.append(int(held[away[0]]))
+            sign = np.sign(np.diff(line))
+            sign = np.flatnonzero(sign)[1:][np.diff(sign[sign != 0]) != 0]
+            turns += np.diff(sign).tolist()
+        if not count:
+            return {}
+        usual = 2 * Counter(turns).most_common(1)[0][0] if len(turns) >= count else 0
+        return {
+            "bend": f"up to {depth:.1f} semitones, from tick {min(first)}"
+            + (f", usually {usual} ticks up and down" if usual else "")
+            + (f"; in {count} of the notes" if count < len(s.hits) else "")
+        }
 
-    def notes(self, first: int = 1, last: int | None = None, voice: int | None = None) -> Text:
-        """Every note of some bars: `bar.row`, voice, length, gate, waveforms and pitch."""
+    def _sweeps(self, s: reader.Sound) -> dict[str, str]:
+        """Pulse width and filter: tick by tick if all notes have the same, or how far they go."""
+        out: dict[str, str] = {}
+        pulse, filtered = [], []
+        for hit in s.hits:
+            o, part = 7 * hit.voice, self.states[hit.start : hit.stop]
+            if (part[:, o + 4] & 0x40).any():
+                pulse.append(part[:, o + 2] | (part[:, o + 3] & 15) << 8)
+            if (part[:, 23] >> hit.voice & 1).any():
+                filtered.append(cutoff(part))
+        for name, found in (("width", pulse), ("cutoff", filtered)):
+            if not found:
+                continue
+            long = max(found, key=len)
+            low, high = min(x.min() for x in found), max(x.max() for x in found)
+            some = f"; in {len(found)} of the notes" if len(found) < len(s.hits) else ""
+            if low == high:
+                text = f"{low:03x}"
+            elif (
+                all((x == long[: len(x)]).all() for x in found)
+                and len(ramp := _ramp(long.tolist())) <= 60
+            ):
+                text = ramp
+            else:
+                first = {int(x[0]) for x in found}
+                text = f"{low:03x} to {high:03x}{_steps(long)}"
+                text += f", starts at {first.pop():03x}" if len(first) == 1 else ""
+            out[name] = text + some
+        return out
+
+    def music(self) -> Text:
+        """The patterns, and what each voice plays."""
+        return Text(self._patterns.text())
+
+    def notes(self, first: int = 0, last: int | None = None, voice: int | None = None) -> Text:
+        """The notes from one tick to another, without patterns: tick, voice, sound, pitches and
+        length, ticks with the gate on, waveforms."""
         lines = []
-        for v, notes in enumerate(self._named):
-            for hit, note, name, columns in notes:
-                bar = self.row(hit.start) // self.bar + 1
-                if bar < first or last and bar > last or voice and v != voice - 1:
-                    continue
-                rows = self._rows(hit.stop) - self._rows(hit.start)
-                text = (
-                    f"{self.place(hit.start)} v{v + 1} {note_name(note)}/{name} "
-                    f"rows {rows:.3g} gate {hit.off - hit.start} | "
-                    f"{' '.join(dict.fromkeys(columns['wave'][:16]))} | {fold(columns['pitch'], 8)}"
-                )
-                lines.append((bar, v, hit.start, text))
+        for hit in (hit for s in self._sounds for hit in s.hits):
+            if hit.stop <= first or last is not None and hit.start > last:
+                continue
+            if voice and hit.voice != voice - 1:
+                continue
+            control = self.states[hit.start : hit.stop, 7 * hit.voice + 4]
+            ends = [*(x[0] for x in hit.parts[1:]), hit.stop - hit.start]
+            pitches = " ".join(
+                f"{how}{note_name(number)}:{end - tick}"
+                for (tick, number, how), end in zip(hit.parts, ends, strict=True)
+            )
+            waves = " ".join(dict.fromkeys(f"{x:02x}" for x in control[:16]))
+            text = f"{hit.start} v{hit.voice + 1} @{hit.sound} {pitches} gate {(control & 1).sum()}"
+            lines.append((hit.start, hit.voice, f"{text} | {waves}"))
         return Text("\n".join(text for *_, text in sorted(lines)))
+
+
+def _ramp(values: list[int]) -> str:
+    """`800 +20*30 -20*4`: the first value, then steps, or new values after a jump."""
+    out = [f"{values[0]:03x}"]
+    for a, b in zip(values, values[1:], strict=False):
+        out.append(f"{b:03x}" if abs(b - a) > 0x100 else f"{'-' if b < a else '+'}{abs(b - a):x}")
+    return _loop(out)
+
+
+def _pauses(run: SidRun) -> range:
+    """Every 8th tick, if the player does nothing in these, to be slower: no write, and a call that
+    is much shorter than the others. Ticks without writes alone can also be a sound that rests."""
+    busy = {int(cycle // run.tick) for cycle, *_ in run.dump}
+    calls = np.array(run.play_cycles)
+    idle = [t for t in np.flatnonzero(calls < 0.3 * np.median(calls)).tolist() if t not in busy]
+    gaps = Counter(np.diff(idle).tolist()).most_common(1)
+    if not gaps or gaps[0][0] < 3 or gaps[0][1] < 8:
+        return range(0)
+    step = gaps[0][0]
+    pauses = range(idle[-1] % step, len(calls), step)
+    if pauses[0] not in idle:  # the first call is often another one
+        pauses = pauses[1:]
+    return pauses if set(pauses) <= set(idle) else range(0)
 
 
 SECONDS = 180  # of a source that has no end
@@ -691,14 +450,13 @@ def transcribe(
     *,
     subtune: int | None = None,
     emulator: Literal["py65", "vsid", "x64sc"] | None = None,
-    bar: int | None = None,
     tick: float | None = None,
 ) -> Transcript:
     """Music from anywhere: a .sid, .tune or .dump, a program for VICE (.prg, .d64, .crt),
     a `Tune`, or what `run_sid` and `read_dump` return.
 
-    `seconds`: default 180, or all of a tune or a dump. `subtune`: of a .sid, from 1. `bar`: rows
-    in a bar, default 16. `tick`: cycles between two calls of the player, if they are not found.
+    `seconds`: default 180, or all of a tune or a dump. `subtune`: of a .sid, from 1. `tick`: cycles
+    between two calls of the player, if they are not found.
     `emulator`: for a .sid "py65", the default, only a CPU and fast, or "vsid", a whole C64 from
     VICE. Programs always use "x64sc"."""
     kind = Path(source).suffix.lower() if isinstance(source, str | Path) else ""
@@ -706,7 +464,7 @@ def transcribe(
     if emulator and emulator not in fitting:
         use = " or ".join(fitting) or "no emulator"
         raise ValueError(f"emulator {emulator!r} does not fit: {kind or 'this source'} uses {use}")
-    title, chip, clock, found = "", None, sound.PAL, None
+    title, chip, clock, found, pauses = "", None, sound.PAL, None, range(0)
     if isinstance(source, str | Path):
         path = Path(source)
         title = path.stem
@@ -732,9 +490,10 @@ def transcribe(
     if isinstance(source, SidRun):
         title = ", ".join(filter(None, (source.title, source.author, source.released)))
         dump, chip, clock, found = source.dump, source.chip, source.clock, source.tick
+        pauses = range(0) if tick else _pauses(source)
     elif isinstance(source, Tune):
         title = source.title or title
-        dump, found, bar = source.dump(), source.tick, bar or source.rows_per_bar
+        dump, found = source.dump(), source.tick
     else:
         dump = source
     if tick or not found:  # a recording: cut it where the player is silent
@@ -747,7 +506,7 @@ def transcribe(
         tick = found
     if seconds:
         dump = [write for write in dump if write[0] < seconds * clock]
-    return Transcript(title, dump, tick, clock, chip or 8580, bar or 16)
+    return Transcript(title, dump, tick, clock, chip or 8580, pauses)
 
 
 def _record(path: Path, seconds: float, subtune: int | None = None) -> Dump:

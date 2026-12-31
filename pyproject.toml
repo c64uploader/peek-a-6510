@@ -38,4 +38,4 @@ target-version = "py312"
 select = ["E", "W", "F", "I", "UP", "B", "SIM"]
 
 [tool.ty.environment]
-root = ["skills/peek-a-6510/scripts"]
+root = ["skills/peek-a-6510/scripts", "tests"]
