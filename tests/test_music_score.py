@@ -307,9 +307,16 @@ def test_a_chord_is_a_note() -> None:
     assert line == [12, 12, 12, 4, 0, 0, 4, 4]
 
 
-def test_a_tied_chord_has_no_attack_and_starts_again() -> None:
+def test_a_tied_chord_has_no_attack_and_goes_on() -> None:
     body = "| @z [C4 E4]:1 ~[C4 F4]:1 ~D4:6 | . | ."
-    assert tones(body, 14) == [0, 0, 4, 4, 0, 0, 0, 5, 5, 0, 2, 2, 2, 2]
+    assert tones(body, 14) == [0, 0, 4, 4, 0, 0, 5, 5, 0, 0, 2, 2, 2, 2]
+    # the same place in the round, also after two chords and from another bar
+    body = "| @z [C4 E4 G4]:3 ~[C4 F4 A4]:2 ~[D4 F4 A4]:3 | . | .\n| ~[C4 E4 G4]:8 | . | ."
+    line, places = tones(body, 50), [j // 2 % 3 for j in range(50)]
+    chords = [(0, 4, 7)] * 15 + [(0, 5, 9)] * 10 + [(2, 5, 9)] * 15 + [(0, 4, 7)] * 10
+    assert line == [chord[n] for chord, n in zip(chords, places, strict=True)]
+    # after a single note it starts
+    assert tones("| @z C4:3 ~[C4 E4]:5 | . | .", 19) == [0] * 15 + [0, 0, 4, 4]
     t = make("sound z wave 41* adsr 0a/89 arp 2\n" + body)
     assert (t.registers(ring=0)[:37, 4] == 0x41).all()
     assert "cannot slide" in problems("sound z = a arp 2\n| @z [C4 E4]:4 /C4:4 | . | .")

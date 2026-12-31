@@ -981,11 +981,14 @@ class _Parser:
         return self.full(out)
 
 
-def _notes(lines: Sequence[_Line], voice: int, problems: list[str]) -> list[Note]:
+def _notes(
+    lines: Sequence[_Line], voice: int, problems: list[str], at_tick: Callable[[int], int]
+) -> list[Note]:
     """The notes of a voice, with the tied notes and slides that belong to them."""
     out: list[Note] = []
     row, last = 0, None
     chord = False  # the last pitch is one
+    begun = 0  # the first tick of its arpeggio, which goes on in tied chords
     for line in lines:
 
         def wrong(problem: object, line: _Line = line) -> None:
@@ -1014,8 +1017,10 @@ def _notes(lines: Sequence[_Line], voice: int, problems: list[str]) -> list[Note
                 if chord and not last.instrument.arp:
                     wrong(f"`~[...]` goes on with `{last.instrument.name}`, which has no `arp`")
                 elif chord or was:
+                    begun = begun if was else at_tick(row)
+                    since = at_tick(row) - begun if x.kind == "tied" else None
                     try:
-                        table = last.instrument.chord(x.tones or (0,), x.kind == "tied")
+                        table = last.instrument.chord(x.tones or (0,), since)
                         last.tables[row - last.row] = table
                     except ValueError as e:
                         wrong(e)
@@ -1049,7 +1054,12 @@ def parse(text: str) -> Tune:
         problems.append("there is no music: a bar looks like `| C4:8 | . | C2:8`")
     if problems:
         raise TuneError(sorted(problems, key=lambda x: int((re.findall(r"\d+", x) or [0])[0])))
-    notes = [note for voice in range(3) for note in _notes(lines, voice, problems)]
+    bars, tempo = [], parser.tempo
+    for line in lines:
+        tempo = line.tempo or tempo
+        bars.append(Bar(line.label, line.volume, line.line, tempo))
+    at = Tune(parser.tempo, parser.bar, {}, bars, []).at
+    notes = [note for voice in range(3) for note in _notes(lines, voice, problems, at)]
     plays: list[Play] = []
     row, sounds = 0, False
     for line in lines:
@@ -1070,10 +1080,6 @@ def parse(text: str) -> Tune:
         )
     if problems:
         raise TuneError(problems)
-    bars, tempo = [], parser.tempo
-    for line in lines:
-        tempo = line.tempo or tempo
-        bars.append(Bar(line.label, line.volume, line.line, tempo))
     return Tune(
         parser.tempo,
         parser.bar,

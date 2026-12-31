@@ -50,7 +50,7 @@ One line is one bar: `v<VOLUME> | voice 1 | voice 2 | voice 3`, from `v0` to `v1
 | `C4:8 ~D4:8` | D4 without a new attack |
 | `C4:8 /D4:1 ~D4:7` | a quick slide: it reaches D4 at the end of 1 row |
 | `C4:8 /D4:8` | a slow slide that reaches D4 at the end of the 8 rows |
-| `@bass [A3 C4 E4]:16` | a chord on one voice: its tones in turn, so fast that they sound together. The sound needs `arp 2`. `~[F3 A3 C4]:8`: other tones without a new attack. A chord cannot slide |
+| `@bass [A3 C4 E4]:16` | a chord on one voice: its tones in turn, so fast that they sound together. The sound needs `arp 2`. `~[F3 A3 C4]:8`: other tones without a new attack, and the arpeggio goes on from where it is. A chord cannot slide |
 
 ## Sections, chords and figures
 

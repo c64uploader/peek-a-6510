@@ -166,23 +166,25 @@ class Instrument:
         """The decay, 0 to 15, of the envelope that is held."""
         return self.envelope.values[-1] >> 8 & 15
 
-    def chord(self, tones: Sequence[int], tied: bool = False) -> Table:
+    def chord(self, tones: Sequence[int], since: int | None = None) -> Table:
         """The pitch of a note that plays these tones in turn, in semitones from the first.
 
         `+0` in `pitch`, or less than a semitone, is the tone that is due; other values count from
-        the first tone. A tied chord has only the part of `pitch` that is held."""
+        the first tone. `since`: for a tied chord, the ticks since the arpeggio began. It goes on
+        from there, with only the part of `pitch` that is held."""
         ticks = self.arp if len(self.arp) == len(tones) else self.arp[:1] * len(tones)
         around = [tone << 8 for tone, n in zip(tones, ticks, strict=True) for _ in range(n)]
         around = around if len(tones) > 1 else [tones[0] << 8]
-        first = self.pitch.back if tied else 0
-        start = self.pitch.back - first
+        now = since or 0
+        first = 0 if since is None else max(self.pitch.back, now)
+        start = max(0, self.pitch.back - first)
         size = lcm(len(around), len(self.pitch.values) - self.pitch.back)
         if size > 240:
             raise ValueError("`arp` and the loop in `pitch` come together only after 240 ticks")
         values = []
         for j in range(start + size):
             value = self.pitch[first + j]
-            values.append(value + (around[j % len(around)] if abs(value) < 256 else 0))
+            values.append(value + (around[(now + j) % len(around)] if abs(value) < 256 else 0))
         rows, loop = [], 0
         for part in (values[:start], values[start:]):
             loop = len(rows)
