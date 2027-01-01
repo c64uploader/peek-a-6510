@@ -14,6 +14,7 @@ The distributable skill is in [`skills/peek-a-6510`](skills/peek-a-6510):
   - `peek6510.vice` runs and debugs programs in VICE.
   - `peek6510.sound` runs `.sid` files and turns SID register writes into sound.
   - `peek6510.music` writes any SID music down as text, as a reference for new tunes, and plays SID scores: music written as short text, also as a C64 program.
+  - `peek6510.voice` speaks and sings English text on the SID, also as a C64 program.
   - `peek6510.image` turns images into C64 bitmaps.
 - [`references/`](skills/peek-a-6510/references/): guides to the package and the C64 hardware.
 
