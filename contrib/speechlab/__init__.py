@@ -1,4 +1,4 @@
-"""Improve the sounds of `peek6510.voice`, for everything that it will ever say. See README.md.
+"""Improve the phonemes of `peek6510.speech`, for everything that it will ever say. See README.md.
 
 Import it in a pysess session: the recognisers stay loaded on the GPU."""
 
@@ -19,20 +19,20 @@ if "pysess" in sys.modules:
     import pysess  # ty: ignore[import-not-found]
 
     if pysess.venv.current() is None:
-        pysess.venv.use("voicelab")
+        pysess.venv.use("speechlab")
     pysess.venv.install("torch", "transformers", "numpy", "scipy", "pyresidfp")
 
-from .ideas import Patch, Recipes, ab, focus, rank  # noqa: E402
-from .search import check, evolve, exam, learned, save, texts  # noqa: E402
+from .ideas import Change, Recipes, ab, focus, rank  # noqa: E402
+from .search import evolve, exam, grade, learned, save, texts  # noqa: E402
 
 __all__ = [
-    "Patch",
+    "Change",
     "Recipes",
     "ab",
-    "check",
     "evolve",
     "exam",
     "focus",
+    "grade",
     "learned",
     "rank",
     "save",

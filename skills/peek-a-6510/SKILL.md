@@ -15,7 +15,7 @@ One Python package, [scripts/peek6510](./scripts/peek6510/), has a module per su
 | `peek6510.vice` | run, inspect and debug programs in VICE | this file |
 | `peek6510.sound` | analyze `.sid` files; SID dumps (register writes) to sound, measurements, note tables | [sound.md](./references/sound.md) |
 | `peek6510.music` | transcribe any SID music to text, as a reference; compose a tune as a SID score, a short text; check it; export it as `.sid`, `.prg` or `.mp3` | SID songs into references: [music-transcribe.md](./references/music-transcribe.md). Compose with them: [music-compose.md](./references/music-compose.md) and [music-score.md](./references/music-score.md). Listen, export, show: [music-playback.md](./references/music-playback.md). Play in your own assembly program: [music-assembly.md](./references/music-assembly.md) |
-| `peek6510.voice` | English text, spoken or sung by the SID | only for words: [voice.md](./references/voice.md) |
+| `peek6510.speech` | English text, spoken or sung by the SID | only for words: [speech.md](./references/speech.md) |
 | `peek6510.image` | PNG or JPEG to C64 bitmaps | [image.md](./references/image.md) |
 
 `sound` and `image` install their packages on first use, into the shared pysess venv `peek-a-6510`: give that step `-t 90`.

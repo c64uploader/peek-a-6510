@@ -17,8 +17,8 @@ from .. import music, sound
 from .._text import Text
 from ..music.registers import note_name
 from ..music.score import midi
-from . import c64, sounds
-from .sounds import Noise, Recipe, Syllable, syllables
+from . import c64, phonemes
+from .phonemes import Noise, Recipe, Syllable, syllables
 from .words import spell
 
 CHIP = 8580  # the filter that the sounds are made for
@@ -82,10 +82,10 @@ class _Beat:
 
 
 @dataclass
-class Voice:
+class Song:
     """Speech and song, line after line: `say`, `sing`, `play`, then `save`.
 
-    `words`: sounds of words that are not in the dictionary, or should sound different here:
+    `words`: phonemes of words that are not in the dictionary, or should sound different here:
     `{"zorg": "Z AO1 R G"}`."""
 
     title: str
@@ -99,7 +99,7 @@ class Voice:
     _lost: dict[int, list[str]] = field(default_factory=dict, repr=False)  # by bar of this line
 
     def __post_init__(self) -> None:
-        self.words = {word.lower(): sounds for word, sounds in self.words.items()}
+        self.words = {word.lower(): its for word, its in self.words.items()}
         self._head += [f"title {self.title}", f"bar {self.bar}", "end fade", ""]
 
     @property
@@ -140,9 +140,9 @@ class Voice:
             words.append((".", None))
         areas: list[_Area] = []
         phrase: list[tuple[str, str]] = []
-        for word, its_sounds in words:
-            if its_sounds is not None:
-                phrase.append((word, its_sounds))
+        for word, its_phonemes in words:
+            if its_phonemes is not None:
+                phrase.append((word, its_phonemes))
             elif phrase:
                 for i in range(len(phrase)):
                     areas.append(_spoken(phrase, i, word == "?", note, slow, tempo))
@@ -169,7 +169,9 @@ class Voice:
         if third:  # noise of one row leaves the band its beats
             for beat in beats:
                 for recipe in (beat.before, beat.after):
-                    recipe[:] = [(p, min(t, tempo) if p in sounds.NOISE else t) for p, t in recipe]
+                    recipe[:] = [
+                        (p, min(t, tempo) if p in phonemes.NOISE else t) for p, t in recipe
+                    ]
         areas = []
         old: int | None = None  # the pitch before
         for i, beat in enumerate(beats):
@@ -195,7 +197,7 @@ class Voice:
                 beat.note, old = note_name(pitch), pitch
             else:
                 old = None
-                if any(part in sounds.MOUTH for part, _ in beat.after):  # of the next word
+                if any(part in phonemes.MOUTH for part, _ in beat.after):  # of the next word
                     beat.note = note_name(midi(beats[i + 1].note or "") + up)
             vowel = [(beat.vowel[0][0], left), *beat.vowel[1:]]
             parts = beat.before + vowel + beat.after
@@ -249,7 +251,7 @@ class Voice:
         self, name: str, tempo: int, areas: list[_Area], text: str, third: Sequence[str] = ()
     ) -> None:
         """Areas as sounds, one for each word and voice, and a section that plays them."""
-        track = _Track(sounds.SPOKEN if name == "SAY" else sounds.SUNG, areas)
+        track = _Track(phonemes.SPOKEN if name == "SAY" else phonemes.SUNG, areas)
         # Voice 3, row by row: noise first, then the band, and the third formant in its rests. A
         # note that the noise cuts off is not struck again: that would be another rhythm.
         band = _band(third, sum(area.rows for area in areas))
@@ -353,7 +355,7 @@ class Voice:
                 last = noise
             elif track.mouth[t] and not any(track.noise[t : t + 3]):  # time to fade before noise
                 wave.append("11")
-                level.append(f"00/{sounds.THIRD_LEVEL:x}0")
+                level.append(f"00/{phonemes.THIRD_LEVEL:x}0")
                 pitch.append(_frequency(track.third[t]))
                 continue
             wave.append("81" if noise else "80")
@@ -374,7 +376,7 @@ class Voice:
 class _Track:
     """What the mouth and the noise do in each tick of a line."""
 
-    def __init__(self, rules: sounds.Rules, areas: Iterable[_Area]) -> None:
+    def __init__(self, rules: phonemes.Rules, areas: Iterable[_Area]) -> None:
         recipe = [part for area in areas for part in area.parts]
         self.mouth: list[bool] = []
         self.closed: list[bool] = []
@@ -386,7 +388,7 @@ class _Track:
             now = next((rules.mouth[p] for p, _ in recipe[i:] if p in rules.mouth), now)
             formants += [now] * ticks
             self.mouth += [part in rules.mouth] * ticks
-            self.closed += [part in sounds.CLOSED] * ticks
+            self.closed += [part in phonemes.CLOSED] * ticks
             self.noise += [rules.noise.get(part)] * ticks
         first, self.second, self.third = (_smooth(hz) for hz in zip(*formants, strict=True))
         self.cutoff = [
@@ -409,13 +411,13 @@ def _spoken(
     phrase: Sequence[tuple[str, str]], i: int, asks: bool, note: str, slow: float, tempo: int
 ) -> _Area:
     """Word `i` of a phrase. The pitch sinks from word to word, and rises on stressed vowels."""
-    word, its_sounds = phrase[i]
+    word, its_phonemes = phrase[i]
     parts: Recipe = []
     accent: list[float] = []
-    for j, syllable in enumerate(syllables(its_sounds)):
+    for j, syllable in enumerate(syllables(its_phonemes)):
         if word in WEAK and len(phrase) > 1:
             syllable = syllable._replace(stress=0)
-        before, vowel, after = sounds.SPOKEN.recipes(syllable, j == 0, slow)
+        before, vowel, after = phonemes.SPOKEN.recipes(syllable, j == 0, slow)
         parts += before + vowel + after
         ticks, rise = _ticks(vowel), ACCENT * (syllable.stress == 1)
         accent += [0] * _ticks(before)
@@ -462,12 +464,12 @@ def _beats(
             last.after = []
         else:
             word, syllable, first = next(syllable_of)
-            before, vowel, after = sounds.SUNG.recipes(syllable, first)
+            before, vowel, after = phonemes.SUNG.recipes(syllable, first)
             if beats:
                 beats[-1].after += before
                 before = []
                 part, length = beats[-1].after[-1] if syllable.before else (SILENCE, 0)
-                if part in sounds.MOUTH and length > ON_BEAT:
+                if part in phonemes.MOUTH and length > ON_BEAT:
                     beats[-1].after[-1] = part, length - ON_BEAT
                     before = [(part, ON_BEAT)]
             beats.append(_Beat(word, note, rows, before, vowel, after, tempo, True))

@@ -1,6 +1,6 @@
-"""The sounds of speech: what the SID does for each of them, and how they join into syllables.
+"""The phonemes of English: what the SID does for each, and how they join into syllables.
 
-Two alphabets. The sounds of a word are those of the CMU dictionary, in capitals: `SH`, `IY1`
+Two alphabets. The phonemes of a word are those of the CMU dictionary, in capitals: `SH`, `IY1`
 (the number is the stress). Each becomes a recipe of the parts below, in small letters, with
 their lengths in ticks: `sh:7`, `ee:9`."""
 
@@ -169,8 +169,8 @@ ONSETS = CONSONANTS - {"NG", "ZH"} | {x.strip() for x in CLUSTERS.split(",")}
 
 
 def before(consonant: str, vowel: str, first: bool, last: str | None, soft: bool = False) -> str:
-    """The recipe of a consonant before its vowel. `first`: it starts the word. `last`: the sound
-    before it in the syllable. `soft`: inside a word, before a vowel without stress."""
+    """The recipe of a consonant before its vowel. `first`: it starts the word. `last`: the
+    phoneme before it in the syllable. `soft`: inside a word, before a vowel without stress."""
     front = vowel in FRONT
     if soft and consonant in "PTK":  # short, without air: open, doctor
         k = "-:3 K:2 k_:2" if front else "-:3 KO:2 ko:2"
@@ -207,7 +207,7 @@ def before(consonant: str, vowel: str, first: bool, last: str | None, soft: bool
 
 
 def after(consonant: str, vowel: str, then: str = "") -> str:
-    """The recipe of a consonant after its vowel. `then`: the sound after it in the syllable."""
+    """The recipe of a consonant after its vowel. `then`: the phoneme after it in the syllable."""
     front = vowel in FRONT
     if consonant in "PTK" and then and then in "PTKS":  # not let go: fact, drinks
         k = "k_:1 -:3" if front else "ko:2 -:3"
@@ -265,14 +265,12 @@ class Syllable(NamedTuple):
 
 def syllables(word: str) -> list[Syllable]:
     """`R OW1 B AA2 T`: R-OW, B-AA-T. A syllable starts with as many consonants as it can."""
-    word_sounds = word.split()
-    names = [sound.rstrip("012") for sound in word_sounds]
+    spelled = word.split()
+    names = [phoneme.rstrip("012") for phoneme in spelled]
     if bad := [
-        s
-        for s, n in zip(word_sounds, names, strict=True)
-        if n not in VOWELS and n not in CONSONANTS
+        s for s, n in zip(spelled, names, strict=True) if n not in VOWELS and n not in CONSONANTS
     ]:
-        raise ValueError(f"{word}: no such sound: {' '.join(bad)}; sounds: {_ALL}")
+        raise ValueError(f"{word}: no such phoneme: {' '.join(bad)}; phonemes: {_ALL}")
     vowels = [i for i, name in enumerate(names) if name in VOWELS]
     if not vowels:
         raise ValueError(f"{word}: no vowel")
@@ -283,7 +281,7 @@ def syllables(word: str) -> list[Syllable]:
         else:
             cuts = range(at + 1, following)
             end = next((i for i in cuts if " ".join(names[i:following]) in ONSETS), following)
-        number = word_sounds[at][-1]
+        number = spelled[at][-1]
         stress = int(number) if number.isdigit() else 1
         syllable = Syllable(names[start:at], names[at], stress, names[at + 1 : end])
         if "NG" in syllable.before or NEVER_LAST & set(syllable.after):
@@ -303,7 +301,7 @@ _ALL = " ".join([*VOWELS, *sorted(CONSONANTS)])
 
 class Rules:
     """The tables and recipes above, corrected with the numbers that the search in
-    contrib/voicelab found. `get(key)` returns a correction, 0 if there is none:
+    contrib/speechlab found. `get(key)` returns a correction, 0 if there is none:
 
     F1:eh F2:eh F3:eh hz:s  Hz of a part: times e^x
     lvl:s                   steps of loudness

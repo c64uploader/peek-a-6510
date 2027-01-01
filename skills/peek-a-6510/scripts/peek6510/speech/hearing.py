@@ -17,7 +17,7 @@ from .. import music, sound
 from .._text import Text
 from ..music import Tune
 from ..sound import np
-from .singer import CHIP
+from .song import CHIP
 
 RATE = 16000  # Hz, for the recognisers
 TIMES = 2  # each line, with more silence before it each time: what is right only once is luck

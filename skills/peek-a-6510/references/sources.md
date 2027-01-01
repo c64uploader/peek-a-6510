@@ -21,7 +21,7 @@ Topic guides cite these short keys, e.g. `Bauer §3.8.1`.
 - **`cRSID`** — small SID player in C by Hermit (WTFPL). Its `libcRSID/C64/SID*.c` is a short, readable SID emulation: envelope with the ADSR delay bug, sync and ring routing, filter. <https://github.com/mdodkins/cRSID>
 - **`GoatTracker`** — manual of a SID tracker: ticks, tempo, hard restart, multispeed. <https://sources.debian.org/src/goattracker/2.70-1/readme.txt>
 - **`SID-Wizard`** — *Creating Chiptunes with SID-Wizard*: instruments, tied notes, multispeed, tempo to BPM. <https://files.commodore.software/reference-material/manuals/commodore-64-manuals/software-manuals/creating-chiptunes-with-sid-wizard-second-edition.pdf>
-- **`CMUdict`** — the CMU Pronouncing Dictionary: English words as sounds (BSD). `peek6510.voice` downloads it on first use. <https://github.com/cmusphinx/cmudict>
+- **`CMUdict`** — the CMU Pronouncing Dictionary: English words as phonemes (BSD). `peek6510.speech` downloads it on first use. <https://github.com/cmusphinx/cmudict>
 - **`NESdev`** — *Arpeggio*: fast arpeggios and why low notes get muddy. <https://nesdev.org/wiki/Arpeggio>
 
 ## Emulators & Test Suites

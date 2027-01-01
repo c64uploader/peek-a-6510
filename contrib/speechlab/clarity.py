@@ -1,6 +1,6 @@
 """Grade how clear speech is, with two recognisers on the GPU of a Mac.
 
-`sounds`: one that hears single sounds and knows no words, so it cannot guess. `words`: Whisper,
+`phonemes`: one that hears single phonemes and knows no words, so it cannot guess. `words`: Whisper,
 with the right text given: how probable is each word? Both give a number that moves with every
 small change, where a text that is right or wrong would not."""
 
@@ -16,9 +16,9 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 import numpy as np
 
 if TYPE_CHECKING:
-    from .ideas import Patch
+    from .ideas import Change
 
-# What the recogniser writes for each sound
+# What the recogniser writes for each phoneme
 IPA = {
     "AA": "ɑː ɑ ɒ a ɔ",
     "AE": "æ a",
@@ -73,15 +73,15 @@ class Job(NamedTuple):
     """A text with its own rules, spoken, or sung if it has notes (none of them with `~`)."""
 
     text: str
-    patch: Patch | None = None
+    change: Change | None = None
     notes: str = ""
     band: Sequence[str] = ()
 
 
 class Mark(NamedTuple):
-    """Where a sound is in the audio."""
+    """Where a phoneme is in the audio."""
 
-    sound: str  # SH
+    phoneme: str  # SH
     place: str  # first, start, strong, weak or end: of the word, the syllable
     start: float  # seconds
     end: float
@@ -90,9 +90,9 @@ class Mark(NamedTuple):
 
 
 class Grade(NamedTuple):
-    sound: str
+    phoneme: str
     place: str
-    score: float  # 0-1
+    clear: float  # 0-1
     heard: str
 
 
@@ -101,40 +101,40 @@ Audio = tuple[np.ndarray, list[Mark]]
 
 def make(job: Job) -> Audio:
     from peek6510 import music, sound
-    from peek6510.voice import singer, sounds
-    from peek6510.voice.words import spell
+    from peek6510.speech import phonemes, song
+    from peek6510.speech.words import spell
 
-    importlib.reload(sounds)  # without the patch of the job before
-    patch = job.patch
-    if patch:
-        patch.apply(sounds)
-    recipes: list[tuple[str, int]] = []  # each sound takes one, in the order of the text
-    fit = sounds.Rules.fit
+    importlib.reload(phonemes)  # without the change of the job before
+    change = job.change
+    if change:
+        change.apply(phonemes)
+    recipes: list[tuple[str, int]] = []  # each phoneme takes one, in the order of the text
+    fit = phonemes.Rules.fit
 
     def logged(self: Any, recipe: str) -> Any:
         parts = fit(self, recipe)
         recipes.append((recipe, len(parts)))
         return parts
 
-    sounds.Rules.fit = logged
-    v = singer.Voice("x", bar=16)
+    phonemes.Rules.fit = logged
+    s = song.Song("x", bar=16)
     areas: list[Any] = []
-    speak = v._speak
+    speak = s._speak
 
     def caught(name: str, tempo: int, made: list[Any], *rest: Any) -> None:
         areas.extend(made)
         speak(name, tempo, made, *rest)
 
-    v._speak = caught  # ty: ignore[invalid-assignment]
+    s._speak = caught  # ty: ignore[invalid-assignment]
     if job.notes:
-        v.sounds(*BAND)
-        v.sing(job.text, job.notes, third=job.band, tempo=7)
+        s.sounds(*BAND)
+        s.sing(job.text, job.notes, third=job.band, tempo=7)
     else:
-        v.say(job.text, **(patch.say if patch else {}))
+        s.say(job.text, **(change.say if change else {}))
 
     names = []
-    for word, its_sounds in enumerate(s for _, s in spell(job.text, {}) if s):
-        for i, syllable in enumerate(sounds.syllables(its_sounds)):
+    for word, its_phonemes in enumerate(s for _, s in spell(job.text, {}) if s):
+        for i, syllable in enumerate(phonemes.syllables(its_phonemes)):
             places = ["first" if not i and not j else "start" for j in range(len(syllable.before))]
             names += [(s, p, word) for s, p in zip(syllable.before, places, strict=True)]
             names.append((syllable.vowel, "strong" if syllable.stress == 1 else "weak", word))
@@ -153,8 +153,8 @@ def make(job: Job) -> Audio:
         marks.append(Mark(name, place, part[0][0], part[-1][1], recipe, word))
         at += count
 
-    tune = music.parse(patch.edit(v.text) if patch else v.text)
-    x = sound.render(tune.dump(), end=int(tune.seconds * sound.PAL), chip=singer.CHIP)
+    tune = music.parse(change.edit(s.text) if change else s.text)
+    x = sound.render(tune.dump(), end=int(tune.seconds * sound.PAL), chip=song.CHIP)
     spectrum = np.fft.rfft(x - np.median(x))
     hz = np.fft.rfftfreq(len(x), 1 / sound.RATE)
     spectrum[(hz < 40) | (hz > 7800)] = 0
@@ -172,7 +172,7 @@ def render(jobs: Sequence[Job]) -> list[Audio]:
 
 
 @cache
-def _sound_model() -> tuple[Any, dict[str, int]]:
+def _phoneme_model() -> tuple[Any, dict[str, int]]:
     from huggingface_hub import hf_hub_download  # ty: ignore[import-not-found]
     from transformers import Wav2Vec2ForCTC  # ty: ignore[import-not-found]
 
@@ -182,10 +182,10 @@ def _sound_model() -> tuple[Any, dict[str, int]]:
     return Wav2Vec2ForCTC.from_pretrained(name).to("mps").half().eval(), vocabulary
 
 
-def sounds(audio: Sequence[Audio], size: int = 16) -> list[list[Grade]]:
+def phonemes(audio: Sequence[Audio], size: int = 16) -> list[list[Grade]]:
     import torch  # ty: ignore[import-not-found]
 
-    model, vocabulary = _sound_model()
+    model, vocabulary = _phoneme_model()
     names = {number: name for name, number in vocabulary.items()}
     ids = {s: [vocabulary[x] for x in ipa.split() if x in vocabulary] for s, ipa in IPA.items()}
     special = [number for name, number in vocabulary.items() if name.startswith("<")]
@@ -205,14 +205,14 @@ def sounds(audio: Sequence[Audio], size: int = 16) -> list[list[Grade]]:
             for at, mark in enumerate(marks):
                 first = max(0, int((mark.start - 0.03) * 50))
                 part = chances[row, first : int((mark.end + 0.05) * 50) + 1]
-                right = ids[mark.sound]
+                right = ids[mark.phoneme]
                 others = part.copy()
                 others[:, special] = 0
                 for beside in marks[max(0, at - 1) : at] + marks[at + 1 : at + 2]:
-                    others[:, [n for n in ids[beside.sound] if n not in right]] = 0
+                    others[:, [n for n in ids[beside.phoneme] if n not in right]] = 0
                 heard = names[int(others.max(0).argmax())] if others.max() > 0.2 else "-"
-                score = float(part[:, right].sum(1).max())
-                out[i].append(Grade(mark.sound, mark.place, score, heard))
+                clear = float(part[:, right].sum(1).max())
+                out[i].append(Grade(mark.phoneme, mark.place, clear, heard))
     return out
 
 
@@ -220,7 +220,7 @@ def sounds(audio: Sequence[Audio], size: int = 16) -> list[list[Grade]]:
 def _word_model() -> tuple[Any, Any]:
     from transformers import WhisperForConditionalGeneration, WhisperProcessor  # ty: ignore[import-not-found]
 
-    name = "openai/whisper-small.en"  # the medium one only takes part in `voice.listen`
+    name = "openai/whisper-small.en"  # the medium one only takes part in `speech.listen`
     model = WhisperForConditionalGeneration.from_pretrained(name).to("mps").half().eval()
     return model, WhisperProcessor.from_pretrained(name)
 
@@ -269,7 +269,7 @@ def words(audio: Sequence[Audio], texts: Sequence[str], size: int = 24) -> list[
 
 
 def totals(grades: list[list[Grade]], chances: list[list[float]]) -> tuple[float, float]:
-    """(clear sounds, words), 0 to 1."""
-    all_sounds = [grade.score for line in grades for grade in line]
+    """(clear phonemes, words), 0 to 1."""
+    all_phonemes = [grade.clear for line in grades for grade in line]
     all_words = [np.exp(chance) for line in chances for chance in line]
-    return round(float(np.mean(all_sounds)), 3), round(float(np.mean(all_words)), 3)
+    return round(float(np.mean(all_phonemes)), 3), round(float(np.mean(all_words)), 3)

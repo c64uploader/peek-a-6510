@@ -1,4 +1,4 @@
-"""English words as sounds, from the CMU dictionary: https://github.com/cmusphinx/cmudict
+"""English words as phonemes, from the CMU dictionary: https://github.com/cmusphinx/cmudict
 
 It is downloaded once, on first use, in one fixed version: a song sounds the same later."""
 
@@ -26,14 +26,14 @@ def path() -> Path:
 
 @cache
 def dictionary() -> dict[str, str]:
-    """{word: its sounds}. Of several pronunciations the first."""
+    """{word: its phonemes}. Of several pronunciations the first."""
     file = path()
     if not file.exists():
         _download(file)
     words = {}
     for line in file.read_text(encoding="utf-8").splitlines():
-        word, _, sounds = line.split("#")[0].strip().partition(" ")
-        words[word] = sounds  # others are called `word(2)`
+        word, _, phonemes = line.split("#")[0].strip().partition(" ")
+        words[word] = phonemes  # others are called `word(2)`
     return words | BETTER
 
 
@@ -54,7 +54,7 @@ def _download(file: Path) -> None:
 def spell(text: str, own: Mapping[str, str]) -> list[tuple[str, str | None]]:
     """`my robot.`: [("my", "M AY1"), ("robot", "R OW1 B AA2 T"), (".", None)].
 
-    `own`: words that are not in the dictionary, or sound different here."""
+    `own`: words that are not in the dictionary, or are said in another way here."""
     text = text.replace("’", "'")
     if bad := re.findall(r"[^\sA-Za-z'.,!?;:\"()-]+", text):
         raise ValueError(f"cannot read `{'`, `'.join(bad)}`: write numbers and signs as words")
@@ -64,14 +64,14 @@ def spell(text: str, own: Mapping[str, str]) -> list[tuple[str, str | None]]:
         word = word.lower()
         if stop:
             out.append((stop, None))
-        elif sounds := _find(word, own) or _find(word.strip("'"), own):
-            out.append((word, sounds))
+        elif phonemes := _find(word, own) or _find(word.strip("'"), own):
+            out.append((word, phonemes))
         else:
             lost.append(word)
     if lost:
         raise ValueError(
             f"not in the dictionary: {', '.join(lost)}. "
-            f'Write the sounds: Voice(..., words={{"{lost[0]}": "..."}})'
+            f'Write the phonemes: Song(..., words={{"{lost[0]}": "..."}})'
         )
     return out
 

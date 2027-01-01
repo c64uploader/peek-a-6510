@@ -1,6 +1,6 @@
 """Search all numbers of the rules at once.
 
-Each sentence gets its own random changes of all numbers. Then each sound says which of its own
+Each sentence gets its own random changes of all numbers. Then each phoneme says which of its own
 changes helped: itself, its neighbours and its word. So a few hundred numbers need only a few
 hundred sentences for a step."""
 
@@ -15,24 +15,24 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from peek6510 import voice
-from peek6510.voice import sounds
-from peek6510.voice.words import spell
+from peek6510 import speech
+from peek6510.speech import phonemes
+from peek6510.speech.words import spell
 
-from . import score
-from .ideas import Patch
-from .score import Job
+from . import clarity
+from .clarity import Job
+from .ideas import Change
 
 HERE = Path(__file__).resolve().parent
 
-Numbers = dict[str, float]  # as in learned.json; the keys are explained at `sounds.Rules`
-FILE = HERE.parents[1] / "skills/peek-a-6510/scripts/peek6510/voice/learned.json"
+Numbers = dict[str, float]  # as in learned.json; the keys are explained at `phonemes.Rules`
+FILE = HERE.parents[1] / "skills/peek-a-6510/scripts/peek6510/speech/learned.json"
 SPREAD = {"F1": 0.14, "F2": 0.12, "F3": 0.10, "lvl": 2.5, "hz": 0.2, "n": 0.3}
 STEP = 0.6
 
 
 def texts(name: str) -> list[str]:
-    """Lines of train.txt or check.txt."""
+    """Lines of train.txt or grade.txt."""
     return (HERE / f"{name}.txt").read_text().splitlines()
 
 
@@ -47,32 +47,32 @@ def save(numbers: Numbers, how: str = "spoken") -> None:
     FILE.write_text(json.dumps(every, indent=0) + "\n")
 
 
-class Shake(Patch):
+class Shake(Change):
     """Rules with these numbers, and random changes if there is a seed."""
 
     def __init__(self, numbers: Numbers, seed: int | None = None, scale: float = 0.9) -> None:
         super().__init__()
         self.numbers, self.seed, self.scale = numbers, seed, scale
 
-    def change(self, key: str) -> float:
+    def shift(self, key: str) -> float:
         if self.seed is None:
             return 0.0
         random = np.random.default_rng([self.seed, *key.encode()])
         return float(random.normal()) * SPREAD[key.split(":")[0]] * self.scale
 
     def get(self, key: str) -> float:
-        return self.numbers.get(key, 0) + self.change(key)
+        return self.numbers.get(key, 0) + self.shift(key)
 
-    def apply(self, sounds: Any) -> None:
-        sounds.SPOKEN = sounds.SUNG = sounds.Rules(self.get)
+    def apply(self, phonemes: Any) -> None:
+        phonemes.SPOKEN = phonemes.SUNG = phonemes.Rules(self.get)
 
 
-def check(numbers: Numbers | None = None, lines: Sequence[str] = ()) -> tuple[float, float]:
-    """(clear sounds, words), 0 to 1, for sentences that the search does not use."""
-    lines = lines or texts("check")
-    patch = None if numbers is None else Shake(numbers)
-    audio = score.render([Job(line, patch) for line in lines])
-    return score.totals(score.sounds(audio), score.words(audio, lines))
+def grade(numbers: Numbers | None = None, lines: Sequence[str] = ()) -> tuple[float, float]:
+    """(clear phonemes, words), 0 to 1, for sentences that the search does not use."""
+    lines = lines or texts("grade")
+    change = None if numbers is None else Shake(numbers)
+    audio = clarity.render([Job(line, change) for line in lines])
+    return clarity.totals(clarity.phonemes(audio), clarity.words(audio, lines))
 
 
 def evolve(
@@ -89,7 +89,7 @@ def evolve(
         for key, (t, spread) in sure.items():
             new[key] = new.get(key, 0) + math.copysign(STEP * spread * min(1.5, abs(t) / 4), t)
         out.append(new)
-        print(f"round {number}: {len(sure)} numbers changed; check {check(new)}", flush=True)
+        print(f"round {number}: {len(sure)} numbers changed; grade {grade(new)}", flush=True)
     return out
 
 
@@ -107,14 +107,14 @@ def _slopes(
         for copy in range(copies)
         for i, line in enumerate(lines)
     ]
-    audio = score.render(jobs)
-    grades = score.sounds(audio)
-    chances = score.words(audio, [job.text for job in jobs])
+    audio = clarity.render(jobs)
+    grades = clarity.phonemes(audio)
+    chances = clarity.words(audio, [job.text for job in jobs])
     tried: dict[str, list[np.ndarray]] = defaultdict(list)
     reward: dict[str, list[np.ndarray]] = defaultdict(list)
     for i in range(len(lines)):
         mine = range(i, len(jobs), len(lines))  # the copies of this line
-        clear = np.log(np.array([[g.score for g in grades[j]] for j in mine]) + 0.03)
+        clear = np.log(np.array([[g.clear for g in grades[j]] for j in mine]) + 0.03)
         known = np.clip(np.array([chances[j] for j in mine]), -5, 0)
         beside = np.pad(clear, ((0, 0), (1, 1)))
         for at, mark in enumerate(audio[i][1]):
@@ -122,7 +122,7 @@ def _slopes(
             if mark.word < known.shape[1]:
                 good = good + 1.2 * known[:, mark.word]
             for key in _keys(mark.recipe):
-                change = np.array([shakes[copy][i].change(key) for copy in range(copies)])
+                change = np.array([shakes[copy][i].shift(key) for copy in range(copies)])
                 tried[key].append(change - change.mean())
                 reward[key].append(good - good.mean())
     out = {}
@@ -140,9 +140,9 @@ def _keys(recipe: str) -> list[str]:
     parts = [part.split(":")[0] for part in recipe.split()]
     out = [f"n:{recipe}:{i}" for i in range(len(parts))]
     for part in parts:
-        if part in sounds.NOISE:
+        if part in phonemes.NOISE:
             out += [f"lvl:{part}", f"hz:{part}"]
-        elif part in sounds.MOUTH:
+        elif part in phonemes.MOUTH:
             out += [f"F1:{part}", f"F2:{part}", f"F3:{part}"]
     return out
 
@@ -152,8 +152,8 @@ def _melody(text: str, seed: int) -> tuple[str, list[str]]:
     random = np.random.default_rng(seed)
     scale = ("E3", "G3", "A3", "C4", "D4", "E4")
     at, notes, rows = int(random.integers(1, 5)), [".:2"], 2
-    for _, its_sounds in spell(text, {}):
-        for syllable in sounds.syllables(its_sounds) if its_sounds else ():
+    for _, its_phonemes in spell(text, {}):
+        for syllable in phonemes.syllables(its_phonemes) if its_phonemes else ():
             at = int(np.clip(at + random.choice([-2, -1, -1, 0, 1, 1, 2]), 0, 5))
             consonants = len(syllable.before + syllable.after)
             length = int(random.choice([3, 4, 4, 6] if syllable.stress else [2, 3, 4]))
@@ -168,15 +168,15 @@ def _melody(text: str, seed: int) -> tuple[str, list[str]]:
 
 def exam(path: str) -> str:
     """The final exam, with lines that are in no other list. Never tune with them."""
-    importlib.reload(sounds)  # with what was saved in this session
-    v = voice.Voice("Exam", bar=12)
-    v.sounds("sound bass wave 41* adsr 09/00")
+    importlib.reload(phonemes)  # with what was saved in this session
+    s = speech.Song("Exam", bar=12)
+    s.sounds("sound bass wave 41* adsr 09/00")
     bass = [f"@bass {a}:1 .:5 {b}:1 .:5" for a, b in (("A1", "E2"), ("F1", "C2"), ("G1", "D2"))]
     for line in texts("exam"):
         words, _, notes = line.partition(" | ")
         if notes:
-            v.sing(words, notes, third=bass)
+            s.sing(words, notes, third=bass)
         else:
-            v.say(words)
-    v.save(path)
-    return voice.listen(path)
+            s.say(words)
+    s.save(path)
+    return speech.listen(path)
