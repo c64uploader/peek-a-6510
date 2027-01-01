@@ -1,0 +1,114 @@
+title Lux in Alto
+bar 16
+end fade
+
+# A sung syllable is three sounds. The note (voice 1) and the low line (voice 3) go through one filter, the first
+# formant. Voice 2, synced to voice 1, is the second formant. Tied notes move the lines while the vowel stays.
+filter v_al low+band res f voices 1 3 cutoff 078
+sound s_al wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_al hr 0
+sound f_al wave 13* adsr 57/aa pitch =4c80* hr 0
+sound b_al wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_al hr 0
+filter v_le low+band res f voices 1 3 cutoff 038*3 /058:4 +0*
+sound s_le wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_le hr 0
+sound f_le wave 13* adsr 57/aa pitch =5327*3 =5c4d =6572 =6e98 =77be* hr 0
+sound b_le wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_le hr 0
+filter v_lu low+band res f voices 1 3 cutoff 038*3 /034:4 +0*
+sound s_lu wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_lu hr 0
+sound f_lu wave 13* adsr 57/aa pitch =5327*3 =4a57 =4186 =38b6 =2fe5* hr 0
+sound b_lu wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_lu hr 0
+filter v_u low+band res f voices 1 3 cutoff 034
+sound s_u wave 21* adsr 77/ba vib 9 0.28 after 18 rise 24 filter v_u hr 0
+sound f_u wave 13* adsr 77/aa pitch =2fe5* hr 0
+sound b_u wave 41* adsr 78/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_u hr 0
+filter v_ya low+band res f voices 1 3 cutoff 031*4 /078:5 +0*
+sound s_ya wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_ya hr 0
+sound f_ya wave 13* adsr 57/aa pitch =95ad*4 =870a =7868 =69c5 =5b23 =4c80* hr 0
+sound b_ya wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_ya hr 0
+filter v_glo low+band res f voices 1 3 cutoff 038*4 /04a:4 +0*
+sound s_glo wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_glo hr 0
+sound f_glo wave 13* adsr 57/aa pitch =5327*4 =4c2b =452f =3e33 =3736* hr 0
+sound b_glo wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_glo hr 0
+filter v_ri low+band res f voices 1 3 cutoff 03c*3 /031:4 +0*
+sound s_ri wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_ri hr 0
+sound f_ri wave 13* adsr 57/aa pitch =59ce*3 =68c6 =77be =86b5 =95ad* hr 0
+sound b_ri wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_ri hr 0
+filter v_a low+band res f voices 1 3 cutoff 031*4 /078:5 +0*
+sound s_a wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_a hr 0
+sound f_a wave 13* adsr 57/aa pitch =95ad*4 =870a =7868 =69c5 =5b23 =4c80* hr 0
+sound b_a wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_a hr 0
+filter v_ah low+band res f voices 1 3 cutoff 04a*4 /078:8 +0*
+sound s_ah wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_ah hr 0
+sound f_ah wave 13* adsr 57/aa pitch =3736*4 =39e0 =3c89 =3f32 =41db =4484 =472e =49d7 =4c80* hr 0
+sound b_ah wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_ah hr 0
+filter v_men low+band res f voices 1 3 cutoff 024*7 /058:5 +0*
+sound s_men wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_men hr 0
+sound f_men wave 03*6 13* adsr 57/aa pitch =4286*7 =4d2a =57cf =6274 =6d19 =77be* hr 0
+sound b_men wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_men hr 0
+filter v_n low+band res f voices 1 3 cutoff 024
+sound s_n wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_n hr 0
+sound f_n wave 03* adsr 57/aa pitch =4286* hr 0
+sound b_n wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_n hr 0
+filter v_open low+band res f voices 1 3 cutoff 034*40 /04a:60 04a*10 /078:70 +0*
+sound s_open wave 21* adsr 77/ba vib 9 0.28 after 18 rise 24 filter v_open hr 0
+sound f_open wave 13* adsr 77/aa pitch =2fe5*40 =3062*4 =30df*4 =315c*4 =31d9*4 =3256*4 =32d2*4 =334f*4 =33cc*4 =3449*4 =34c6*4 =3543*4 =35c0*4 =363d*4 =36ba*4 =3736*10 =38bc*5 =3a41*5 =3bc6*5 =3d4b*5 =3ed1*5 =4056*5 =41db*5 =4360*5 =44e6*5 =466b*5 =47f0*5 =4975*5 =4afb*5 =4c80* hr 0
+sound b_open wave 41* adsr 78/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_open hr 0
+filter v_close low+band res f voices 1 3 cutoff 024*7 /058:6 058*90 /04a:50 04a*30 /034:60 034*40 /024:50 +0*
+sound s_close wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_close hr 0
+sound f_close wave 03*6 13* adsr 57/aa pitch =4286*7 =4b64 =5443 =5d22 =6600 =6edf =77be*90 =73b5*3 =6fad*3 =6ba4*3 =679c*3 =6393*3 =5f8b*3 =5b82*3 =577a*3 =5372*3 =4f69*3 =4b61*3 =4758*3 =4350*3 =3f47*3 =3b3f*3 =3736*30 =36ba*4 =363d*4 =35c0*4 =3543*4 =34c6*4 =3449*4 =33cc*4 =334f*4 =32d2*4 =3256*4 =31d9*4 =315c*4 =30df*4 =3062*4 =2fe5*40 =310f*3 =3239*3 =3363*3 =348d*3 =35b7*3 =36e1*3 =380b*3 =3935*3 =3a5f*3 =3b89*3 =3cb3*3 =3ddd*3 =3f07*3 =4031*3 =415b*3 =4286* hr 0
+sound b_close wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_close hr 0
+
+OPENING:
+tempo 9
+v8 | @s_open A3:16 | @f_open A3:16 | @b_open A2:16
+v10 | >:16 | >:16 | >:16
+v12 | ~B3:8 ~C4:8 | >:16 | ~G2:8 ~F2:8
+v10 | ~B3:12 .:4 | >:12 .:4 | ~E2:12 .:4
+
+SOLO:
+v11 | @s_al A3:6 @s_le B3:2 @s_lu C4:4 ~D4:4 | @f_al A3:6 @f_le B3:2 @f_lu C4:8 | .:16
+v11 | @s_ya B3:12 .:4 | @f_ya B3:12 .:4 | .:16
+v12 | @s_al C4:6 @s_le D4:2 @s_lu E4:4 ~F4:2 ~E4:2 | @f_al C4:6 @f_le D4:2 @f_lu E4:8 | .:16
+v12 | @s_ya D4:12 .:4 | @f_ya D4:12 .:4 | .:16
+v13 | @s_al E4:6 @s_le D4:2 @s_lu C4:4 ~B3:4 | @f_al E4:6 @f_le D4:2 @f_lu C4:8 | @b_al A2:6 @b_le B2:2 @b_lu A2:4 ~G2:4
+v13 | @s_ya C4:8 ~B3:4 ~A3:4 | @f_ya C4:16 | @b_ya F2:8 ~G2:4 ~A2:4
+v12 | @s_al F3:4 @s_le A3:4 @s_lu B3:4 ~G#3:4 | @f_al F3:4 @f_le A3:4 @f_lu B3:8 | @b_al D3:4 @b_le C3:4 @b_lu E2:8
+v11 | @s_ya A3:12 .:4 | @f_ya A3:12 .:4 | @b_ya A2:12 .:4
+
+TUTTI:
+v13 | @s_al A3:6 @s_le B3:2 @s_lu C4:4 ~D4:4 | @f_al A3:6 @f_le B3:2 @f_lu C4:8 | @b_al A2:6 @b_le G2:2 @b_lu F2:8
+v13 | @s_ya B3:12 .:4 | @f_ya B3:12 .:4 | @b_ya G2:6 ~F2:2 ~E2:4 .:4
+v14 | @s_al C4:6 @s_le D4:2 @s_lu E4:4 ~F4:2 ~E4:2 | @f_al C4:6 @f_le D4:2 @f_lu E4:8 | @b_al A2:6 @b_le B2:2 @b_lu C3:8
+v14 | @s_ya D4:12 .:4 | @f_ya D4:12 .:4 | @b_ya G2:6 ~A2:2 ~B2:4 .:4
+
+MELISMA:
+v12 | @s_al E4:8 ~F4:4 ~E4:4 | @f_al E4:16 | @b_al C3:4 ~B2:4 ~A2:4 ~G2:4
+v12 | ~D4:6 ~C4:2 ~B3:4 ~C4:4 | >:16 | ~F2:6 ~E2:2 ~G2:4 ~A2:4
+v13 | ~D4:8 ~E4:4 ~F4:4 | >:16 | ~B2:8 ~C3:4 ~D3:4
+v14 | ~G4:6 ~F4:2 ~E4:8 | >:16 | ~E3:6 ~D3:2 ~C3:8
+v14 | @s_ah A4:12 ~G4:4 | @f_ah A4:16 | @b_ah F3:8 ~E3:4 ~C3:4
+v14 | ~F4:6 ~E4:2 ~F4:4 ~G4:4 | >:16 | ~D3:6 ~C3:2 ~D3:4 ~B2:4
+v15 | @s_ah A4:8 ~B4:4 ~C5:4 | @f_ah A4:16 | @b_ah F2:8 ~G2:4 ~A2:4
+v15 | >:4 ~B4:8 .:4 | >:12 .:4 | >:4 ~E3:4 ~E2:4 .:4
+
+GLORIA:
+v15 | @s_glo G4:6 @s_ri E4:2 @s_a F4:8 | @f_glo G4:6 @f_ri E4:2 @f_a F4:8 | @b_glo C3:6 @b_ri C3:2 @b_a F2:8
+v15 | @s_glo A4:6 @s_ri F4:2 @s_a G4:8 | @f_glo A4:6 @f_ri F4:2 @f_a G4:8 | @b_glo F2:6 @b_ri D3:2 @b_a C3:8
+v15 | @s_glo C5:6 @s_ri A4:2 @s_a B4:4 ~G4:4 | @f_glo C5:6 @f_ri A4:2 @f_a B4:8 | @b_glo A2:6 @b_ri F2:2 @b_a G2:8
+v14 | @s_glo A4:4 @s_ri G4:2 ~F4:2 @s_a E4:4 .:4 | @f_glo A4:4 @f_ri G4:4 @f_a E4:4 .:4 | @b_glo F2:4 @b_ri B2:4 @b_a C3:4 .:4
+
+HUSH:
+v9 | @s_u A3:6 ~B3:2 ~C4:4 ~D4:4 | @f_u A3:16 | @b_u A2:8 ~F2:8
+v8 | ~B3:12 .:4 | >:12 .:4 | ~G2:12 .:4
+v9 | @s_open C4:16 | @f_open C4:16 | @b_open F2:16
+v11 | ~B3:12 .:4 | >:12 .:4 | ~E2:12 .:4
+
+AMEN:
+v13 | @s_ah E4:8 ~D4:8 | @f_ah E4:16 | @b_ah A2:8 ~B2:8
+v13 | ~C4:8 ~B3:8 | >:16 | ~A2:8 ~E2:8
+v12 | @s_men C4:10 @s_n C4:3 .:3 | @f_men C4:10 @f_n C4:3 .:3 | @b_men A2:10 @b_n A2:3 .:3
+v14 | @s_ah F4:8 ~E4:8 | @f_ah F4:16 | @b_ah D3:8 ~C3:8
+v14 | ~D4:8 ~B3:8 | >:16 | ~F2:8 ~E2:8
+v13 | @s_close C#4:16 | @f_close C#4:16 | @b_close A2:16
+v12 | >:16 | >:16 | >:16
+v10 | >:16 | >:16 | >:16
+v10 | .:16 | .:16 | .:16

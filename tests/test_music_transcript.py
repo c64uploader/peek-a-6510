@@ -14,7 +14,7 @@ import transcript_check  # noqa: E402
 from peek6510 import music, sound  # noqa: E402
 from peek6510.music import check, patterns, registers, transcript  # noqa: E402
 
-EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
+EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/songs"
 SONG = """tempo 5
 bar 16
 default hr 2

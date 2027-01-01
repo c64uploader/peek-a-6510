@@ -19,7 +19,7 @@ np = pytest.importorskip("numpy")
 from peek6510 import music, sound  # noqa: E402
 from peek6510.music import check, instrument, registers, score  # noqa: E402
 
-EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/tunes"
+EXAMPLES = Path(__file__).parent.parent / "skills/peek-a-6510/examples/songs"
 HEAD = """
 tempo 5
 bar 8
@@ -655,6 +655,10 @@ def test_part_of_a_tune_starts_with_all_registers() -> None:
         (EXAMPLES / "northern-water.tune", "9e73f1aba38e"),
         (EXAMPLES / "slow-waltz.tune", "598dc8145e61"),
         (EXAMPLES / "clockwork.tune", "313886acfc86"),
+        (EXAMPLES / "ember-relay.tune", "aad56b424321"),
+        (EXAMPLES / "second-helping.tune", "795b1ac99a49"),
+        (EXAMPLES / "lux-in-alto.tune", "b3bb6767074a"),
+        (EXAMPLES / "turn-me-on.tune", "bcd5d65c2c22"),
         (Path(__file__).parent / "clockwork-4x.tune", "9338bbd3113a"),
     ],
 )

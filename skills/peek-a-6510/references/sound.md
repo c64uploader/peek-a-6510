@@ -184,7 +184,7 @@ cRSID rounds the clock and returns 48060 samples per second: 0.1% slow and 2 cen
 
 ## 4. How far to trust it
 
-Average band error in dB (60 to 4000 Hz) against real-time VICE 3.10 recordings of [peek-a-sid](../examples/peek-a-sid/song_clockwork.inc), movements I / II / III / IV:
+Average band error in dB (60 to 4000 Hz) against real-time VICE 3.10 recordings of [peek-a-sid](../examples/demos/peek-a-sid/song_clockwork.inc), movements I / II / III / IV:
 
 | Engine | 8580 | 6581 | 97 s of music |
 |---|---|---|---|

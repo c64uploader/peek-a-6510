@@ -1,0 +1,661 @@
+title Turn Me On
+bar 16
+end fade
+
+# One line of drums and bass: a kick is a bass note that starts with a click of noise and a fall
+sound bass wave 41* adsr 06/a6 width 300..800 +18 from 300
+sound kick = bass wave 81 41* pitch =2200 =0b00 =0600 +0*
+sound snare wave 81 41 81*2 80* adsr 06/08 pitch =2e00 =0d00 =4200 =2400 =1e00*
+sound tick wave 81 80* adsr 02/04 pitch =9000
+filter open low res 6 voices 1 cutoff 180 +28*12 -08*60 +0*
+sound lead wave 41* adsr 25/a8 width 500..b00 +20 from 700 filter open vib 7 0.25 after 14 rise 10
+sound stab wave 41* adsr 04/56 width 400..900 +30 from 400 arp 2
+sound pluck wave 41* adsr 09/07 width 600 -08*60 +0*
+filter closing low res 8 voices 1 2 cutoff 4c0 -08*145 +0*
+sound fall wave 21* adsr 25/f9 filter closing
+sound fall2 = fall wave 41* width 600 +08*200 +0*
+sound click wave 81 80* adsr 00/91 pitch =6000
+chord C C4 E4 G4
+chord Am C4 E4 A4
+chord F C4 F4 A4
+chord G B3 D4 G4
+chord D D4 F#4 A4
+chord Bm D4 F#4 B4
+chord A C#4 E4 A4
+# The choir, from Lux in Alto
+filter v_al low+band res f voices 1 3 cutoff 078
+sound s_al wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_al hr 0
+sound f_al wave 13* adsr 57/aa pitch =4c80* hr 0
+sound b_al wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_al hr 0
+filter v_lu low+band res f voices 1 3 cutoff 038*3 /034:4 +0*
+sound s_lu wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_lu hr 0
+sound f_lu wave 13* adsr 57/aa pitch =5327*3 =4a57 =4186 =38b6 =2fe5* hr 0
+sound b_lu wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_lu hr 0
+filter v_ya low+band res f voices 1 3 cutoff 031*4 /078:5 +0*
+sound s_ya wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_ya hr 0
+sound f_ya wave 13* adsr 57/aa pitch =95ad*4 =870a =7868 =69c5 =5b23 =4c80* hr 0
+sound b_ya wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_ya hr 0
+filter v_ah low+band res f voices 1 3 cutoff 04a*4 /078:8 +0*
+sound s_ah wave 21* adsr 57/ba vib 9 0.28 after 18 rise 24 filter v_ah hr 0
+sound f_ah wave 13* adsr 57/aa pitch =3736*4 =39e0 =3c89 =3f32 =41db =4484 =472e =49d7 =4c80* hr 0
+sound b_ah wave 41* adsr 58/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_ah hr 0
+filter v_open low+band res f voices 1 3 cutoff 034*40 /04a:60 04a*10 /078:70 +0*
+sound s_open wave 21* adsr 77/ba vib 9 0.28 after 18 rise 24 filter v_open hr 0
+sound f_open wave 13* adsr 77/aa pitch =2fe5*40 =3062*4 =30df*4 =315c*4 =31d9*4 =3256*4 =32d2*4 =334f*4 =33cc*4 =3449*4 =34c6*4 =3543*4 =35c0*4 =363d*4 =36ba*4 =3736*10 =38bc*5 =3a41*5 =3bc6*5 =3d4b*5 =3ed1*5 =4056*5 =41db*5 =4360*5 =44e6*5 =466b*5 =47f0*5 =4975*5 =4afb*5 =4c80* hr 0
+sound b_open wave 41* adsr 78/8a width 500..b00 +14 from 600 vib 10 0.18 after 24 rise 24 filter v_open hr 0
+filter q_shello0 band res d voices 1 3 cutoff 088*5 low+band 054 04b 042 039 031*3 038 03f 046 04d*5 045 03d 036 02e*3 043 059 +0*
+sound a_shello0 wave 20*5 21*23 20* adsr 22/b2 pitch +3.0 +2.8 +2.6 +2.5 +2.3 +2.1 +1.9 +1.8 +1.6 +1.4 +1.2 +1.0 +0.9 +0.7*2 +1.0 +1.2 +1.4 +1.5*2 +1.4 +1.2 +1.0 +0.6 +0.1 -0.4 -1.0 -1.6 +0* filter q_shello0 hr 0
+sound e_shello0 wave 12*5 13*23 12* adsr 22/92 pitch =6b99*6 =65c0 =5fe8 =5a0f =5436*3 =4ed1 =496c =4406 =3ea1*5 =3c2b =39b5 =3740 =34ca*3 =3bc2 =42ba =42ba* hr 0
+sound x_shello1 wave 81*5 11*23 80* adsr 00/b0*5 00/60*23 00/00* pitch =ffff*5 =a64f =ac5d =b26b =b879 =be88*3 =b879 =b26b =ac5d =a64f*5 =a227 =9dfe =99d6 =95ae*3 =9b46 =a0de =a0de* filter q_shello0 hr 0
+filter q_si2 low+band res d voices 1 3 cutoff 084*2 071 05e 04c 04b 05c 06e +0*
+sound a_si2 wave 21*7 20 20* adsr 22/b2 pitch +3.0 +2.8 +2.5 +2.3 +2.0 +1.8 +1.6 +1.3 +0* filter q_si2 hr 0
+sound e_si2 wave 13*7 12 12* adsr 22/92 pitch =50aa*2 =6214 =737d =84e6 =8f16 =87dc =80a3 =80a3* hr 0
+sound x_si3 wave 11*7 80 80* adsr 00/60*7 00/80 00/00* pitch =ac0f*2 =acc4 =ad79 =ae2d =acbd =aa98 =8000 =8000* filter q_si2 hr 0
+filter q_sam4 low+band res d voices 1 3 cutoff 07f*4 068 052 03b 024*4 02a 02f 034 +0*
+sound a_sam4 wave 21*13 20 20* adsr 22/b2 pitch +1.3 +1.2 +1.1 +0.9 +0.8 +0.7 +0.6 +0.4 +0.3 +0.2 +0.1 -0.1 -0.2 -0.3 +0* filter q_sam4 hr 0
+sound e_sam4 wave 13*6 03*7 12 12* adsr 22/92 pitch =7969*4 =6a3e =5b13 =4be8 =3cbd*4 =5321 =6986 =7feb =7feb* hr 0
+sound x_sam5 wave 11*12 80*2 80* adsr 00/60*12 00/80*2 00/00* pitch =a64f*4 =a3ed =a18b =9f2a =9cc8*4 =a14e =8000*2 =8000* filter q_sam4 hr 0
+filter q_ssid6 high res d voices 1 3 cutoff 42e*10 low+band 039*5 033 02d 026 020 high 1fc +0*
+sound a_ssid6 wave 20*10 21*9 20 20* adsr 22/b2 pitch -0.3 -0.4 -0.5 -0.6 -0.7 -0.8*2 -0.9 -1.0 -1.1 -0.7 +0 +0.5 +0.6 +0.3 -0.3 -1.2 -1.8*2 -1.9 +0* filter q_ssid6 hr 0
+sound e_ssid6 wave 12*10 13*7 03*2 12 12* adsr 22/92 pitch =964f*15 =8c1d =81eb =77b9 =6d87*2 =6d87* hr 0
+sound x_ssid7 wave 81*10 11*7 80*2 81 80* adsr 00/c0*10 00/60*7 00/c0*2 00/d0 00/00* pitch =ffff*10 =aee2*5 =acbd =aa98 =ffff*3 =ffff* filter q_ssid6 hr 0
+filter q_s8 low+band res d voices 1 3 cutoff 033*82 high 0f8 low+band 043 +0*
+sound a_s8 wave 20*83 21 21* adsr 22/b2 pitch +0*84 +0* filter q_s8 hr 0
+sound e_s8 wave 12*83 13 13* adsr 22/92 pitch =61b6*82 =6321 =648c =648c* hr 0
+filter h_s9 low+band res d voices 1 3 cutoff 033*4 high 0f8 low+band 043 +0*
+sound x_s9 wave 80*4 81 11 80* adsr 00/80*5 00/60 00/00* pitch =8000*4 =ffff =b02a =b02a* filter h_s9 hr 0
+filter q_sthe10 low+band res d voices 1 3 cutoff 04c 054*7 04b 041 038 035 +0*
+sound a_sthe10 wave 21*12 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_sthe10 hr 0
+sound e_sthe10 wave 13*12 13* adsr 22/92 pitch =65f6 =6761*7 =55c8 =4430 =3297 =321c =321c* hr 0
+filter q_sworld11 low+band res d voices 1 3 cutoff 03c 042 049*3 044 03a 033 02d high 1fc low+band 02f*2 +0*
+sound a_sworld11 wave 21*9 20 21*2 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_sworld11 hr 0
+sound e_sworld11 wave 13*8 03 12 13*2 13* adsr 22/92 pitch =433a =5458 =6576*3 =5fb9 =61be =50a0 =3f82 =3420 =20fe*2 =20fe* hr 0
+filter h_sworld12 low+band res d voices 1 3 cutoff 03a 033 02d high 1fc low+band 02f*2 +0*
+sound x_sworld12 wave 11 80*2 81 11*2 80* adsr 00/60 00/80*2 00/d0 00/60*2 00/00* pitch =9244 =8000*2 =ffff =960e*2 =960e* filter h_sworld12 hr 0
+filter q_swas13 low+band res d voices 1 3 cutoff 045 05a 070 086*3 06f 059 high 381*3 low+band 02c +0*
+sound a_swas13 wave 21*8 20*3 21 21* adsr 22/b2 pitch +0*12 +0* filter q_swas13 hr 0
+sound e_swas13 wave 13*8 12*3 13 13* adsr 22/92 pitch =2da6 =3a4f =46f7 =539f*3 =68e8 =7e31 =9379 =a8c2*3 =a8c2* hr 0
+sound x_swas14 wave 11*6 80*2 81*3 11 80* adsr 00/60*6 00/80*5 00/60 00/00* pitch =9a1f =9e2f =a23f =a64f*3 =8000*2 =ffff*3 =c792 =c792* filter q_swas13 hr 0
+filter q_syoung15 low+band res d voices 1 3 cutoff 02c 039 046 053 060*24 055 049 03d 032*3 033 035 +0*
+sound a_syoung15 wave 21*36 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*33 +0* filter q_syoung15 hr 0
+sound e_syoung15 wave 13*30 03*6 13* adsr 22/92 pitch =a8c2 =95b9 =82af =6fa6 =5c9c*24 =72a0 =88a5 =9ea9 =b4ad*3 =ad16 =a57e =a57e* hr 0
+filter q_sin16 low+band res d voices 1 3 cutoff 037 039*3 034 02f 02b 026*3 033 03f +0*
+sound a_sin16 wave 21*12 21* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*9 +0* filter q_sin16 hr 0
+sound e_sin16 wave 13*6 03*6 13* adsr 22/92 pitch =9de7 =964f*3 =9001 =89b3 =8365 =7d17*3 =7f11 =810b =810b* hr 0
+filter q_seighty17 low+band res d voices 1 3 cutoff 04c 059*3 051 049 040 037 035 high 247 low+band 033 031 +0*
+sound a_seighty17 wave 21*8 20*2 21*2 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_seighty17 hr 0
+sound e_seighty17 wave 13*8 12*2 13*2 13* adsr 22/92 pitch =8305 =84ff*3 =8953 =8da7 =8a28 =86a8 =7ed5 =7701 =84af =925d =925d* hr 0
+filter h_seighty18 low+band res d voices 1 3 cutoff 040 037 035 high 247 low+band 033 031 +0*
+sound x_seighty18 wave 11 80*2 81 11*2 80* adsr 00/60 00/80*2 00/f0 00/60*2 00/00* pitch =aeee =8000*2 =ffff =b24b =b963 =b963* filter h_seighty18 hr 0
+filter q_seighty19 low+band res d voices 1 3 cutoff 030 02f*8 high 247 band 0ba*2 +0*
+sound a_seighty19 wave 21*6 20*6 20* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*9 +0* filter q_seighty19 hr 0
+sound e_seighty19 wave 13*6 12*6 12* adsr 22/92 pitch =a00b =adb9*3 =8f8e =7163 =5338 =350e*5 =350e* hr 0
+filter h_seighty20 low+band res d voices 1 3 cutoff 02f*3 high 247 band 0ba*2 +0*
+sound x_seighty20 wave 80*3 81*3 80* adsr 00/80*3 00/f0 00/90*2 00/00* pitch =8000*3 =ffff*3 =ffff* filter h_seighty20 hr 0
+filter q_stwo21 low+band res d voices 1 3 cutoff 02f*46 045 05a +0*
+sound a_stwo21 wave 21*48 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_stwo21 hr 0
+sound e_stwo21 wave 13*48 12* adsr 22/92 pitch =350e*46 =3cb2 =4457 =4457* hr 0
+filter q_si22 low+band res d voices 1 3 cutoff 086*4 073 05f 04c 04b 05d high 3f0*3 +0*
+sound a_si22 wave 21*9 20*3 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_si22 hr 0
+sound e_si22 wave 13*9 12*3 12* adsr 22/92 pitch =539f*4 =644b =74f7 =85a3 =8f25 =87fb =80d1 =79a7*2 =79a7* hr 0
+filter h_si23 low+band res d voices 1 3 cutoff 04c 04b 05d high 3f0*3 +0*
+sound x_si23 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/c0*3 00/00* pitch =b124 =8000*2 =ffff*3 =ffff* filter h_si23 hr 0
+filter q_ssang24 low+band res d voices 1 3 cutoff 081*4 06d 059 045 032*3 033 035 +0*
+sound a_ssang24 wave 21*12 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_ssang24 hr 0
+sound e_ssang24 wave 13*6 03*6 13* adsr 22/92 pitch =79a7*4 =8869 =972a =a5ec =b4ad*3 =ad16 =a57e =a57e* hr 0
+filter q_sin25 low+band res d voices 1 3 cutoff 037 039*3 034 02f 02b 026*3 033 03f +0*
+sound a_sin25 wave 21*12 21* adsr 22/b2 pitch +0*12 +0* filter q_sin25 hr 0
+sound e_sin25 wave 13*6 03*6 13* adsr 22/92 pitch =9de7 =964f*3 =9001 =89b3 =8365 =7d17*3 =7f11 =810b =810b* hr 0
+filter q_severy26 low+band res d voices 1 3 cutoff 04c 059*24 04b 03d 02e 027 02d band 0ed*3 low+band 03a*3 +0*
+sound a_severy26 wave 21*30 20*3 21*3 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*33 +0* filter q_severy26 hr 0
+sound e_severy26 wave 13*27 03*3 12*3 13*3 13* adsr 22/92 pitch =8305 =84ff*24 =72b7 =606f =4e27 =40c0 =45a1 =4a82 =4f63*5 =4f63* hr 0
+filter h_severy27 band res d voices 1 3 cutoff 0ed*3 low+band 03a*3 +0*
+sound x_severy27 wave 81*3 11*3 80* adsr 00/40*3 00/60*3 00/00* pitch =ffff*3 =6c96*3 =6c96* filter h_severy27 hr 0
+filter q_severy28 low+band res d voices 1 3 cutoff 037 034 032 02f*3 03b 048 049 04a 03e 033 +0*
+sound a_severy28 wave 21*12 21* adsr 22/b2 pitch +3.0 +2.0 +1.0 +0*9 +0* filter q_severy28 hr 0
+sound e_severy28 wave 13*12 13* adsr 22/92 pitch =66f8 =7e8e =9624 =adb9*3 =9972 =852b =6f84 =59de =587f =5720 =5720* hr 0
+filter q_sliving29 low+band res d voices 1 3 cutoff 034 036 038 039*3 033*3 band 0ed*3 +0*
+sound a_sliving29 wave 21*9 20*3 20* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*9 +0* filter q_sliving29 hr 0
+sound e_sliving29 wave 13*8 03 12*3 12* adsr 22/92 pitch =66ec =76b8 =8684 =964f*3 =7fb3*4 =964f*2 =964f* hr 0
+filter h_sliving30 low+band res d voices 1 3 cutoff 033*3 band 0ed*3 +0*
+sound x_sliving30 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/40*3 00/00* pitch =b05b =8000*2 =ffff*3 =ffff* filter h_sliving30 hr 0
+filter q_sliving31 low+band res d voices 1 3 cutoff 039*4 037 035 033 034 036 038 03a*2 +0*
+sound a_sliving31 wave 21*12 21* adsr 22/b2 pitch +0*12 +0* filter q_sliving31 hr 0
+sound e_sliving31 wave 13*6 03*3 13*3 13* adsr 22/92 pitch =964f*4 =9de7 =a57e =ad16 =9b5a =8208 =68b5 =4f63*2 =4f63* hr 0
+filter q_sroom32 low+band res d voices 1 3 cutoff 03a 037 035 032 02f*35 02c 02a 027 024*4 028 02c +0*
+sound a_sroom32 wave 21*48 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_sroom32 hr 0
+sound e_sroom32 wave 13*41 03*7 12* adsr 22/92 pitch =4f63 =48cd =4238 =3ba3 =350e*35 =37a8 =3a43 =3cdd =3f78*4 =4808 =5097 =5097* hr 0
+filter q_s33 low+band res d voices 1 3 cutoff 02f 033*33 high 0f8 low+band 043 +0*
+sound a_s33 wave 20*35 21 21* adsr 22/b2 pitch +0*36 +0* filter q_s33 hr 0
+sound e_s33 wave 12*35 13 13* adsr 22/92 pitch =5927 =61b6*33 =6321 =648c =648c* hr 0
+filter q_sthe34 low+band res d voices 1 3 cutoff 04c 054*3 04c 044 03c 034*2 high 1fc low+band 03d 047 +0*
+sound a_sthe34 wave 21*6 20*4 21*2 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_sthe34 hr 0
+sound e_sthe34 wave 13*6 12*4 13*2 13* adsr 22/92 pitch =65f6 =6761*3 =6b49 =6f31 =7319 =7701*3 =7a81 =7e00 =7e00* hr 0
+filter h_sthe35 low+band res d voices 1 3 cutoff 03c 034*2 high 1fc low+band 03d 047 +0*
+sound x_sthe35 wave 80*3 81 11*2 80* adsr 00/80*3 00/d0 00/60*2 00/00* pitch =8000*3 =ffff =aa28 =a91b =a91b* filter h_sthe35 hr 0
+filter q_sdays36 low+band res d voices 1 3 cutoff 050 059*3 051 049 03f 034 high 381*2 low+band 02f*2 +0*
+sound a_sdays36 wave 21*8 20*2 21*2 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_sdays36 hr 0
+sound e_sdays36 wave 13*8 12*2 13*2 13* adsr 22/92 pitch =8180 =84ff*3 =8953 =8da7 =74a7 =5ba7 =3e52 =20fe*3 =20fe* hr 0
+filter h_sdays37 low+band res d voices 1 3 cutoff 03f 034 high 381*2 low+band 02f*2 +0*
+sound x_sdays37 wave 80*2 81*2 11*2 80* adsr 00/80*4 00/60*2 00/00* pitch =8000*2 =ffff*2 =960e*2 =960e* filter h_sdays37 hr 0
+filter q_swere38 low+band res d voices 1 3 cutoff 035 03c 042 049*3 04f 055 04f 04a 03e 033 +0*
+sound a_swere38 wave 21*12 21* adsr 22/b2 pitch +0*12 +0* filter q_swere38 hr 0
+sound e_swere38 wave 13*12 13* adsr 22/92 pitch =321c =433a =5458 =6576*3 =633f =6109 =5d74 =59de =587f =5720 =5720* hr 0
+sound x_swere39 wave 11*12 80* adsr 00/60*12 00/00* pitch =8dcc =858a =7d47 =7505*3 =83f5 =92e5 =a546 =b7a6 =bb17 =be88 =be88* filter q_swere38 hr 0
+filter q_slong40 low+band res d voices 1 3 cutoff 033 03f 04b 057 063*20 057 04a 03e 032*5 033*2 high 0f8 low+band 043 +0*
+sound a_slong40 wave 21*32 20*3 21 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*33 +0* filter q_slong40 hr 0
+sound e_slong40 wave 13*26 03*6 12*3 13 13* adsr 22/92 pitch =5720 =5082 =49e4 =4346 =3ca9*20 =5aaa =78ab =96ac =b4ad*3 =9fef =8b32 =7674 =61b6 =6321 =648c =648c* hr 0
+filter h_slong41 low+band res d voices 1 3 cutoff 032*2 033*2 high 0f8 low+band 043 +0*
+sound x_slong41 wave 11*2 80*2 81 11 80* adsr 00/60*2 00/80*3 00/60 00/00* pitch =b5f6 =b0be =8000*2 =ffff =b02a =b02a* filter h_slong41 hr 0
+filter q_sthe42 low+band res d voices 1 3 cutoff 04c 054*3 060 06d high 3f0*3 low+band 086 band 0b5*2 +0*
+sound a_sthe42 wave 21*6 20*6 20* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*9 +0* filter q_sthe42 hr 0
+sound e_sthe42 wave 13*6 12*6 12* adsr 22/92 pitch =65f6 =6761*3 =6271 =5d80 =5890 =539f*5 =539f* hr 0
+filter h_sthe43 high res d voices 1 3 cutoff 3f0*3 low+band 086 band 0b5*2 +0*
+sound x_sthe43 wave 81*3 80 81*2 80* adsr 00/c0*4 00/d0*2 00/00* pitch =ffff*6 =ffff* filter h_sthe43 hr 0
+filter q_ssky44 low+band res d voices 1 3 cutoff 086*4 073 05f 04c 039 037 034 032 045 +0*
+sound a_ssky44 wave 21*12 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_ssky44 hr 0
+sound e_ssky44 wave 13*12 13* adsr 22/92 pitch =539f*4 =644b =74f7 =85a3 =964f =78fb =5ba7 =3e52 =2da6 =2da6* hr 0
+filter q_swas45 low+band res d voices 1 3 cutoff 05a 070 086*3 072 05e high 381 low+band 035 band 077 low+band 034*2 +0*
+sound a_swas45 wave 21*7 20*3 21*2 21* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*9 +0* filter q_swas45 hr 0
+sound e_swas45 wave 13*7 12*3 13*2 13* adsr 22/92 pitch =3a4f =46f7 =539f*3 =4e89 =4972 =445c =3f45 =453c =4b33 =5129 =5129* hr 0
+filter h_swas46 low+band res d voices 1 3 cutoff 05e high 381 low+band 035 band 077 low+band 034*2 +0*
+sound x_swas46 wave 80 81 80 81 11*2 80* adsr 00/80*4 00/60*2 00/00* pitch =8000 =ffff*2 =8000 =b26b =b879 =b879* filter h_swas46 hr 0
+filter q_sblue47 low+band res d voices 1 3 cutoff 033 032 031 030 02f*42 038 041 +0*
+sound a_sblue47 wave 21*48 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_sblue47 hr 0
+sound e_sblue47 wave 13*48 12* adsr 22/92 pitch =5720 =4e9b =4617 =3d92 =350e*42 =41a2 =4e37 =4e37* hr 0
+filter q_sand48 low+band res d voices 1 3 cutoff 054*4 048 03d 031 025 024 031 03e high 1fc +0*
+sound a_sand48 wave 21*11 20 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_sand48 hr 0
+sound e_sand48 wave 13*6 03*5 12 12* adsr 22/92 pitch =6761*4 =6cce =723c =77a9 =7933 =754f =7749 =7943 =7f21 =7f21* hr 0
+filter h_sand49 low+band res d voices 1 3 cutoff 031 025 024 031 03e high 1fc +0*
+sound x_sand49 wave 11*3 80*2 81 80* adsr 00/60*3 00/80*2 00/d0 00/00* pitch =b7d6 =b2e8 =aeb5 =8000*2 =ffff =ffff* filter h_sand49 hr 0
+filter q_severy50 low+band res d voices 1 3 cutoff 059*4 04b 03d 035 02d band 0ed*2 low+band 03a*2 +0*
+sound a_severy50 wave 21*8 20*2 21*2 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*9 +0* filter q_severy50 hr 0
+sound e_severy50 wave 13*6 03*2 12*2 13*2 13* adsr 22/92 pitch =84ff*4 =72b7 =606f =5308 =45a1 =4a82 =4f63*3 =4f63* hr 0
+filter h_severy51 low+band res d voices 1 3 cutoff 035 02d band 0ed*2 low+band 03a*2 +0*
+sound x_severy51 wave 80*2 81*2 11*2 80* adsr 00/80*2 00/40*2 00/60*2 00/00* pitch =8000*2 =ffff*2 =6c96*2 =6c96* filter h_severy51 hr 0
+filter q_severy52 low+band res d voices 1 3 cutoff 037 034 032 02f*3 02c 02a 028 029 041 059 +0*
+sound a_severy52 wave 21*12 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_severy52 hr 0
+sound e_severy52 wave 13*8 03*3 13 13* adsr 22/92 pitch =66f8 =7e8e =9624 =adb9*3 =9f91 =9169 =8341 =7593 =6d35 =64d6 =64d6* hr 0
+sound x_severy53 wave 11*12 80* adsr 00/60*12 00/00* pitch =8355 =9a14 =b0d3 =c792*3 =c0eb =ba44 =b39d =ac85 =aadc =a932 =a932* filter q_severy52 hr 0
+filter q_snight54 low+band res d voices 1 3 cutoff 071 086*21 073 05f 04c 039*2 038 04b 05e 071 086*3 high 247*2 +0*
+sound a_snight54 wave 21*30 20*6 20* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*33 +0* filter q_snight54 hr 0
+sound e_snight54 wave 13*30 12*6 12* adsr 22/92 pitch =5c78 =539f*21 =644b =74f7 =85a3 =964f*2 =8e7c =7dd0 =6d24 =5c78 =539f*5 =539f* hr 0
+filter h_snight55 low+band res d voices 1 3 cutoff 071 086*3 high 247*2 +0*
+sound x_snight55 wave 80*4 81*2 80* adsr 00/80*4 00/f0*2 00/00* pitch =8000*4 =ffff*2 =ffff* filter h_snight55 hr 0
+filter q_si56 low+band res d voices 1 3 cutoff 086*4 073 05f 04c 04b 05d high 3f0*3 +0*
+sound a_si56 wave 21*9 20*3 20* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*9 +0* filter q_si56 hr 0
+sound e_si56 wave 13*9 12*3 12* adsr 22/92 pitch =539f*4 =644b =74f7 =85a3 =8f25 =87fb =80d1 =79a7*2 =79a7* hr 0
+filter q_ssang57 low+band res d voices 1 3 cutoff 081*4 06d 059 045 03e 04a band 0fc*3 +0*
+sound a_ssang57 wave 21*9 20*3 20* adsr 22/b2 pitch -0.8 -0.5 -0.2 +0*9 +0* filter q_ssang57 hr 0
+sound e_ssang57 wave 13*6 03*3 12*3 12* adsr 22/92 pitch =79a7*4 =8869 =972a =a5ec =96ac =78ab =5aaa =3ca9*2 =3ca9* hr 0
+filter h_ssang58 low+band res d voices 1 3 cutoff 045 03e 04a band 0fc*3 +0*
+sound x_ssang58 wave 11 80*2 81*3 80* adsr 00/60 00/80*5 00/00* pitch =b5f6 =8000*2 =ffff*3 =ffff* filter h_ssang58 hr 0
+filter q_sfor59 low+band res d voices 1 3 cutoff 063*4 05c 054 04c 044*2 03e 038 032 +0*
+sound a_sfor59 wave 21*12 21* adsr 22/b2 pitch +0.8 +0.5 +0.2 +0*9 +0* filter q_sfor59 hr 0
+sound e_sfor59 wave 13*12 13* adsr 22/92 pitch =3ca9*4 =4384 =4a5f =513b =5816*2 =6c41 =806c =9497 =9497* hr 0
+filter q_syou60 low+band res d voices 1 3 cutoff 02c 02d*2 02e 02f*54 036 03c +0*
+sound a_syou60 wave 21*60 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 +0* filter q_syou60 hr 0
+sound e_syou60 wave 13*60 12* adsr 22/92 pitch =a8c2 =8bd5 =6ee8 =51fb =350e*54 =4128 =4d42 =4d42* hr 0
+filter h_s61 low+band res d voices 1 3 cutoff 049*3 high 247 band 0ba*2 +0*
+sound x_s61 wave 80*3 81*3 80* adsr 00/80*3 00/f0 00/90*2 00/00* pitch =8000*3 =ffff*3 =ffff* filter h_s61 hr 0
+filter q_sturn62 low+band res d voices 1 3 cutoff 049*4 040 037 02e 025 024 023*3 +0*
+sound a_sturn62 wave 21*12 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_sturn62 hr 0
+sound e_sturn62 wave 13*6 03*6 13* adsr 22/92 pitch =6576*4 =6b5e =7146 =772e =6dd0 =5e89 =4f42 =3ffb*2 =3ffb* hr 0
+filter q_sme63 low+band res d voices 1 3 cutoff 023 026 029 02c 02f*6 03c 049 +0*
+sound a_sme63 wave 21*12 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_sme63 hr 0
+sound e_sme63 wave 03*3 13*9 13* adsr 22/92 pitch =3ffb =5b6a =76da =924a =adb9*6 =9175 =7531 =7531* hr 0
+filter q_son64 low+band res d voices 1 3 cutoff 056 063*43 054 045 035 026*11 02e 037 +0*
+sound a_son64 wave 21*60 20* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 +0* filter q_son64 hr 0
+sound e_son64 wave 13*46 03*14 12* adsr 22/92 pitch =58ed =3ca9*43 =4cc4 =5ce0 =6cfb =7d17*11 =772e =7146 =7146* hr 0
+filter q_sme65 low+band res d voices 1 3 cutoff 023 026 029 02c 02f*6 03c 049 +0*
+sound a_sme65 wave 21*12 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_sme65 hr 0
+sound e_sme65 wave 03*3 13*9 13* adsr 22/92 pitch =3ffb =5b6a =76da =924a =adb9*6 =9175 =7531 =7531* hr 0
+filter q_son66 low+band res d voices 1 3 cutoff 056 063*31 054 045 035 026*11 03e 056 +0*
+sound a_son66 wave 21*48 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_son66 hr 0
+sound e_son66 wave 13*34 03*14 13* adsr 22/92 pitch =58ed =3ca9*31 =4cc4 =5ce0 =6cfb =7d17*11 =72b9 =685b =685b* hr 0
+filter q_si67 low+band res d voices 1 3 cutoff 06e 086*3 073 05f 04c 039 037 034 032 02f +0*
+sound a_si67 wave 21*12 21* adsr 22/b2 pitch +0.8 +0.5 +0.2 +0*9 +0* filter q_si67 hr 0
+sound e_si67 wave 13*12 13* adsr 22/92 pitch =5dfd =539f*3 =644b =74f7 =85a3 =964f =78fb =5ba7 =3e52 =20fe =20fe* hr 0
+filter q_swill68 low+band res d voices 1 3 cutoff 032 034 037 039*3 038 037*3 high 3f0*2 +0*
+sound a_swill68 wave 21*10 20*2 20* adsr 22/b2 pitch -0.8 -0.5 -0.2 +0*9 +0* filter q_swill68 hr 0
+sound e_swill68 wave 13*10 12*2 12* adsr 22/92 pitch =3e52 =5ba7 =78fb =964f*3 =845d =726a*3 =845d =964f =964f* hr 0
+filter h_swill69 low+band res d voices 1 3 cutoff 038 037*3 high 3f0*2 +0*
+sound x_swill69 wave 11*2 80*2 81*2 80* adsr 00/60*2 00/80*2 00/c0*2 00/00* pitch =b5be =b6bb =8000*2 =ffff*2 =ffff* filter h_swill69 hr 0
+filter q_ssing70 low+band res d voices 1 3 cutoff 039*15 037 035 033 032*3 030 02f 02d +0*
+sound a_ssing70 wave 21*24 21* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*21 +0* filter q_ssing70 hr 0
+sound e_ssing70 wave 13*17 03*6 13 13* adsr 22/92 pitch =964f*15 =9de7 =a57e =ad16 =b4ad*3 =b1b2 =aeb7 =abbd =abbd* hr 0
+filter q_syou71 low+band res d voices 1 3 cutoff 02c 02d*2 02e 02f*18 03a 044 +0*
+sound a_syou71 wave 21*24 21* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*21 +0* filter q_syou71 hr 0
+sound e_syou71 wave 13*24 13* adsr 22/92 pitch =a8c2 =8bd5 =6ee8 =51fb =350e*18 =490a =5d06 =5d06* hr 0
+filter q_severy72 low+band res d voices 1 3 cutoff 04f 059*12 04b 03d 02e 027 02d band 0ed*3 low+band 03a*3 +0*
+sound a_severy72 wave 21*18 20*3 21*3 21* adsr 22/b2 pitch -0.8 -0.5 -0.2 +0*21 +0* filter q_severy72 hr 0
+sound e_severy72 wave 13*15 03*3 12*3 13*3 13* adsr 22/92 pitch =7103 =84ff*12 =72b7 =606f =4e27 =40c0 =45a1 =4a82 =4f63*5 =4f63* hr 0
+filter q_severy73 low+band res d voices 1 3 cutoff 03a 037 034 032 02f*12 03c 049 high 3f0*6 +0*
+sound a_severy73 wave 21*18 20*6 20* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*21 +0* filter q_severy73 hr 0
+sound e_severy73 wave 13*18 12*6 12* adsr 22/92 pitch =4f63 =66f8 =7e8e =9624 =adb9*12 =9175 =7531 =58ed =3ca9*5 =3ca9* hr 0
+filter h_severy74 high res d voices 1 3 cutoff 3f0*6 +0*
+sound x_severy74 wave 81*6 80* adsr 00/c0*6 00/00* pitch =ffff*6 =ffff* filter h_severy74 hr 0
+filter q_ssong75 low+band res d voices 1 3 cutoff 063*64 057 04a 03e 032*3 037 03d +0*
+sound a_ssong75 wave 21*72 20* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0* filter q_ssong75 hr 0
+sound e_ssong75 wave 13*66 03*6 12* adsr 22/92 pitch =3ca9*64 =5aaa =78ab =96ac =b4ad*3 =a0df =8d11 =8d11* hr 0
+filter q_swas76 low+band res d voices 1 3 cutoff 045 05a 070 086*3 070 05a high 381*2 low+band 02f*2 +0*
+sound a_swas76 wave 21*8 20*2 21*2 21* adsr 22/b2 pitch -0.8 -0.5 -0.2 +0*9 +0* filter q_swas76 hr 0
+sound e_swas76 wave 13*8 12*2 13*2 13* adsr 22/92 pitch =2da6 =3a4f =46f7 =539f*3 =46f7 =3a4f =2da6 =20fe*3 =20fe* hr 0
+filter h_swas77 low+band res d voices 1 3 cutoff 070 05a high 381*2 low+band 02f*2 +0*
+sound x_swas77 wave 80*2 81*2 11*2 80* adsr 00/80*4 00/60*2 00/00* pitch =8000*2 =ffff*2 =960e*2 =960e* filter h_swas77 hr 0
+filter q_swaiting78 low+band res d voices 1 3 cutoff 02f 03a 044 04f 059*8 051 049 041 039*2 038 037 035 034 high 247 low+band 035 037 +0*
+sound a_swaiting78 wave 21*19 20*3 21*2 21* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*21 +0* filter q_swaiting78 hr 0
+sound e_swaiting78 wave 13*19 12*3 13*2 13* adsr 22/92 pitch =20fe =39fe =52fe =6bff =84ff*8 =8953 =8da7 =91fb =964f*2 =8e7c =86a8 =7ed5 =7701*2 =7ed5 =86a8 =86a8* hr 0
+filter h_swaiting79 low+band res d voices 1 3 cutoff 037 035 034 high 247 low+band 035 037 +0*
+sound x_swaiting79 wave 11 80*2 81 11*2 80* adsr 00/60 00/80*2 00/f0 00/60*2 00/00* pitch =affa =8000*2 =ffff =ad97 =affa =affa* filter h_swaiting79 hr 0
+filter q_swaiting80 low+band res d voices 1 3 cutoff 038 039*15 037 035 033 032*3 03e 04a +0*
+sound a_swaiting80 wave 21*24 21* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*21 +0* filter q_swaiting80 hr 0
+sound e_swaiting80 wave 13*18 03*6 13* adsr 22/92 pitch =8e7c =964f*15 =9de7 =a57e =ad16 =b4ad*3 =96ac =78ab =78ab* hr 0
+filter q_sall81 low+band res d voices 1 3 cutoff 057 063*13 057 04c 040 034*5 03c 044 +0*
+sound a_sall81 wave 21*24 21* adsr 22/b2 pitch +0.8 +0.5 +0.2 +0*21 +0* filter q_sall81 hr 0
+sound e_sall81 wave 13*24 13* adsr 22/92 pitch =5aaa =3ca9*13 =4120 =4597 =4a0e =4e85*5 =54bc =5af3 =5af3* hr 0
+filter q_salong82 low+band res d voices 1 3 cutoff 04c 054*17 04c 043 03b 033*3 +0*
+sound a_salong82 wave 21*24 21* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*21 +0* filter q_salong82 hr 0
+sound e_salong82 wave 13*24 13* adsr 22/92 pitch =612a =6761*17 =6351 =5f41 =5b30 =5720*3 =5720* hr 0
+filter q_salong83 low+band res d voices 1 3 cutoff 033 03f 04b 057 063*60 057 04a 03e 032*5 +0*
+sound a_salong83 wave 21*72 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0* filter q_salong83 hr 0
+sound e_salong83 wave 13*66 03*6 12* adsr 22/92 pitch =5720 =5082 =49e4 =4346 =3ca9*60 =5aaa =78ab =96ac =b4ad*5 =b4ad* hr 0
+filter q_s84 low+band res d voices 1 3 cutoff 033*110 high 0f8 low+band 046 +0*
+sound a_s84 wave 20*111 21 21* adsr 22/b2 pitch +0*112 +0* filter q_s84 hr 0
+sound e_s84 wave 12*111 13 13* adsr 22/92 pitch =61b6*110 =6a88 =735b =735b* hr 0
+filter h_s85 low+band res d voices 1 3 cutoff 033*86 high 0f8 low+band 046 +0*
+sound x_s85 wave 80*86 81 11 80* adsr 00/80*87 00/60 00/00* pitch =8000*86 =ffff =a6a9 =a6a9* filter h_s85 hr 0
+filter q_sthey86 low+band res d voices 1 3 cutoff 050 059*3 051 049 041 038 037 036 band 08d*3 0ba*2 low+band 036 +0*
+sound a_sthey86 wave 21*9 20*6 21 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*11 +0* filter q_sthey86 hr 0
+sound e_sthey86 wave 13*9 12*6 13 13* adsr 22/92 pitch =7c2d =84ff*3 =8953 =8da7 =91fb =808d =6aca =5508 =3f45*4 =40c2 =423f =423f* hr 0
+sound x_sthey87 wave 11*8 80*2 81*5 11 80* adsr 00/60*8 00/80*2 00/c0*3 00/90*2 00/60 00/00* pitch =a6d6 =a703*3 =aa72 =ade2 =b151 =b124 =8000*5 =ffff*2 =a725 =a725* filter q_sthey86 hr 0
+filter q_sput88 low+band res d voices 1 3 cutoff 037*4 036 031 02c 027 023*2 high 247*2 low+band 023*4 +0*
+sound a_sput88 wave 21*7 20*5 21*4 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*13 +0* filter q_sput88 hr 0
+sound e_sput88 wave 13*7 12*5 03*4 13* adsr 22/92 pitch =43bc =4539*3 =51ab =505c =4f0c =4dbc =3ffb*8 =3ffb* hr 0
+filter h_sput89 low+band res d voices 1 3 cutoff 023*2 high 247*2 low+band 023*4 +0*
+sound x_sput89 wave 80*2 81*2 11*4 80* adsr 00/80*2 00/f0*2 00/60*4 00/00* pitch =8000*2 =ffff*2 =a0c0*4 =a0c0* filter h_sput89 hr 0
+filter q_sme90 low+band res d voices 1 3 cutoff 023 026 029 02c 02f*10 031 034 +0*
+sound a_sme90 wave 21*16 21* adsr 22/b2 pitch +0*16 +0* filter q_sme90 hr 0
+sound e_sme90 wave 03*3 13*13 13* adsr 22/92 pitch =3ffb =5b6a =76da =924a =adb9*10 =a7df =a204 =a204* hr 0
+sound x_sme91 wave 11*16 80* adsr 00/60*16 00/00* pitch =a0c0 =aa74 =b429 =bddd =c792*10 =c2dd =be29 =be29* filter q_sme90 hr 0
+filter q_sin92 low+band res d voices 1 3 cutoff 037 039*38 034 02f 02b 026*4 031 03d +0*
+sound a_sin92 wave 21*48 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_sin92 hr 0
+sound e_sin92 wave 13*41 03*7 13* adsr 22/92 pitch =9c2a =964f*38 =9001 =89b3 =8365 =7d17*4 =77a9 =723c =723c* hr 0
+sound x_sin93 wave 11*32 80* adsr 00/60*32 00/00* pitch =b974 =b4c0*31 =b4c0* filter q_sin92 hr 0
+filter q_sa94 low+band res d voices 1 3 cutoff 048 054*8 04c 045 03d 035*2 band 077 low+band 05e +0*
+sound a_sa94 wave 21*11 20*4 21 21* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*13 +0* filter q_sa94 hr 0
+sound e_sa94 wave 13*11 12*4 13 13* adsr 22/92 pitch =6cce =6761*8 =5d5a =5353 =494c =3f45*2 =445c =4972 =4972* hr 0
+filter h_sa95 low+band res d voices 1 3 cutoff 054 04c 045 03d 035*2 band 077 low+band 05e +0*
+sound x_sa95 wave 11*3 80*3 81 11 80* adsr 00/60*3 00/80*4 00/60 00/00* pitch =ba05 =b517 =b02a =8000*4 =a64f =a64f* filter h_sa95 hr 0
+filter q_sbox96 low+band res d voices 1 3 cutoff 072 086*3 070 05b 045 02f*2 high 3f0*5 low+band 02f*2 +0*
+sound a_sbox96 wave 21*8 20*6 21*2 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*13 +0* filter q_sbox96 hr 0
+sound e_sbox96 wave 13*8 12*6 13*2 13* adsr 22/92 pitch =4e89 =539f*3 =56ce =59fd =4d55 =40ac =30d5 =20fe*7 =20fe* hr 0
+sound x_sbox97 wave 11*7 80*2 81*5 11*2 80* adsr 00/60*7 00/80*2 00/c0*5 00/60*2 00/00* pitch =a64f*4 =a121 =9bf4 =97e4 =8000*2 =ffff*5 =960e*2 =960e* filter q_sbox96 hr 0
+filter q_sone98 low+band res d voices 1 3 cutoff 02f 03b 048 054 060*3 052 043 034 029 02d 030 high 1fc low+band 03d 047 +0*
+sound a_sone98 wave 21*12 20*2 21*2 21* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*13 +0* filter q_sone98 hr 0
+sound e_sone98 wave 13*9 03*3 12*2 13*2 13* adsr 22/92 pitch =20fe =2fe6 =3ecd =4db5 =5c9c*3 =64bb =6cd9 =74f8 =7b91 =7a0c =7887 =7701 =7a81 =7e00 =7e00* hr 0
+sound x_sone99 wave 11*11 80*2 81 11*2 80* adsr 00/60*11 00/80*2 00/d0 00/60*2 00/00* pitch =960e =9cbc =a36a =aa17 =b0c5*3 =b25a =b3f0 =b586 =b421 =8000*2 =ffff =aa28 =a91b =a91b* filter q_sone98 hr 0
+filter q_sday100 low+band res d voices 1 3 cutoff 050 059*56 051 049 041 039*2 040 047 +0*
+sound a_sday100 wave 21*64 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2 +0* filter q_sday100 hr 0
+sound e_sday100 wave 13*64 12* adsr 22/92 pitch =8180 =84ff*56 =8953 =8da7 =91fb =964f*2 =8a94 =7ed8 =7ed8* hr 0
+filter h_sday101 low+band res d voices 1 3 cutoff 059*33 051 049 041 039*2 040 047 +0*
+sound x_sday101 wave 11*40 80* adsr 00/60*40 00/00* pitch =a703*33 =aa72 =ade2 =b151 =b4c0*2 =b611 =b762 =b762* filter h_sday101 hr 0
+filter q_sand102 low+band res d voices 1 3 cutoff 054*4 048 03d 031 026*2 025 024 026 028 high 1fc low+band 02f 03a +0*
+sound a_sand102 wave 21*13 20 21*2 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*11 +0* filter q_sand102 hr 0
+sound e_sand102 wave 13*6 03*7 12 13*2 13* adsr 22/92 pitch =6761*4 =6cce =723c =77a9 =7d17*2 =7933 =754f =5e49 =4743 =3420 =20fe =39fe =39fe* hr 0
+sound x_sand103 wave 11*11 80*2 81 11*2 80* adsr 00/60*11 00/80*2 00/d0 00/60*2 00/00* pitch =ba05*4 =b94a =b890 =b7d6 =b71b*2 =b2e8 =aeb5 =8000*2 =ffff =960e =9a4c =9a4c* filter q_sand102 hr 0
+filter q_swent104 low+band res d voices 1 3 cutoff 044 04f 059*3 04c 043 038 02e 030 high 247*2 low+band 02f high 247 band 0ba*2 +0*
+sound a_swent104 wave 21*9 20*7 20* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*13 +0* filter q_swent104 hr 0
+sound e_swent104 wave 13*7 03 13 12*7 12* adsr 22/92 pitch =52fe =6bff =84ff*3 =8305 =7f86 =6b89 =578d =458b =350e*6 =350e* hr 0
+filter h_swent105 low+band res d voices 1 3 cutoff 02e 030 high 247*2 low+band 02f high 247 band 0ba*2 +0*
+sound x_swent105 wave 80*2 81*2 80 81*3 80* adsr 00/80*2 00/f0*4 00/90*2 00/00* pitch =8000*2 =ffff*6 =ffff* filter h_swent105 hr 0
+filter q_sto106 low+band res d voices 1 3 cutoff 02f*9 031 032 034 035*2 band 077 low+band 05e +0*
+sound a_sto106 wave 21*11 20*4 21 21* adsr 22/b2 pitch +0*16 +0* filter q_sto106 hr 0
+sound e_sto106 wave 13*11 12*4 13 13* adsr 22/92 pitch =350e*9 =379b =3a29 =3cb7 =3f45*2 =445c =4972 =4972* hr 0
+sound x_sto107 wave 11*11 80*3 81 11 80* adsr 00/60*11 00/80*4 00/60 00/00* pitch =95ae*9 =99d6 =9dfe =8000*4 =a64f =a64f* filter q_sto106 hr 0
+filter q_sbuy108 low+band res d voices 1 3 cutoff 072 086*40 073 05f 04c 039*2 040 047 +0*
+sound a_sbuy108 wave 21*48 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_sbuy108 hr 0
+sound e_sbuy108 wave 13*48 13* adsr 22/92 pitch =4e89 =539f*40 =644b =74f7 =85a3 =964f*2 =8a94 =7ed8 =7ed8* hr 0
+sound x_sbuy109 wave 11*32 80* adsr 00/60*32 00/00* pitch =a64f*32 =a64f* filter q_sbuy108 hr 0
+filter q_sa110 low+band res d voices 1 3 cutoff 04d 054*8 048 03d 031 025 029 02b 02e +0*
+sound a_sa110 wave 21*16 21* adsr 22/b2 pitch +3.0 +2.0 +1.0 +0*13 +0* filter q_sa110 hr 0
+sound e_sa110 wave 13*11 03*4 13 13* adsr 22/92 pitch =731d =6761*8 =6acf =6e3d =71ab =7519 =7593 =6590 =558d =558d* hr 0
+filter h_sa111 low+band res d voices 1 3 cutoff 054 048 03d 031 025 029 02b 02e +0*
+sound x_sa111 wave 11*8 80* adsr 00/60*8 00/00* pitch =ba05 =b6c1 =b37d =b03a =acf6 =ac85 =a6b3 =a0e1 =a0e1* filter h_sa111 hr 0
+filter q_snew112 low+band res d voices 1 3 cutoff 030 02f*9 02c 029 026 023*3 +0*
+sound a_snew112 wave 21*16 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*13 +0* filter q_snew112 hr 0
+sound e_snew112 wave 13*12 03*4 13* adsr 22/92 pitch =458b =350e*9 =37c9 =3a84 =3d3f =3ffb*3 =3ffb* hr 0
+sound x_snew113 wave 11*16 80* adsr 00/60*16 00/00* pitch =9b0f =95ae*9 =9872 =9b37 =9dfb =a0c0*3 =a0c0* filter q_snew112 hr 0
+filter q_smachine114 low+band res d voices 1 3 cutoff 023 02f 03b 048 054*3 04b 041 high 1fc*7 +0*
+sound a_smachine114 wave 21*9 20*7 20* adsr 22/b2 pitch +0*16 +0* filter q_smachine114 hr 0
+sound e_smachine114 wave 03*3 13*6 12*7 12* adsr 22/92 pitch =3ffb =49d4 =53ae =5d87 =6761*3 =78f7 =8a8d =9c23 =adb9*6 =adb9* hr 0
+sound x_smachine115 wave 11*7 80*2 81*7 80* adsr 00/60*7 00/80*2 00/c0*7 00/00* pitch =a0c0 =a711 =ad62 =b3b3 =ba05*3 =8000*2 =ffff*7 =ffff* filter q_smachine114 hr 0
+filter q_smachine116 low+band res d voices 1 3 cutoff 02f*55 02d 02a 028 026*6 +0*
+sound a_smachine116 wave 21*64 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2 +0* filter q_smachine116 hr 0
+sound e_smachine116 wave 13*57 03*7 12* adsr 22/92 pitch =adb9*55 =a191 =9568 =893f =7d17*6 =7d17* hr 0
+filter h_smachine117 low+band res d voices 1 3 cutoff 02f*31 02d 02a 028 026*6 +0*
+sound x_smachine117 wave 11*40 80* adsr 00/60*40 00/00* pitch =c792*31 =c374 =bf57 =bb39 =b71b*6 =b71b* filter h_smachine117 hr 0
+filter q_sturn118 low+band res d voices 1 3 cutoff 049*4 high 247 band 0ba*2 low+band 049*12 040 037 02e 026*4 025 024 023*4 +0*
+sound a_sturn118 wave 20*7 21*25 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*27 +0* filter q_sturn118 hr 0
+sound e_sturn118 wave 12*7 13*14 03*11 13* adsr 22/92 pitch =6576*19 =6b5e =7146 =772e =7d17*4 =6dd0 =5e89 =4f42 =3ffb*3 =3ffb* hr 0
+sound x_sturn119 wave 80*4 81*3 11*25 80* adsr 00/80*4 00/f0 00/90*2 00/60*25 00/00* pitch =8000*4 =ffff*3 =7505*12 =858a =9610 =a696 =b71b*4 =b184 =abed =a657 =a0c0*3 =a0c0* filter q_sturn118 hr 0
+filter q_sme120 low+band res d voices 1 3 cutoff 023 026 029 02c 02f*26 03c 049 +0*
+sound a_sme120 wave 21*32 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*29 +0* filter q_sme120 hr 0
+sound e_sme120 wave 03*3 13*29 13* adsr 22/92 pitch =3ffb =5b6a =76da =924a =adb9*26 =9175 =7531 =7531* hr 0
+sound x_sme121 wave 11*32 80* adsr 00/60*32 00/00* pitch =a0c0 =aa74 =b429 =bddd =c792*26 =bce9 =b241 =b241* filter q_sme120 hr 0
+filter q_son122 low+band res d voices 1 3 cutoff 056 063*47 054 045 035 026*13 +0*
+sound a_son122 wave 21*64 20* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2 +0* filter q_son122 hr 0
+sound e_son122 wave 13*50 03*14 12* adsr 22/92 pitch =58ed =3ca9*47 =4cc4 =5ce0 =6cfb =7d17*13 =7d17* hr 0
+sound x_son123 wave 11*64 80* adsr 00/60*64 00/00* pitch =a798 =9cf0*47 =a37b =aa06 =b090 =b71b*13 =b71b* filter q_son122 hr 0
+filter q_si124 low+band res d voices 1 3 cutoff 084*2 071 05e 04c 037 035 034 +0*
+sound a_si124 wave 21*7 20 20* adsr 22/b2 pitch +3.0 +2.9 +2.7 +2.6 +2.4 +2.3 +2.1 +2.0 +0* filter q_si124 hr 0
+sound e_si124 wave 13*7 12 12* adsr 22/92 pitch =50aa*2 =6214 =737d =84e6 =8bf3 =8197 =773b =773b* hr 0
+sound x_si125 wave 11*7 80 80* adsr 00/60*7 00/80 00/00* pitch =ac0f*2 =acc4 =ad79 =ae2d =adf6 =ad0b =8000 =8000* filter q_si124 hr 0
+filter q_sdid126 low+band res d voices 1 3 cutoff 032*4 high 1fc low+band 034 035 037 039*4 033 02d 028 023 high 1fc low+band 025 +0*
+sound a_sdid126 wave 20*5 21*11 20*2 20* adsr 22/b2 pitch +2.0 +1.9*2 +1.8*2 +1.7 +1.6 +2.0 +2.8 +3.3 +3.4 +3.2 +2.5 +1.7 +1.2 +1.1*2 +1.0 +0* filter q_sdid126 hr 0
+sound e_sdid126 wave 12*5 13*9 03*2 12*2 12* adsr 22/92 pitch =6cdf*5 =773b =8197 =8bf3 =964f*4 =8c1d =81eb =786a =6ee8 =6f98 =7048 =7048* hr 0
+sound x_sdid127 wave 80*4 81 11*9 80*2 81 80 80* adsr 00/80*4 00/d0 00/60*9 00/d0*4 00/00* pitch =8000*4 =ffff =ac1f =ad0b =adf6 =aee2*4 =acbd =aa98 =ffff*4 =ffff* filter q_sdid126 hr 0
+filter q_snot128 low+band res d voices 1 3 cutoff 025*2 028 040 058 06f 084*7 06f 05a 045 030*4 high 268*2 +0*
+sound a_snot128 wave 21*16 20*6 20* adsr 22/b2 pitch +1.0*2 +0.9*2 +0.8 +1.1 +1.6 +2.1 +2.4 +2.6 +2.5 +2.3 +1.9 +1.3 +0.7 +0.3*2 +0.2*2 +0.1*2 +0 +0* filter q_snot128 hr 0
+sound e_snot128 wave 03*4 13*12 12*6 12* adsr 22/92 pitch =7048*2 =6f6e =6787 =5f9f =57b8 =50aa*7 =57b8 =5ab8 =5db8 =60b8 =5cab*5 =5cab* hr 0
+sound x_snot129 wave 11*16 80*4 81*2 80* adsr 00/60*16 00/80*4 00/f0*2 00/00* pitch =acf6*2 =ac85 =ac4c =ac12 =abd9 =ac0f*7 =abd9 =a41e =9c64 =8000*4 =ffff*2 =ffff* filter q_snot128 hr 0
+filter q_sgo130 low+band res d voices 1 3 cutoff 030*4 band 0d5 low+band 030 037 03f 046 04d*5 045 03d 036 02e*3 037 041 +0*
+sound a_sgo130 wave 20*5 21*17 21* adsr 22/b2 pitch +0*2 -0.1*2 -0.2*2 -0.3*2 -0.1 +0.3 +0.6 +0.9 +1.1 +1.3 +1.4 +1.3 +1.2 +0.9 +0.6 +0.2 -0.2 -0.7 +0* filter q_sgo130 hr 0
+sound e_sgo130 wave 12*5 13*17 13* adsr 22/92 pitch =5cab*6 =5528 =4da6 =4623 =3ea1*5 =3c2b =39b5 =3740 =34ca*3 =427e =5032 =5032* hr 0
+sound x_sgo131 wave 80*4 81 11*17 80* adsr 00/80*4 00/b0 00/60*17 00/00* pitch =8000*4 =ffff =8d27 =9371 =99bb =a005 =a64f*5 =a227 =9dfe =99d6 =95ae*3 =99d6 =9dfe =9dfe* filter q_sgo130 hr 0
+filter q_saway132 low+band res d voices 1 3 cutoff 04a 04b 041 038 02f*2 039 044 04e 058*5 050 049 041 039*2 035 031 02e +0*
+sound a_saway132 wave 21*21 20 20* adsr 22/b2 pitch -1.0*2 -1.1*2 -1.2*2 -1.3*2 -1.1 -0.7 -0.3 +0 +0.2 +0.3*2 +0.2 +0 -0.3 -0.7 -1.2 -1.7 -2.0 +0* filter q_saway132 hr 0
+sound e_saway132 wave 13*21 12 12* adsr 22/92 pitch =5de5 =5917 =4694 =3411 =218f*2 =3bf3 =5656 =70ba =8b1e*5 =8dea =90b7 =9383 =964f*2 =9c8e =a2cd =a90c =a90c* hr 0
+sound x_saway133 wave 11*21 80 80* adsr 00/60*21 00/80 00/00* pitch =a227 =a23f =9e2f =9a1f =960e*2 =9a4c =9e89 =a2c6 =a703*5 =a8fb =aaf2 =acea =aee2*2 =b50e =bb3a =8000 =8000* filter q_saway132 hr 0
+filter q_syou134 low+band res d voices 1 3 cutoff 02a*2 02b 02c 02d 02e*4 035 03b 042 +0*
+sound a_syou134 wave 21*11 20 20* adsr 22/b2 pitch +3.0 +2.9 +2.8 +2.7 +2.5 +2.4 +2.3 +2.2 +2.1 +2.0 +1.9 +1.8 +0* filter q_syou134 hr 0
+sound e_syou134 wave 13*11 12 12* adsr 22/92 pitch =af4b*2 =90ab =720b =536a =34ca*4 =3ec0 =48b6 =52ac =52ac* hr 0
+sound x_syou135 wave 11*11 80 80* adsr 00/60*11 00/80 00/00* pitch =c792*2 =bb19 =aea0 =a227 =95ae*4 =8c5e =830e =8000 =8000* filter q_syou134 hr 0
+filter q_sturned136 low+band res d voices 1 3 cutoff 049*4 high 268*2 band 0ba*2 low+band 049*11 040 037 02e 026*3 024 023 021 01f high 1fc +0*
+sound a_sturned136 wave 20*8 21*21 20 20* adsr 22/b2 pitch +1.8 +1.7*2 +1.6*2 +1.5*3 +1.7 +2.1 +2.5 +2.8 +3.0 +3.2*2 +3.1 +2.9 +2.5 +2.1 +1.7 +1.2 +0.9 +0.8*3 +0.7*2 +0.6*2 +0.5 +0* filter q_sturned136 hr 0
+sound e_sturned136 wave 12*8 13*13 03*8 12 12* adsr 22/92 pitch =5ca2*19 =61a9 =66af =6bb5 =70bc*3 =6fee =6f21 =62f1 =56c1 =4b5e =4b5e* hr 0
+sound x_sturned137 wave 80*4 81*4 11*19 80*2 81 80* adsr 00/80*4 00/f0*2 00/90*2 00/60*19 00/90*2 00/d0 00/00* pitch =8000*4 =ffff*4 =706e*11 =838a =96a7 =a9c3 =bcdf*3 =b73b =b197 =ffff*3 =ffff* filter q_sturned136 hr 0
+filter q_sme138 low+band res d voices 1 3 cutoff 01f*5 022 026 029 02d*8 03a 048 +0*
+sound a_sme138 wave 21*18 21* adsr 22/b2 pitch +0.5 +0.4*2 +0.3 +0.2*2 +0.1 +0.3 +0.8 +1.2 +1.5 +1.7*2 +1.5 +1.2 +0.8 +0.2 -0.4 +0* filter q_sme138 hr 0
+sound e_sme138 wave 03*7 13*11 13* adsr 22/92 pitch =3ffb*5 =5c84 =790d =9596 =b21f*8 =9588 =78f2 =78f2* hr 0
+sound x_sme139 wave 11*18 80* adsr 00/60*18 00/00* pitch =a0c0*5 =aa74 =b429 =bddd =c792*8 =bce9 =b241 =b241* filter q_sme138 hr 0
+filter q_soff140 low+band res d voices 1 3 cutoff 056 063*12 band 100*8 low+band 063 +0*
+sound a_soff140 wave 21*13 20*9 20* adsr 22/b2 pitch -0.5 -0.1 +0.3 +0.6 +0.8 +0.9*2 +0.8 +0.5 +0.2 -0.2 -0.7 -1.2 -1.5 -1.6*2 -1.7 -1.8*2 -1.9*2 -2.0 +0* filter q_soff140 hr 0
+sound e_soff140 wave 13*13 12*9 12* adsr 22/92 pitch =5c5b =3fc5*21 =3fc5* hr 0
+sound x_soff141 wave 11*11 80*2 81*8 80 80* adsr 00/60*11 00/80*11 00/00* pitch =a798 =9cf0*10 =8000*2 =ffff*9 =ffff* filter q_soff140 hr 0
+filter q_s142 low+band res d voices 1 3 cutoff 025*81 029 040 058 +0*
+sound a_s142 wave 20*79 21*5 21* adsr 22/b2 pitch +0*84 +0* filter q_s142 hr 0
+sound e_s142 wave 12*79 03*4 13 13* adsr 22/92 pitch =7519*81 =7593 =6e88 =677d =677d* hr 0
+filter q_snow143 low+band res d voices 1 3 cutoff 06f 083*3 06e 059 044 03b 048 high 3f0*3 +0*
+sound a_snow143 wave 21*9 20*3 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_snow143 hr 0
+sound e_snow143 wave 13*9 12*3 12* adsr 22/92 pitch =6072 =58ed*3 =4ff6 =46fe =3e06 =3ef1 =48d5 =52b9 =5c9c*2 =5c9c* hr 0
+filter h_snow144 low+band res d voices 1 3 cutoff 044 03b 048 high 3f0*3 +0*
+sound x_snow144 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/c0*3 00/00* pitch =99d6 =8000*2 =ffff*3 =ffff* filter h_snow144 hr 0
+filter q_ssomeone145 low+band res d voices 1 3 cutoff 060*4 051 042 033 024 027 02a 02c 03b +0*
+sound a_ssomeone145 wave 21*12 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_ssomeone145 hr 0
+sound e_ssomeone145 wave 13*6 03*4 13*2 13* adsr 22/92 pitch =5c9c*4 =5553 =4e0a =46c1 =3f78 =37da =303b =289d =2fe6 =2fe6* hr 0
+filter q_ssomeone146 low+band res d voices 1 3 cutoff 048 054 060*3 052 047 03c 032 band 164 0d1 low+band 047 +0*
+sound a_ssomeone146 wave 21*8 20*3 21 21* adsr 22/b2 pitch +0*12 +0* filter q_ssomeone146 hr 0
+sound e_ssomeone146 wave 13*7 03 12*3 13 13* adsr 22/92 pitch =3ecd =4db5 =5c9c*3 =64bb =789e =8c81 =a064 =ac28 =a25e =9894 =9894* hr 0
+filter h_ssomeone147 low+band res d voices 1 3 cutoff 047 03c 032 band 164 0d1 low+band 047 +0*
+sound x_ssomeone147 wave 11 80*2 81*2 11 80* adsr 00/60 00/80*2 00/f0 00/60*2 00/00* pitch =afbd =8000*2 =ffff*2 =a6a9 =a6a9* filter h_ssomeone147 hr 0
+filter q_scame148 low+band res d voices 1 3 cutoff 050 059*21 051 049 041 039*2 034 02f 02a 024*4 030 03c +0*
+sound a_scame148 wave 21*36 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*33 +0* filter q_scame148 hr 0
+sound e_scame148 wave 13*29 03*7 13* adsr 22/92 pitch =8ec9 =84ff*21 =8953 =8da7 =91fb =964f*2 =809a =6ae4 =552e =3f78*4 =4972 =536d =536d* hr 0
+filter q_sand149 low+band res d voices 1 3 cutoff 048 054*3 048 03c 02f 03b 053 high 1fc band 0fc*2 +0*
+sound a_sand149 wave 21*9 20*3 20* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*9 +0* filter q_sand149 hr 0
+sound e_sand149 wave 13*6 03*3 12*3 12* adsr 22/92 pitch =5d67 =6761*3 =6cce =6e58 =6fe2 =6c45 =633a =5e14 =58ed*2 =58ed* hr 0
+filter h_sand150 low+band res d voices 1 3 cutoff 02f 03b 053 high 1fc band 0fc*2 +0*
+sound x_sand150 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/d0 00/80*2 00/00* pitch =af6f =8000*2 =ffff*3 =ffff* filter h_sand150 hr 0
+filter q_sfound151 low+band res d voices 1 3 cutoff 083*4 06e 057 03f 026 023 high 1fc low+band 023*2 +0*
+sound a_sfound151 wave 21*9 20 21*2 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_sfound151 hr 0
+sound e_sfound151 wave 13*7 03*2 12 03*2 13* adsr 22/92 pitch =58ed*4 =4ff6 =5900 =5e26 =57ea =5aa5 =4b5e =3ffb*2 =3ffb* hr 0
+filter h_sfound152 low+band res d voices 1 3 cutoff 03f 026 023 high 1fc low+band 023*2 +0*
+sound x_sfound152 wave 11 80*2 81 11*2 80* adsr 00/60 00/80*2 00/d0 00/60*2 00/00* pitch =a65a =8000*2 =ffff =a0c0*2 =a0c0* filter h_sfound152 hr 0
+filter q_sme153 low+band res d voices 1 3 cutoff 023 026 029 02c 02f*5 band 142*3 +0*
+sound a_sme153 wave 21*9 20*3 20* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*9 +0* filter q_sme153 hr 0
+sound e_sme153 wave 03*3 13*6 12*3 12* adsr 22/92 pitch =3ffb =5b6a =76da =924a =adb9*8 =adb9* hr 0
+filter h_sme154 low+band res d voices 1 3 cutoff 02f*3 band 142*3 +0*
+sound x_sme154 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/b0*3 00/00* pitch =c792 =8000*2 =ffff*3 =ffff* filter h_sme154 hr 0
+filter q_shere155 low+band res d voices 1 3 cutoff 02f*41 034 03a 03f 044*2 048 04c +0*
+sound a_shere155 wave 21*48 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_shere155 hr 0
+sound e_shere155 wave 13*48 12* adsr 22/92 pitch =adb9*41 =9850 =82e8 =6d7f =5816*2 =5be9 =5fbc =5fbc* hr 0
+filter q_sand156 low+band res d voices 1 3 cutoff 054*3 048 03c 034 02d high 1fc low+band 035 band 08d 0ba low+band 036 +0*
+sound a_sand156 wave 21*7 20*4 21 21* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_sand156 hr 0
+sound e_sand156 wave 13*5 03*2 12*4 13 13* adsr 22/92 pitch =6761*3 =6cce =6e58 =6451 =5a4a =4ad6 =3f45*2 =40c2 =423f =423f* hr 0
+filter h_sand157 low+band res d voices 1 3 cutoff 02d high 1fc low+band 035 band 08d 0ba low+band 036 +0*
+sound x_sand157 wave 80 81 80 81*2 11 80* adsr 00/80 00/d0*2 00/c0 00/90 00/60 00/00* pitch =8000 =ffff*2 =8000 =ffff =a725 =a725* filter h_sand157 hr 0
+filter q_sput158 low+band res d voices 1 3 cutoff 037*4 036 035 034 033 high 247 low+band 033 high 0f8 low+band 043 +0*
+sound a_sput158 wave 21*7 20*4 21 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_sput158 hr 0
+sound e_sput158 wave 13*7 12*4 13 13* adsr 22/92 pitch =43bc =4539*3 =51ab =58cb =5fea =6709 =61b6*2 =6321 =648c =648c* hr 0
+filter h_sput159 low+band res d voices 1 3 cutoff 034 033 high 247 low+band 033 high 0f8 low+band 043 +0*
+sound x_sput159 wave 80*2 81 80 81 11 80* adsr 00/80*2 00/f0*2 00/80 00/60 00/00* pitch =8000*2 =ffff*3 =b02a =b02a* filter h_sput159 hr 0
+filter q_sthe160 low+band res d voices 1 3 cutoff 04c 054*3 04c 045 03d band 08d*2 0ba*2 low+band 05c +0*
+sound a_sthe160 wave 21*6 20*5 21 21* adsr 22/b2 pitch +0*12 +0* filter q_sthe160 hr 0
+sound e_sthe160 wave 13*6 12*5 13 13* adsr 22/92 pitch =65f6 =6761*3 =5d5a =5353 =494c =3f45*3 =45af =4c19 =4c19* hr 0
+sound x_sthe161 wave 11*5 80*2 81*4 11 80* adsr 00/60*5 00/80*2 00/c0*2 00/90*2 00/60 00/00* pitch =b517 =ba05*3 =b517 =8000*4 =ffff*2 =a64f =a64f* filter q_sthe160 hr 0
+filter q_spower162 low+band res d voices 1 3 cutoff 070 083*27 06e 059 044 02f*3 036 03c +0*
+sound a_spower162 wave 21*36 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*33 +0* filter q_spower162 hr 0
+sound e_spower162 wave 13*36 13* adsr 22/92 pitch =5283 =58ed*27 =4ff6 =46fe =3e06 =350e*3 =4128 =4d42 =4d42* hr 0
+filter q_spower163 low+band res d voices 1 3 cutoff 042 049*9 045 041 +0*
+sound a_spower163 wave 21*12 21* adsr 22/b2 pitch +3.0 +2.0 +1.0 +0*9 +0* filter q_spower163 hr 0
+sound e_spower163 wave 13*12 13* adsr 22/92 pitch =595c =6576*9 =71ac =7de3 =7de3* hr 0
+filter q_sin164 low+band res d voices 1 3 cutoff 03d 039*3 034 02f 02b 029 02c 030 high 0f8 low+band 043 +0*
+sound a_sin164 wave 21*9 20*2 21 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*9 +0* filter q_sin164 hr 0
+sound e_sin164 wave 13*6 03*3 12*2 13 13* adsr 22/92 pitch =8a19 =964f*3 =9001 =89b3 =8365 =763f =6f66 =688e =6321 =648c =648c* hr 0
+filter h_sin165 low+band res d voices 1 3 cutoff 02b 029 02c 030 high 0f8 low+band 043 +0*
+sound x_sin165 wave 11*2 80*2 81 11 80* adsr 00/60*2 00/80*3 00/60 00/00* pitch =b684 =b2e8 =8000*2 =ffff =b02a =b02a* filter h_sin165 hr 0
+filter q_sthe166 low+band res d voices 1 3 cutoff 04c 054*7 04b 041 038 02f +0*
+sound a_sthe166 wave 21*12 21* adsr 22/b2 pitch +0*12 +0* filter q_sthe166 hr 0
+sound e_sthe166 wave 13*12 13* adsr 22/92 pitch =65f6 =6761*7 =55c8 =4430 =3297 =20fe =20fe* hr 0
+filter q_swall167 low+band res d voices 1 3 cutoff 02f 03c 049 056 063*34 057 04c 040 034*5 048 05d +0*
+sound a_swall167 wave 21*48 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_swall167 hr 0
+sound e_swall167 wave 13*48 12* adsr 22/92 pitch =20fe =27e9 =2ed3 =35be =3ca9*34 =4120 =4597 =4a0e =4e85*5 =4fcc =5112 =5112* hr 0
+filter q_si168 low+band res d voices 1 3 cutoff 086*4 073 05f 04c*2 05e high 3f0*3 +0*
+sound a_si168 wave 21*9 20*3 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_si168 hr 0
+sound e_si168 wave 13*9 12*3 12* adsr 22/92 pitch =539f*4 =644b =74f7 =85a3 =86f7 =779e =6846 =58ed*2 =58ed* hr 0
+filter h_si169 low+band res d voices 1 3 cutoff 04c*2 05e high 3f0*3 +0*
+sound x_si169 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/c0*3 00/00* pitch =b124 =8000*2 =ffff*3 =ffff* filter h_si169 hr 0
+filter q_ssound170 low+band res d voices 1 3 cutoff 083*3 06e 057 03f 02a 02b high 1fc low+band 033 high 0f8 low+band 043 +0*
+sound a_ssound170 wave 21*8 20*3 21 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*9 +0* filter q_ssound170 hr 0
+sound e_ssound170 wave 13*6 03*2 12*3 13 13* adsr 22/92 pitch =58ed*3 =4ff6 =5900 =5e26 =6058 =6b83 =64ab =61b6 =6321 =648c =648c* hr 0
+filter h_ssound171 low+band res d voices 1 3 cutoff 02a 02b high 1fc low+band 033 high 0f8 low+band 043 +0*
+sound x_ssound171 wave 80*2 81 80 81 11 80* adsr 00/80*2 00/d0*2 00/80 00/60 00/00* pitch =8000*2 =ffff*3 =b02a =b02a* filter h_ssound171 hr 0
+filter q_sthe172 low+band res d voices 1 3 cutoff 04c 054*3 055 057 high 3f0*6 +0*
+sound a_sthe172 wave 21*6 20*6 20* adsr 22/b2 pitch +0*12 +0* filter q_sthe172 hr 0
+sound e_sthe172 wave 13*6 12*6 12* adsr 22/92 pitch =65f6 =6761*3 =6ec9 =7630 =7d98 =84ff*5 =84ff* hr 0
+sound x_sthe173 wave 11*4 80*2 81*6 80* adsr 00/60*4 00/80*2 00/c0*6 00/00* pitch =b517 =ba05*3 =8000*2 =ffff*6 =ffff* filter q_sthe172 hr 0
+filter q_ssame174 low+band res d voices 1 3 cutoff 059*22 051 049 041 039*2 034 02f 02a 024*4 03b 052 +0*
+sound a_ssame174 wave 21*36 21* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*33 +0* filter q_ssame174 hr 0
+sound e_ssame174 wave 13*29 03*7 13* adsr 22/92 pitch =84ff*22 =8953 =8da7 =91fb =964f*2 =809a =6ae4 =552e =3f78*4 =4e04 =5c90 =5c90* hr 0
+filter q_sas175 low+band res d voices 1 3 cutoff 069 081*3 06b 056 high 381*5 low+band 037 +0*
+sound a_sas175 wave 21*6 20*5 21 21* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*9 +0* filter q_sas175 hr 0
+sound e_sas175 wave 13*6 12*5 13 13* adsr 22/92 pitch =6b1c =79a7*3 =856e =9135 =9cfb =a8c2*4 =9fd1 =9fd1* hr 0
+filter h_sas176 high res d voices 1 3 cutoff 381*5 low+band 037 +0*
+sound x_sas176 wave 81*5 11 80* adsr 00/80*5 00/60 00/00* pitch =ffff*5 =bf6e =bf6e* filter h_sas176 hr 0
+filter q_syesterday177 low+band res d voices 1 3 cutoff 042 04e 059*3 055 051 high 3f0*2 low+band 049 high 247*2 +0*
+sound a_syesterday177 wave 21*7 20*5 20* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_syesterday177 hr 0
+sound e_syesterday177 wave 13*7 12*5 12* adsr 22/92 pitch =96e0 =8df0 =84ff*3 =7d1d =753a =6d58 =6576*4 =6576* hr 0
+filter h_syesterday178 low+band res d voices 1 3 cutoff 051 high 3f0*2 low+band 049 high 247*2 +0*
+sound x_syesterday178 wave 80 81*2 80 81*2 80* adsr 00/80 00/c0*3 00/f0*2 00/00* pitch =8000 =ffff*5 =ffff* filter h_syesterday178 hr 0
+filter q_syesterday179 low+band res d voices 1 3 cutoff 049*4 044 03e 039 034*2 high 1fc low+band 03d 047 +0*
+sound a_syesterday179 wave 21*6 20*4 21*2 21* adsr 22/b2 pitch -1.5 -1.0 -0.5 +0*9 +0* filter q_syesterday179 hr 0
+sound e_syesterday179 wave 13*6 12*4 13*2 13* adsr 22/92 pitch =6576*4 =69d9 =6e3c =729e =7701*3 =7a81 =7e00 =7e00* hr 0
+filter h_syesterday180 low+band res d voices 1 3 cutoff 039 034*2 high 1fc low+band 03d 047 +0*
+sound x_syesterday180 wave 80*3 81 11*2 80* adsr 00/80*3 00/d0 00/60*2 00/00* pitch =8000*3 =ffff =aa28 =a91b =a91b* filter h_syesterday180 hr 0
+filter q_syesterday181 low+band res d voices 1 3 cutoff 050 059*40 051 049 041 039*2 04c 05f +0*
+sound a_syesterday181 wave 21*48 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_syesterday181 hr 0
+sound e_syesterday181 wave 13*48 12* adsr 22/92 pitch =8180 =84ff*40 =8953 =8da7 =91fb =964f*2 =85a3 =74f7 =74f7* hr 0
+filter q_si182 low+band res d voices 1 3 cutoff 086*4 073 05f 04c 04b 05d band 142*3 +0*
+sound a_si182 wave 21*9 20*3 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*7 +0* filter q_si182 hr 0
+sound e_si182 wave 13*9 12*3 12* adsr 22/92 pitch =539f*4 =644b =74f7 =85a3 =8f25 =87fb =80d1 =79a7*2 =79a7* hr 0
+filter h_si183 low+band res d voices 1 3 cutoff 04c 04b 05d band 142*3 +0*
+sound x_si183 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/b0*3 00/00* pitch =b124 =8000*2 =ffff*3 =ffff* filter h_si183 hr 0
+filter q_shave184 low+band res d voices 1 3 cutoff 081*4 068 052 03b band 0ed*2 low+band 029 041 059 +0*
+sound a_shave184 wave 21*7 20*2 21*3 21* adsr 22/b2 pitch -3.0 -2.0 -1.0 +0*9 +0* filter q_shave184 hr 0
+sound e_shave184 wave 13*6 03 12*2 03*2 13 13* adsr 22/92 pitch =79a7*4 =6a35 =6912 =67ee =66cb =7519 =7593 =6d35 =64d6 =64d6* hr 0
+filter h_shave185 low+band res d voices 1 3 cutoff 03b band 0ed*2 low+band 029 041 059 +0*
+sound x_shave185 wave 80 81*2 11*3 80* adsr 00/80 00/40*2 00/60*3 00/00* pitch =8000 =ffff*2 =ac85 =aadc =a932 =a932* filter h_shave185 hr 0
+filter q_snot186 low+band res d voices 1 3 cutoff 071 086*3 071 066 05b 050 high 247 low+band 059 high 247 197 +0*
+sound a_snot186 wave 21*7 20*5 20* adsr 22/b2 pitch -2.2 -1.5 -0.8 +0*9 +0* filter q_snot186 hr 0
+sound e_snot186 wave 13*7 12*5 12* adsr 22/92 pitch =5c78 =539f*3 =5c78 =68d0 =7528 =8180 =84ff*4 =84ff* hr 0
+sound x_snot187 wave 11*6 80*2 81 80 81*2 80* adsr 00/60*6 00/80*2 00/f0*3 00/a0 00/00* pitch =a788 =a64f*3 =a788 =a7b5 =8000*2 =ffff*4 =ffff* filter q_snot186 hr 0
+filter q_schanged188 low+band res d voices 1 3 cutoff 059*8 051 049 041 039*2 034 02f 02b 026*4 029 028 027 026 022 high 247 197*3 low+band 022*2 high 1fc low+band 023*4 +0*
+sound a_schanged188 wave 21*23 20*6 21*2 20 21*4 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*33 +0* filter q_schanged188 hr 0
+sound e_schanged188 wave 13*15 03*7 13 12*6 03*2 12 03*4 13* adsr 22/92 pitch =84ff*8 =8953 =8da7 =91fb =964f*2 =9001 =89b3 =8365 =7d17*4 =7b91 =77ad =73ca =6fe6 =6d87*5 =6224 =56c1 =4b5e =3ffb*4 =3ffb* hr 0
+filter h_schanged189 low+band res d voices 1 3 cutoff 022 high 247 197*3 low+band 022*2 high 1fc low+band 023*4 +0*
+sound x_schanged189 wave 80 81*4 80*2 81 11*4 80* adsr 00/80 00/f0 00/a0*5 00/d0 00/60*4 00/00* pitch =8000 =ffff*7 =a0c0*4 =a0c0* filter h_schanged189 hr 0
+filter q_smy190 low+band res d voices 1 3 cutoff 03b 054 06d 086*3 073 05f 04c 033 02e 028 +0*
+sound a_smy190 wave 21*12 21* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*9 +0* filter q_smy190 hr 0
+sound e_smy190 wave 03*2 13*9 03 13* adsr 22/92 pitch =44e4 =49cd =4eb6 =539f*3 =644b =74f7 =85a3 =7fb3 =6917 =527b =527b* hr 0
+filter q_svoice191 low+band res d voices 1 3 cutoff 032 043 053 063*3 059 04e 056 05d high 3f0*2 +0*
+sound a_svoice191 wave 21*10 20*2 20* adsr 22/b2 pitch -0.8 -0.5 -0.2 +0*9 +0* filter q_svoice191 hr 0
+sound e_svoice191 wave 03*2 13*8 12*2 12* adsr 22/92 pitch =3c11 =3c44 =3c76 =3ca9*3 =5312 =697c =78bc =87fb =80d1 =79a7 =79a7* hr 0
+filter h_svoice192 low+band res d voices 1 3 cutoff 059 04e 056 05d high 3f0*2 +0*
+sound x_svoice192 wave 11*2 80*2 81*2 80* adsr 00/60*2 00/80*2 00/c0*2 00/00* pitch =a2e4 =a8d8 =8000*2 =ffff*2 =ffff* filter h_svoice192 hr 0
+filter q_sat193 low+band res d voices 1 3 cutoff 081*4 06d 066 05f 057 063*2 high 247*2 +0*
+sound a_sat193 wave 21*7 20*5 20* adsr 22/b2 pitch +0.8 +0.5 +0.2 +0*9 +0* filter q_sat193 hr 0
+sound e_sat193 wave 13*7 12*5 12* adsr 22/92 pitch =79a7*4 =78fe =69be =5a7f =4b3f =3ca9*4 =3ca9* hr 0
+filter h_sat194 low+band res d voices 1 3 cutoff 05f 057 063*2 high 247*2 +0*
+sound x_sat194 wave 11 80*3 81*2 80* adsr 00/60 00/80*3 00/f0*2 00/00* pitch =a2d9 =8000*3 =ffff*2 =ffff* filter h_sat194 hr 0
+filter q_sall195 low+band res d voices 1 3 cutoff 063*50 057 04c 040 034*5 039 03e +0*
+sound a_sall195 wave 21*60 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 +0* filter q_sall195 hr 0
+sound e_sall195 wave 13*60 12* adsr 22/92 pitch =3ca9*50 =4120 =4597 =4a0e =4e85*5 =5441 =59fd =59fd* hr 0
+filter q_salong196 low+band res d voices 1 3 cutoff 033 03f 04b 057 063*60 057 04a 03e 032*5 +0*
+sound a_salong196 wave 21*72 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0* filter q_salong196 hr 0
+sound e_salong196 wave 13*66 03*6 12* adsr 22/92 pitch =5720 =5082 =49e4 =4346 =3ca9*60 =5aaa =78ab =96ac =b4ad*3 =9fef =8b32 =8b32* hr 0
+filter q_s197 low+band res d voices 1 3 cutoff 033*22 high 0f8 low+band 036 +0*
+sound a_s197 wave 20*23 21 21* adsr 22/b2 pitch +0*24 +0* filter q_s197 hr 0
+sound e_s197 wave 12*23 13 13* adsr 22/92 pitch =7674 =61b6*21 =6edd =7c03 =7c03* hr 0
+filter h_s198 low+band res d voices 1 3 cutoff 033*4 high 0f8 low+band 036 +0*
+sound x_s198 wave 80*4 81 11 80* adsr 00/80*5 00/60 00/00* pitch =8000*4 =ffff =ad87 =ad87* filter h_s198 hr 0
+filter q_sthis199 low+band res d voices 1 3 cutoff 038 039*8 04c 05f high 3f0*6 low+band 086*4 high 247 band 0ba*2 +0*
+sound a_sthis199 wave 21*11 20*13 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*19 +0* filter q_sthis199 hr 0
+sound e_sthis199 wave 13*11 12*13 12* adsr 22/92 pitch =8929 =964f*8 =85a3 =74f7 =644b =539f*12 =539f* hr 0
+filter h_sthis200 low+band res d voices 1 3 cutoff 039*3 04c 05f high 3f0*6 low+band 086*4 high 247 band 0ba*2 +0*
+sound x_sthis200 wave 11*3 80*2 81*6 80*4 81*3 80* adsr 00/60*3 00/80*2 00/c0*10 00/f0 00/90*2 00/00* pitch =b4c0*3 =8000*2 =ffff*13 =ffff* filter h_sthis200 hr 0
+filter q_stime201 low+band res d voices 1 3 cutoff 086*34 073 05f 04c 039*2 034 02f 02a 024*4 025*2 +0*
+sound a_stime201 wave 21*48 20* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 +0* filter q_stime201 hr 0
+sound e_stime201 wave 13*41 03*7 12* adsr 22/92 pitch =539f*34 =644b =74f7 =85a3 =964f*2 =809a =6ae4 =552e =3f78*4 =4ce0 =5a49 =5a49* hr 0
+filter q_s202 low+band res d voices 1 3 cutoff 025*21 029 036 043 +0*
+sound a_s202 wave 20*19 21*5 21* adsr 22/b2 pitch +0*24 +0* filter q_s202 hr 0
+sound e_s202 wave 12*19 03*4 13 13* adsr 22/92 pitch =67b1 =7519*20 =7593 =798d =7d86 =7d86* hr 0
+filter q_snever203 low+band res d voices 1 3 cutoff 050 059*17 04b 047 043 band 0ed*3 +0*
+sound a_snever203 wave 21*21 20*3 20* adsr 22/b2 pitch -0.5 -0.4 -0.3 -0.2 -0.1 +0*19 +0* filter q_snever203 hr 0
+sound e_snever203 wave 13*20 03 12*3 12* adsr 22/92 pitch =8180 =84ff*17 =72b7 =6ad5 =62f2 =5b10 =6576*2 =6576* hr 0
+filter h_snever204 low+band res d voices 1 3 cutoff 04b 047 043 band 0ed*3 +0*
+sound x_snever204 wave 11 80*2 81*3 80* adsr 00/60 00/80*2 00/40*3 00/00* pitch =a60e =8000*2 =ffff*3 =ffff* filter h_snever204 hr 0
+filter q_snever205 low+band res d voices 1 3 cutoff 049*21 high 247 band 0ba*2 +0*
+sound a_snever205 wave 21*17 20*7 20* adsr 22/b2 pitch +1.5 +1.0 +0.5 +0*21 +0* filter q_snever205 hr 0
+sound e_snever205 wave 13*17 12*7 12* adsr 22/92 pitch =6576*24 =6576* hr 0
+filter q_sturn206 low+band res d voices 1 3 cutoff 049*11 040 037 02e 026*4 025 024 023*4 +0*
+sound a_sturn206 wave 21*24 21* adsr 22/b2 pitch -3.8 -2.5 -1.2 +0*21 +0* filter q_sturn206 hr 0
+sound e_sturn206 wave 13*13 03*11 13* adsr 22/92 pitch =6576*11 =6b5e =7146 =772e =7d17*4 =6dd0 =5e89 =4f42 =3ffb*3 =3ffb* hr 0
+filter q_sme207 low+band res d voices 1 3 cutoff 023 026 029 02c 02f*18 03c 049 +0*
+sound a_sme207 wave 21*24 21* adsr 22/b2 pitch +2.2 +1.5 +0.8 +0*21 +0* filter q_sme207 hr 0
+sound e_sme207 wave 03*3 13*21 13* adsr 22/92 pitch =3ffb =5b6a =76da =924a =adb9*18 =9175 =7531 =7531* hr 0
+filter q_soff208 low+band res d voices 1 3 cutoff 056 063*65 band 0fc*6 +0*
+sound a_soff208 wave 21*66 20*6 20* adsr 22/b2 pitch +3.0 +2.0 +1.0 +0*19 -0.1*3 +0 +0.1 +0.2 +0.1*2 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0.2*2 +0.1 -0.1 -0.2*2 -0.1 +0 +0.1 +0* filter q_soff208 hr 0
+sound e_soff208 wave 13*66 12*6 12* adsr 22/92 pitch =58ed =3ca9*71 =3ca9* hr 0
+filter h_soff209 low+band res d voices 1 3 cutoff 063*30 band 0fc*6 +0*
+sound x_soff209 wave 11*28 80*2 81*6 80* adsr 00/60*28 00/80*8 00/00* pitch =9cf0*28 =8000*2 =ffff*6 =ffff* filter h_soff209 hr 0
+
+SAY1:
+# words: hello. i am sid.
+tempo 2
+v15 | @a_shello0 A2:14 .:2 | @e_shello0 A2:14 .:2 | @x_shello1 A2:14 .:2
+v15 | .:10 @a_si2 A2:4 @a_sam4 A2:2 | .:10 @e_si2 A2:4 @e_sam4 A2:2 | .:10 @x_si3 A2:4 @x_sam5 A2:2
+v15 | >:5 @a_ssid6 A2:10 .:1 | >:5 @e_ssid6 A2:10 .:1 | >:5 @x_ssid7 A2:10 .:1
+v15 | .:11 .:5 | .:11 .:5 | .:11 .:5
+
+RIFF1:
+tempo 6
+v15 | @lead G4:2 C5:2 E5:6 D5:2 E5:2 G5:2 | .:2 @stab [C]:1 .:3 [C]:2 .:2 [C]:1 .:3 [C]:1 .:1 | @kick C2:4 @snare C2:2 @bass C3:2 @kick C2:2 @bass C2:2 @snare C2:2 @bass G2:2
+v15 | A4:2 C5:2 F5:6 E5:2 F5:2 A5:2 | .:2 @stab [F]:1 .:3 [F]:2 .:2 [F]:1 .:3 [F]:1 .:1 | @kick F1:4 @snare F1:2 @bass F2:2 @kick F1:2 @bass F1:2 @snare F1:2 @bass C2:2
+v15 | G5:3 E5:1 F5:2 D5:4 E5:2 D5:2 B4:2 | .:2 @stab [G]:1 .:3 [G]:2 .:2 [G]:1 .:3 [G]:1 .:1 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:2
+v15 | C5:4 E5:2 C5:8 .:2 | .:2 @stab [C]:1 .:3 [C]:2 .:2 [C]:1 .:3 [C]:1 .:1 | @kick C2:4 @snare C2:2 @bass C3:2 @kick C2:2 @bass C2:2 @snare C2:2 @snare C2:1 @snare C2:1
+
+SING1:
+# words: The world was young in eighty two. I sang in every living room. The days were long, the sky was blue. And every night I sang for you. Turn me on, turn me on. I will sing you every song. Turn me on, turn me on. I was waiting all along.
+tempo 6
+v15 | @a_s8 E3:14 @a_sthe10 E3:2 | @e_s8 E3:14 @e_sthe10 E3:2 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:1 @x_s9 E3:1 @bass D2:2
+v15 | @a_sworld11 A3:2 @a_swas13 A3:2 @a_syoung15 C4:6 @a_sin16 A3:2 @a_seighty17 C4:2 @a_seighty19 D4:2 | @e_sworld11 A3:2 @e_swas13 A3:2 @e_syoung15 C4:6 @e_sin16 A3:2 @e_seighty17 C4:2 @e_seighty19 D4:2 | @kick A1:1 @x_sworld12 A3:1 @x_swas14 A3:2 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:2 @snare A1:1 @x_seighty18 C4:1 @bass E2:1 @x_seighty20 D4:1
+v15 | @a_stwo21 C4:8 .:6 @a_si22 G3:2 | @e_stwo21 C4:8 .:6 @e_si22 G3:2 | @kick F1:4 @snare F1:2 @bass F2:2 @kick F1:2 @bass F1:2 @snare F1:2 @bass C2:1 @x_si23 G3:1
+v15 | @a_ssang24 C4:2 @a_sin25 C4:2 @a_severy26 E4:6 @a_severy28 C4:2 @a_sliving29 E4:2 @a_sliving31 E4:2 | @e_ssang24 C4:2 @e_sin25 C4:2 @e_severy26 E4:6 @e_severy28 C4:2 @e_sliving29 E4:2 @e_sliving31 E4:2 | @kick C2:4 @snare C2:2 @bass C3:2 @kick C2:1 @x_severy27 E4:1 @bass C2:2 @snare C2:1 @x_sliving30 E4:1 @bass G2:2
+v15 | @a_sroom32 D4:8 @a_s33 E3:6 @a_sthe34 E3:2 | @e_sroom32 D4:8 @e_s33 E3:6 @e_sthe34 E3:2 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:1 @x_s9 E3:1 @snare G1:1 @x_sthe35 E3:1
+v15 | @a_sdays36 A3:2 @a_swere38 A3:2 @a_slong40 C4:6 @a_sthe42 A3:2 @a_ssky44 C4:2 @a_swas45 D4:2 | @e_sdays36 A3:2 @e_swere38 A3:2 @e_slong40 C4:6 @e_sthe42 A3:2 @e_ssky44 C4:2 @e_swas45 D4:2 | @kick A1:1 @x_sdays37 A3:1 @x_swere39 A3:2 @snare A1:2 @bass A2:2 @kick A1:1 @x_slong41 C4:1 @bass A1:1 @x_sthe43 A3:1 @snare A1:2 @bass E2:1 @x_swas46 D4:1
+v15 | @a_sblue47 C4:8 .:6 @a_sand48 G3:2 | @e_sblue47 C4:8 .:6 @e_sand48 G3:2 | @kick F1:4 @snare F1:2 @bass F2:2 @kick F1:2 @bass F1:2 @snare F1:2 @bass C2:1 @x_sand49 G3:1
+v15 | @a_severy50 B3:2 @a_severy52 D4:2 @a_snight54 G4:6 @a_si56 E4:2 @a_ssang57 F4:2 @a_sfor59 E4:2 | @e_severy50 B3:2 @e_severy52 D4:2 @e_snight54 G4:6 @e_si56 E4:2 @e_ssang57 F4:2 @e_sfor59 E4:2 | @kick G1:1 @x_severy51 B3:1 @x_severy53 D4:2 @snare G1:2 @bass G2:2 @kick G1:1 @x_snight55 G4:1 @bass G1:1 @x_si23 E4:1 @snare G1:1 @x_ssang58 F4:1 @bass D2:2
+v15 | @a_syou60 D4:10 .:6 | @e_syou60 D4:10 .:6 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @snare G1:1 @x_s61 A2:1
+v15 | @a_sturn62 G3:2 @a_sme63 C4:2 @a_son64 E4:10 .:2 | @e_sturn62 G3:2 @e_sme63 C4:2 @e_son64 E4:10 .:2 | @kick C2:4 @snare C2:2 @bass C3:2 @kick C2:2 @bass C2:2 @snare C2:2 @bass G2:1 @x_s61 A2:1
+v15 | @a_sturn62 A3:2 @a_sme65 C4:2 @a_son66 F4:8 @a_si67 E4:2 @a_swill68 F4:2 | @e_sturn62 A3:2 @e_sme65 C4:2 @e_son66 F4:8 @e_si67 E4:2 @e_swill68 F4:2 | @kick F1:4 @snare F1:2 @bass F2:2 @kick F1:2 @bass F1:2 @snare F1:2 @bass C2:1 @x_swill69 F4:1
+v15 | @a_ssing70 G4:4 @a_syou71 E4:4 @a_severy72 F4:4 @a_severy73 D4:4 | @e_ssing70 G4:4 @e_syou71 E4:4 @e_severy72 F4:4 @e_severy73 D4:4 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:1 @x_severy27 F4:1 @snare G1:2 @bass D2:1 @x_severy74 D4:1
+v15 | @a_ssong75 E4:12 .:4 | @e_ssong75 E4:12 .:4 | @kick C2:4 @snare C2:2 @bass C3:2 @kick C2:2 @bass C2:2 @snare C2:2 @snare C2:1 @x_s61 A2:1
+v15 | @a_sturn62 A3:2 @a_sme65 C4:2 @a_son64 E4:10 .:2 | @e_sturn62 A3:2 @e_sme65 C4:2 @e_son64 E4:10 .:2 | @kick A1:4 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:2 @snare A1:2 @bass E2:1 @x_s61 A2:1
+v15 | @a_sturn62 A3:2 @a_sme65 C4:2 @a_son66 F4:8 @a_si67 E4:2 @a_swas76 F4:2 | @e_sturn62 A3:2 @e_sme65 C4:2 @e_son66 F4:8 @e_si67 E4:2 @e_swas76 F4:2 | @kick F1:4 @snare F1:2 @bass F2:2 @kick F1:2 @bass F1:2 @snare F1:2 @bass C2:1 @x_swas77 F4:1
+v15 | @a_swaiting78 G4:4 @a_swaiting80 F4:4 @a_sall81 E4:4 @a_salong82 D4:4 | @e_swaiting78 G4:4 @e_swaiting80 F4:4 @e_sall81 E4:4 @e_salong82 D4:4 | @kick G1:3 @x_swaiting79 G4:1 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:2
+v15 | @a_salong83 C4:12 .:4 | @e_salong83 C4:12 .:4 | @kick C2:4 @snare C2:2 @bass C3:2 @kick C2:2 @bass C2:2 @snare C2:2 @snare C2:1 @snare C2:1
+
+DOWN1:
+tempo 9
+v12 | @fall E4:3 /E2:13 | @fall2 G3:3 /C2:13 | @click A4:1 @kick C2:3 @snare C2:3 @kick G1:4 @snare C2:5
+
+SING2:
+# words: They put me in a box one day and went to buy a new machine.
+tempo 8
+v15 | @a_s84 E3:14 @a_sthey86 E3:2 | @e_s84 E3:14 @e_sthey86 E3:2 | @pluck A1:3 @x_s85 E3:11 @x_sthey87 E3:2
+v15 | @a_sput88 A3:2 @a_sme90 A3:2 @a_sin92 C4:6 @a_sa94 A3:2 @a_sbox96 C4:2 @a_sone98 D4:2 | @e_sput88 A3:2 @e_sme90 A3:2 @e_sin92 C4:6 @e_sa94 A3:2 @e_sbox96 C4:2 @e_sone98 D4:2 | @pluck A1:1 @x_sput89 A3:1 @x_sme91 A3:2 @x_sin93 C4:4 @pluck A2:3 @x_sa95 A3:1 @x_sbox97 C4:2 @x_sone99 D4:2
+v15 | @a_sday100 C4:8 .:6 @a_sand102 G3:2 | @e_sday100 C4:8 .:6 @e_sand102 G3:2 | @pluck F1:3 @x_sday101 C4:5 @pluck F2:3 .:3 @x_sand103 G3:2
+v15 | @a_swent104 C4:2 @a_sto106 C4:2 @a_sbuy108 E4:6 @a_sa110 C4:2 @a_snew112 E4:2 @a_smachine114 E4:2 | @e_swent104 C4:2 @e_sto106 C4:2 @e_sbuy108 E4:6 @e_sa110 C4:2 @e_snew112 E4:2 @e_smachine114 E4:2 | @pluck C2:1 @x_swent105 C4:1 @x_sto107 C4:2 @x_sbuy109 E4:4 @pluck C3:3 @x_sa111 C4:1 @x_snew113 E4:2 @x_smachine115 E4:2
+v15 | @a_smachine116 D4:8 .:6 .:2 | @e_smachine116 D4:8 .:6 .:2 | @pluck G1:3 @x_smachine117 D4:5 @pluck G2:3 .:3 .:2
+
+SING3:
+# words: Turn me on.
+tempo 8
+v15 | @a_sturn118 G3:4 @a_sme120 C4:4 @a_son122 E4:8 | @e_sturn118 G3:4 @e_sme120 C4:4 @e_son122 E4:8 | @x_sturn119 G3:4 @x_sme121 C4:4 @x_son123 E4:8
+v15 | .:16 | .:16 | .:16
+
+LIGHT1:
+tempo 7
+v9 | @s_al G3:4 ~C4:4 @s_lu E4:8 | @f_al A3:8 @f_lu A3:8 | @b_al C3:8 @b_lu C3:8
+v12 | @s_al A3:4 ~C4:4 @s_ya F4:8 | @f_al A3:8 @f_ya A3:8 | @b_al F2:8 @b_ya F2:8
+v15 | @s_ah G4:8 ~A4:4 ~B4:4 | @f_ah A3:16 | @b_ah G2:16
+
+SAY2:
+# words: i did not go away. you turned me off.
+tempo 2
+v15 | @a_si124 A2:4 @a_sdid126 A2:9 @a_snot128 A2:3 | @e_si124 A2:4 @e_sdid126 A2:9 @e_snot128 A2:3 | @x_si125 A2:4 @x_sdid127 A2:9 @x_snot129 A2:3
+v15 | >:8 @a_sgo130 A2:8 | >:8 @e_sgo130 A2:8 | >:8 @x_sgo131 A2:8
+v15 | >:3 @a_saway132 A2:11 .:2 | >:3 @e_saway132 A2:11 .:2 | >:3 @x_saway133 A2:11 .:2
+v15 | .:10 @a_syou134 A2:6 | .:10 @e_syou134 A2:6 | .:10 @x_syou135 A2:6
+v15 | @a_sturned136 A2:15 @a_sme138 A2:1 | @e_sturned136 A2:15 @e_sme138 A2:1 | @x_sturned137 A2:15 @x_sme139 A2:1
+v15 | >:8 @a_soff140 A2:8 | >:8 @e_soff140 A2:8 | >:8 @x_soff141 A2:8
+v15 | >:3 .:12 .:1 | >:3 .:12 .:1 | >:3 .:12 .:1
+
+SING4:
+# words: Now someone came and found me here and put the power in the wall. I sound the same as yesterday. I have not changed my voice at all. Turn me on, turn me on. I will sing you every song. Turn me on, turn me on. I was waiting all along. This time, never turn me off.
+tempo 6
+v15 | @a_s142 F#3:14 @a_snow143 F#3:2 | @e_s142 F#3:14 @e_snow143 F#3:2 | @kick A1:4 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:2 @snare A1:2 @bass E2:1 @x_snow144 F#3:1
+v15 | @a_ssomeone145 B3:2 @a_ssomeone146 B3:2 @a_scame148 D4:6 @a_sand149 B3:2 @a_sfound151 D4:2 @a_sme153 E4:2 | @e_ssomeone145 B3:2 @e_ssomeone146 B3:2 @e_scame148 D4:6 @e_sand149 B3:2 @e_sfound151 D4:2 @e_sme153 E4:2 | @kick B1:3 @x_ssomeone147 B3:1 @snare B1:2 @bass B2:2 @kick B1:2 @bass B1:1 @x_sand150 B3:1 @snare B1:1 @x_sfound152 D4:1 @bass F#2:1 @x_sme154 E4:1
+v15 | @a_shere155 D4:8 .:6 @a_sand156 A3:2 | @e_shere155 D4:8 .:6 @e_sand156 A3:2 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:1 @x_sand157 A3:1
+v15 | @a_sput158 D4:2 @a_sthe160 D4:2 @a_spower162 F#4:6 @a_spower163 D4:2 @a_sin164 F#4:2 @a_sthe166 F#4:2 | @e_sput158 D4:2 @e_sthe160 D4:2 @e_spower162 F#4:6 @e_spower163 D4:2 @e_sin164 F#4:2 @e_sthe166 F#4:2 | @kick D2:1 @x_sput159 D4:1 @x_sthe161 D4:2 @snare D2:2 @bass D3:2 @kick D2:2 @bass D2:2 @snare D2:1 @x_sin165 F#4:1 @bass A2:2
+v15 | @a_swall167 E4:8 .:6 @a_si168 F#3:2 | @e_swall167 E4:8 .:6 @e_si168 F#3:2 | @kick A1:4 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:2 @snare A1:2 @snare A1:1 @x_si169 F#3:1
+v15 | @a_ssound170 B3:2 @a_sthe172 B3:2 @a_ssame174 D4:6 @a_sas175 B3:2 @a_syesterday177 D4:2 @a_syesterday179 E4:2 | @e_ssound170 B3:2 @e_sthe172 B3:2 @e_ssame174 D4:6 @e_sas175 B3:2 @e_syesterday177 D4:2 @e_syesterday179 E4:2 | @kick B1:1 @x_ssound171 B3:1 @x_sthe173 B3:2 @snare B1:2 @bass B2:2 @kick B1:2 @bass B1:1 @x_sas176 B3:1 @snare B1:1 @x_syesterday178 D4:1 @bass F#2:1 @x_syesterday180 E4:1
+v15 | @a_syesterday181 D4:8 .:6 @a_si182 A3:2 | @e_syesterday181 D4:8 .:6 @e_si182 A3:2 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:1 @x_si183 A3:1
+v15 | @a_shave184 C#4:2 @a_snot186 E4:2 @a_schanged188 A4:6 @a_smy190 F#4:2 @a_svoice191 G4:2 @a_sat193 F#4:2 | @e_shave184 C#4:2 @e_snot186 E4:2 @e_schanged188 A4:6 @e_smy190 F#4:2 @e_svoice191 G4:2 @e_sat193 F#4:2 | @kick A1:1 @x_shave185 C#4:1 @x_snot187 E4:2 @snare A1:2 @bass A2:2 @x_schanged189 A4:2 @bass A1:2 @snare A1:1 @x_svoice192 G4:1 @bass E2:1 @x_sat194 F#4:1
+v15 | @a_sall195 E4:10 .:6 | @e_sall195 E4:10 .:6 | @kick A1:4 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:2 @snare A1:2 @snare A1:1 @x_s61 A2:1
+v15 | @a_sturn62 A3:2 @a_sme63 D4:2 @a_son64 F#4:10 .:2 | @e_sturn62 A3:2 @e_sme63 D4:2 @e_son64 F#4:10 .:2 | @kick D2:4 @snare D2:2 @bass D3:2 @kick D2:2 @bass D2:2 @snare D2:2 @bass A2:1 @x_s61 A2:1
+v15 | @a_sturn62 B3:2 @a_sme65 D4:2 @a_son66 G4:8 @a_si67 F#4:2 @a_swill68 G4:2 | @e_sturn62 B3:2 @e_sme65 D4:2 @e_son66 G4:8 @e_si67 F#4:2 @e_swill68 G4:2 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:1 @x_swill69 G4:1
+v15 | @a_ssing70 A4:4 @a_syou71 F#4:4 @a_severy72 G4:4 @a_severy73 E4:4 | @e_ssing70 A4:4 @e_syou71 F#4:4 @e_severy72 G4:4 @e_severy73 E4:4 | @kick A1:4 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:1 @x_severy27 G4:1 @snare A1:2 @bass E2:1 @x_severy74 E4:1
+v15 | @a_ssong75 F#4:12 .:4 | @e_ssong75 F#4:12 .:4 | @kick D2:4 @snare D2:2 @bass D3:2 @kick D2:2 @bass D2:2 @snare D2:2 @snare D2:1 @x_s61 A2:1
+v15 | @a_sturn62 B3:2 @a_sme65 D4:2 @a_son64 F#4:10 .:2 | @e_sturn62 B3:2 @e_sme65 D4:2 @e_son64 F#4:10 .:2 | @kick B1:4 @snare B1:2 @bass B2:2 @kick B1:2 @bass B1:2 @snare B1:2 @bass F#2:1 @x_s61 A2:1
+v15 | @a_sturn62 B3:2 @a_sme65 D4:2 @a_son66 G4:8 @a_si67 F#4:2 @a_swas76 G4:2 | @e_sturn62 B3:2 @e_sme65 D4:2 @e_son66 G4:8 @e_si67 F#4:2 @e_swas76 G4:2 | @kick G1:4 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:1 @x_swas77 G4:1
+v15 | @a_swaiting78 A4:4 @a_swaiting80 G4:4 @a_sall81 F#4:4 @a_salong82 E4:4 | @e_swaiting78 A4:4 @e_swaiting80 G4:4 @e_sall81 F#4:4 @e_salong82 E4:4 | @kick A1:3 @x_swaiting79 A4:1 @snare A1:2 @bass A2:2 @kick A1:2 @bass A1:2 @snare A1:2 @bass E2:2
+v15 | @a_salong196 D4:12 @a_s197 A3:4 | @e_salong196 D4:12 @e_s197 A3:4 | @kick D2:4 @snare D2:2 @bass D3:2 @kick D2:2 @bass D2:2 @snare D2:2 @snare D2:1 @x_s198 A3:1
+v15 | @a_sthis199 A3:4 @a_stime201 D4:8 @a_s202 F#4:4 | @e_sthis199 A3:4 @e_stime201 D4:8 @e_s202 F#4:4 | @kick G1:1 @x_sthis200 A3:3 @snare G1:2 @bass G2:2 @kick G1:2 @bass G1:2 @snare G1:2 @bass D2:2
+v15 | @a_snever203 F#4:4 @a_snever205 E4:4 @a_sturn206 A4:4 @a_sme207 F#4:4 | @e_snever203 F#4:4 @e_snever205 E4:4 @e_sturn206 A4:4 @e_sme207 F#4:4 | @kick A1:3 @x_snever204 F#4:1 @snare A1:2 @bass A2:1 @x_s61 E4:1 @kick A1:2 @bass A1:2 @snare A1:2 @bass E2:2
+v15 | @a_soff208 D4:12 .:4 | @e_soff208 D4:12 .:4 | @kick D2:6 @x_soff209 D4:6 .:4
+
+OFF1:
+tempo 6
+v15 | .:16 | .:16 | .:4 @click A4:1 .:11

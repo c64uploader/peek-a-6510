@@ -1,6 +1,6 @@
 # SID: Sound Design, Composing, Checking
 
-You cannot hear the result. Build from the recipes below, verify with numbers (section 5), then ask the user how it sounds. Working player: [player.inc](../examples/peek-a-border/player.inc), song data in [tune.inc](../examples/peek-a-border/tune.inc). Analog-style synth at 200 Hz (4 ticks per PAL frame): [synth.inc](../examples/peek-a-sid/synth.inc), sounds and scenes in [song_clockwork.inc](../examples/peek-a-sid/song_clockwork.inc). Sources: [sources.md](./sources.md).
+You cannot hear the result. Build from the recipes below, verify with numbers (section 5), then ask the user how it sounds. Working player: [player.inc](../examples/demos/peek-a-border/player.inc), song data in [tune.inc](../examples/demos/peek-a-border/tune.inc). Analog-style synth at 200 Hz (4 ticks per PAL frame): [synth.inc](../examples/demos/peek-a-sid/synth.inc), sounds and scenes in [song_clockwork.inc](../examples/demos/peek-a-sid/song_clockwork.inc). Sources: [sources.md](./sources.md).
 
 ## 1. Facts
 

@@ -1,0 +1,115 @@
+title Second Helping
+bar 16
+end fade
+
+filter thump low+band res 8 cutoff 300 240 low 0c0 090 -8*4 +0*
+filter pluckb low res a cutoff 240 -38*8 +0*
+filter round low res 6 cutoff 140 -10*8 +0*
+
+# voice 1: drums and bass in turn
+sound kb  wave 81 41* adsr 06/b6 width 800 pitch =2a00 =0a80 =0620 +0* filter thump hr 2
+sound bs  wave 21 41* adsr 04/94 width 500..780 +18 from 600 filter pluckb hr 2
+sound sub wave 41* adsr 06/b8 width 700 filter round
+sound sn  wave 81 41*2 81*2 80* adsr 04/88 width 800 pitch =3a00 +0 -4 =5200 (=3600 =2c80)* hr 2
+sound tom wave 81 11* adsr 05/a6 pitch =2600 +7 +4 -1*30 hr 2
+
+# voice 2: chords and hats
+sound st  wave 81 41*12 40* adsr 00/99 width 0c0..380 +18 from 0c0 pitch =4c00 +0* arp 2 hr 2
+sound ss  wave 41*4 40* adsr 00/78 width 0c0..380 +18 from 200 arp 2 hr 2
+sound pl  wave 21*2 41* adsr 22/68 width 180..680 +10 from 200 arp 2 hr 2
+sound pad wave 41*150 40* adsr 95/6b width 200..700 +8 from 300 arp 2
+sound hat wave 81*2 80* adsr 02/03 pitch =e800* hr 2
+
+# voice 3: the lead, its echo, and the plucks of the break
+sound ld  wave 21 41* adsr 10/98 width 280..880 +18 from 300 vib 10 0.22 after 14 rise 10 hr 2
+sound lp  wave 21 41*7 40* adsr 00/98 width 280..880 +18 from 300 hr 2
+sound e   wave 41* adsr 00/36 width 280..880 +18 from 300 hr 2
+sound lt  wave 41 11* adsr 10/c8 width 800 pitch +12 +0* vib 10 0.2 after 16 rise 12 hr 2
+sound te  wave 11* adsr 10/58 hr 2
+sound pk  wave 41*5 40* adsr 00/a9 width 400 pitch +12 +0* hr 2
+sound pe  wave 41*5 40* adsr 00/48 width 400 hr 2
+
+chord C  E3 G3 B3 D4
+chord B7 A3 B3 D#4 G4
+chord Bm A3 B3 D4 F#4
+chord Em G3 B3 D4 F#4
+chord A13 G3 B3 C#4 F#4
+chord Am G3 B3 C4 E4
+chord D13 F#3 B3 C4 E4
+chord G  F#3 A3 B3 D4
+chord Fs A3 C4 E4 F#4
+chord F  A3 B3 C4 E4
+
+# 1 root, 2 octave, 3 fifth or seventh, 4 the way to the next bar
+fig g1 = @kb 1:3 @bs 1:1 @sn A3:2 @bs 2:1 3:3 @kb 1:2 @sn A3:2 @bs 3:1 4:1
+fig g2 = @kb 1:2 @bs 2:1 1:1 @sn A3:2 @bs 2:2 @kb 3:1 @bs 1:1 @kb 1:2 @sn A3:1 @bs 1:1 4:2
+fig g4 = @kb 1:2 @bs 2:1 1:1 @sn A3:2 @bs 3:1 @sn A3:1 @kb 1:2 @sn A3:1 A3:1 @tom D3:1 A2:1 @sn A3:2
+fig h1 = @kb 1:6 @bs 1:1 2:1 @sn A3:3 @bs 3:1 @sub 1:4
+fig h2 = @kb 1:3 @sub 1:5 @sn A3:3 @bs 1:1 2:2 4:2
+
+fig c1 = @st [1 2 3 4]:3 @ss [1 2 3 4]:3 @hat C6:2 @ss [1 2 3 4]:2 @st [1 2 3 4]:4 @hat C6:2
+fig c2 = @hat C6:2 @st [1 2 3 4]:4 @hat C6:2 @ss [1 2 3 4]:3 @st [1 2 3 4]:3 @hat C6:2
+fig c3 = @pl [1 2 3 4]:6 @hat C6:2 @pl [1 2 3 4]:6 @hat C6:2
+fig ep = :2 @pk 1 @pe 4 @pk 2 @pe 1 @pk 3 @pe 2 @pk 4 @pe 3
+
+Intro:
+tempo 8 6
+v15 | @kb E1:5 .:9 @bs D2:1 G1:1 | c1(Em)  | .
+|     @kb A1:5 .:9 @bs G2:1 B1:1 | c2(A13) | .
+|     g1(E1 E2 D2 G1)         | c1(Em)  | .
+|     g4(A1 A2 G2 B1)         | c2(A13) | .:10 @e B4:1 D5:1 @lp E5:2 D5:2
+
+A:
+v15 | g1(C2 C3 G2 G1)   | c1(C)   | @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld D5:2 ~E5:4 @lp D5:2 B4:2
+|     g2(B1 B2 F#2 D#2) | c2(B7)  | @ld G4:3 ~F#4:5 @e F#4:2 @lp D#4:1 F#4:1 A4:2 B4:2
+|     g1(E1 E2 D2 G1)   | c1(Em)  | @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld F#5:2 ~G5:4 @lp F#5:2 D5:2
+|     g2(A1 A2 G2 B1)   | c2(A13) | @ld E5:3 ~C#5:5 @e E5:2 C#5:6
+|     g1(C2 C3 G2 G1)   | c1(C)   | @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld D5:2 ~E5:3 @lp G5:1 E5:2 D5:2
+|     g2(B1 B2 A2 F#2)  | c2(Bm)  | @ld F#5:3 @lp D5:1 @e F#5:2 @lp B4:2 @ld A4:1 /B4:1 ~B4:4 @e B4:2
+|     g1(A1 A2 E2 A#1)  | c1(Am)  | @lp C5:2 B4:1 @e C5:1 @lp A4:1 G4:1 @ld E4:2 ~G4:4 @lp A4:2 B4:2
+|     g4(B1 B2 A2 F#2)  | c2(B7)  | @ld A4:6 ~G4:2 ~F#4:4 @e F#4:4
+
+A2 = A
+A2.4 | = | = | @ld E5:3 ~C#5:3 @e E5:2 @lp E5:1 F#5:1 G5:1 F#5:1 E5:2 C#5:2
+A2.7 | g1(B1 B2 A2 D#2) | c1(B7) | @lp C5:2 B4:1 @e C5:1 @lp A4:1 F#4:1 @ld D#4:2 ~F#4:4 @lp G4:2 F#4:2
+A2.8 | @kb E1:3 @bs E1:1 @sn A3:2 @bs E2:1 D2:1 @kb E1:2 @sn A3:1 A3:1 @bs B1:1 D2:1 E2:1 G2:1 | c1(Em) | @ld E4:6 @e E4:2 @lp B4:1 D5:1 @ld E5:6
+
+B:
+v15 | g2(A1 A2 G2 E2)   | c3(Am)  | @lt E5:6 ~D5:2 C5:4 B4:4
+|     g2(D2 D3 C3 F#2)  | c3(D13) | B4:4 @te B4:2 @lt F#4:2 A4:2 C5:2 E5:4
+|     g2(G1 G2 D2 B1)   | c3(G)   | D5:6 ~C5:2 B4:4 A4:4
+|     g4(C2 C3 G2 E2)   | c3(C)   | G4:4 @te G4:2 @lt E4:2 G4:2 B4:2 D5:4
+|     g2(F#1 F#2 E2 C2) | c3(Fs)  | C5:6 ~B4:2 A4:2 C5:2 E5:4
+|     g2(B1 B2 A2 D#2)  | c3(B7)  | D#5:6 ~E5:2 ~D#5:4 @te D#5:2 @lt F#5:2
+|     g2(E1 E2 B1 G1)   | c3(Em)  | G5:6 ~F#5:2 E5:4 D5:4
+|     g4(A1 A2 G2 G1)   | c3(A13) | E5:4 @te E5:2 @lp C#5:1 E5:1 F#5:2 E5:2 C#5:2 @e C#5:2
+
+Break:
+v13 | h1(F1 F2 C2)      | @pad [F]:16  | ep(E4 A4 C5 B4)
+|     h2(F1 F2 C2 F#1)  | >            | ep(E4 A4 C5 E5)
+|     h1(E1 E2 B1)      | @pad [Em]:16 | ep(D4 G4 B4 F#4)
+|     h2(E1 E2 B1 G#1)  | >            | ep(D4 G4 B4 D5)
+|     h1(A1 A2 E2)      | @pad [Am]:16 | @te C5:4 @lt C5:4 ~B4:2 G4:2 E4:4
+|     h2(A1 A2 E2 A#1)  | >            | G4:6 ~A4:2 ~B4:6 @te B4:2
+v14 | h1(B1 B2 F#2)     | @pad [Bm]:16 | @lt D5:4 E5:2 ~F#5:6 E5:2 D5:2
+v15 | g4(B1 B2 A2 F#2)  | @pad [B7]:16 | D#5:8 @te D#5:2 @lp B4:1 D#5:1 F#5:2 A5:2
+
+Solo:
+v15 | g2(C2 C3 G2 G1)   | c2(C)   | @ld G5:2 @lp E5:1 G5:1 @ld B5:3 @lp A5:1 G5:1 E5:1 D5:1 B4:1 @ld D5:3 @e D5:1
+|     g1(B1 B2 F#2 D#2) | c1(B7)  | @lp D#5:1 F#5:1 @ld A5:4 ~G5:2 @lp F#5:1 D#5:1 @ld B4:4 @e B4:2
+|     g2(E1 E2 D2 G1)   | c2(Em)  | @lp E5:1 D5:1 B4:1 D5:1 @ld E5:3 @lp G5:1 @e E5:1 G5:1 @lp A5:1 B5:1 @ld D6:4
+|     g4(A1 A2 G2 B1)   | c1(A13) | @ld C#6:3 @lp B5:1 A5:1 F#5:1 E5:2 @e E5:2 @ld F#5:1 /G5:1 ~E5:2 @e E5:2
+|     g2(C2 C3 G2 G1)   | c2(C)   | @lp G5:1 E5:1 @e G5:1 E5:1 @lp G5:1 B5:1 @e G5:1 B5:1 @lp A5:1 G5:1 E5:1 G5:1 @ld A5:1 /B5:1 ~B5:2
+|     g1(B1 B2 A2 F#2)  | c1(Bm)  | @ld A5:3 @lp F#5:1 @e A5:1 F#5:1 @lp D5:1 E5:1 @ld F#5:4 @lp E5:1 D5:1 B4:2
+|     g2(A1 A2 E2 A#1)  | c2(Am)  | @ld C5:3 @lp D5:1 E5:1 G5:1 @ld B5:4 @lp A5:1 G5:1 E5:1 D5:1 C5:2
+|     g4(B1 B2 A2 F#2)  | c1(B7)  | @ld D#5:2 F#5:2 A5:2 ~B5:6 @e B5:4
+
+A3 = A2
+A3.3 | = | = | @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld F#5:2 ~G5:3 @lp A5:1 B5:2 G5:2
+A3.5 | = | = | @lp B5:2 G5:1 @e B5:1 @lp A5:1 B5:1 @ld D6:2 ~B5:3 @lp G5:1 E5:2 D5:2
+
+Out:
+v15 | g2(A1 A2 G2 B1)   | c2(A13) | @e E5:4 @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld C#5:4 @e C#5:2
+|     g1(E1 E2 D2 G1)   | c1(Em)  | .:4 @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld D5:4 @e D5:2
+|     g4(A1 A2 G2 B1)   | c2(A13) | .:4 @lp B4:2 G4:1 @e B4:1 @lp A4:1 B4:1 @ld F#5:2 ~G5:2 @lp F#5:2
+|     @kb E1:2 @bs E2:1 D2:1 @sn A3:2 @sub E1:10 | @st [Em]:4 @pad [Em]:12 | @ld E5:12 @e E5:4

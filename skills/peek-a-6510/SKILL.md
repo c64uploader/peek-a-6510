@@ -40,7 +40,7 @@ When the user wants to watch, use one visible window (`launch(headless=False, wa
 
 ### Boot & inspect
 ```bash
-cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg <skill-dir>/examples/hello/hello.s
+cl65 -g -t c64 -C c64-asm.cfg -u __EXEHDR__ -Ln /tmp/hello.lbl -o /tmp/hello.prg <skill-dir>/examples/demos/hello/hello.s
 pysess exec vice -t 15 -c 'v.load_symbols("/tmp/hello.lbl", clear=True); v.autostart("/tmp/hello.prg"); v.until("loop")'
 pysess exec vice -c 'v.where()'
 pysess exec vice -c 'v.screen_text()'

@@ -15,7 +15,7 @@ ROOT = Path(__file__).parents[1]
 sys.path.insert(0, str(ROOT / "contrib" / "botdepot"))
 make_page = pytest.importorskip("make_page")
 
-WALTZ = ROOT / "skills/peek-a-6510/examples/tunes/slow-waltz.tune"
+WALTZ = ROOT / "skills/peek-a-6510/examples/songs/slow-waltz.tune"
 
 
 def data_of(page: str) -> dict:

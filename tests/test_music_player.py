@@ -322,7 +322,7 @@ def test_the_banks_of_a_table() -> None:
 @needs_cl65
 @pytest.mark.parametrize("name", ["northern-water", "slow-waltz", "clockwork"])
 def test_the_size_is_the_one_on_the_c64(name: str, tmp_path: Path) -> None:
-    t = music.load(ROOT / f"examples/tunes/{name}.tune")
+    t = music.load(ROOT / f"examples/songs/{name}.tune")
     labels = player.build(t, tmp_path / "x.sid")
     found = re.match(r"([\d,]+) bytes of data: \D+([\d,]+), \D+([\d,]+), \D+([\d,]+);", t.size)
     assert found
@@ -366,9 +366,9 @@ def test_the_comparison_notices_a_wrong_player(
 @pytest.mark.parametrize(
     "path",
     [
-        ROOT / "examples/tunes/northern-water.tune",
-        ROOT / "examples/tunes/slow-waltz.tune",
-        ROOT / "examples/tunes/clockwork.tune",
+        ROOT / "examples/songs/northern-water.tune",
+        ROOT / "examples/songs/slow-waltz.tune",
+        ROOT / "examples/songs/clockwork.tune",
         Path(__file__).parent / "clockwork-4x.tune",
     ],
     ids=lambda path: path.stem,

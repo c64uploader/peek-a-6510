@@ -1,6 +1,6 @@
 # C64 Open Borders (PAL 6569)
 
-All values are for `x64sc`, PAL 6569. Full example: [peek_a_border.s](../examples/peek-a-border/peek_a_border.s).
+All values are for `x64sc`, PAL 6569. Full example: [peek_a_border.s](../examples/demos/peek-a-border/peek_a_border.s).
 
 External ground truth: see [sources.md](./sources.md) (`Bauer §3.8.1`, `VICE-testprogs/VICII/`).
 
@@ -89,11 +89,11 @@ Two distinct effects occur as sprites approach the right border (`Bauer §3.6.3`
 - **Cycle-58 `X >= 356` (`$164`) quirk:** Cycles `55–56` check `MxE` (`$D015`) + `SPR_Y == RASTER` for DMA; cycle `58` turns sprite *display* on. For `X <= 355`, row 0 starts on `SPR_Y + 1`. For `X >= 356`, display turns on *before* the beam reaches `X`, triggering **1 scanline early** and shifting out **`$FF` (byte 0) + `IDLE_BYTE` (`$3FFF`, byte 1)**.
 - **Workarounds:**
   - Single sprite (`spr2–7`): keep `SPR_Y` constant, blank row 20 (`$00`), mask the premature line with `BG0` color on `VIC_SPRx_CL`, restore next line (`0` cycle drift).
-  - All 8 sprites simultaneously: keep horizontal range **`X <= 330`** so even `spr0` never smears (as in [peek_a_border.s](../examples/peek-a-border/peek_a_border.s)).
+  - All 8 sprites simultaneously: keep horizontal range **`X <= 330`** so even `spr0` never smears (as in [peek_a_border.s](../examples/demos/peek-a-border/peek_a_border.s)).
 
 ## 6. All-Borders with All 8 Sprites (`DEC/INC $D016` + CIA1 Self-Sync)
 
-Implemented in [sideborder.inc](../examples/peek-a-border/sideborder.inc) (CYC-locked on every line `L020..L283`):
+Implemented in [sideborder.inc](../examples/demos/peek-a-border/sideborder.inc) (CYC-locked on every line `L020..L283`):
 - **Sideborders with active sprites:** `STX/STA $D016` blocks on Sprites `0–1`. Instead, execute **`DEC $D016` (`$C8→$C7`) at `CYC=050`**: it writes `$C7` at `55` and opens the right border. With the right border open the left one never closes, so the restore to `$C8` (`STX $D016`) may land anywhere before the next `DEC`.
 - **Variable sprite DMA compensation:** run CIA1 Timer A (`$DC04/$DC05`) free-running at period **`63` cycles (`$003E`)**, phased so it reads `31` at the sync point on a line without sprites. Then `lda $dc04; eor #$1f; lsr; bcc @even` (`bcc`, **not** `bcs`) yields the cycles to skip in a NOP slide. Set the phase without moving code: start the timer from a different first value, then write `62` to the latch.
 - **Cycle budget:** unroll the loop (one code block per line). Border, `$D021` and sync then absorb `13` stolen cycles and leave `9` free per line, plus `6` where `$D011` does not change. Work placed there must take a constant time: no page-crossing indexed reads.
@@ -104,7 +104,7 @@ Implemented in [sideborder.inc](../examples/peek-a-border/sideborder.inc) (CYC-l
 
 ## 7. Full-Width Raster Bars Behind Sprites
 
-With all borders open, `$D021` colors the whole line. Implemented in [rasterbars.inc](../examples/peek-a-border/rasterbars.inc):
+With all borders open, `$D021` colors the whole line. Implemented in [rasterbars.inc](../examples/demos/peek-a-border/rasterbars.inc):
 - **Write position:** `DEC $D016` at `CYC=050`, `STX $D016`, then `STA $D021` (writes at cyc `0` of the next line, later with sprite DMA). Writing at cyc `59` is too early: the last 8 px show the next color plus a grey dot on the 8565.
 - **No erase pass:** draw each bar into a 256-byte line buffer with backdrop-colored padding on both sides, at least as wide as its largest move per frame. The padding erases the old position and outlines overlapping bars.
 - **3D order:** for bars trailing each other on a sine, draw the leader first in one half of the screen and last in the other. Flip when the middle bar is at the center, where neighbours do not overlap.
@@ -112,7 +112,7 @@ With all borders open, `$D021` colors the whole line. Implemented in [rasterbars
 
 ### Sprite text in the bottom border
 
-Implemented in [scroller.inc](../examples/peek-a-border/scroller.inc).
+Implemented in [scroller.inc](../examples/demos/peek-a-border/scroller.inc).
 
 - Reuse all 8 sprites below the last flying one: rewrite X, pointers and Y on lines without sprite DMA. Sprite Y is 8 bits, so line `259` is `Y = 3`: disable sprites in vblank or they show up at the top.
 - With 8 sprites on a line, DMA holds the CPU from cyc `56` to `10`. That is constant, so no sync is needed, but `$D021` can no longer change in blanking: keep the background solid and color the text through sprite colors.
