@@ -855,6 +855,22 @@ def test_check_finds_late_notes() -> None:
     assert check._late(clean, clean.dump(), clean.notes, 0) == []
 
 
+def test_a_raised_sustain_does_not_lift_the_envelope() -> None:
+    """It falls to 0 and stays there, also in the emulator."""
+    pytest.importorskip("pyresidfp")
+    tick = 19656
+    writes = [(0, 18, 0), (100, 19, 0x04), (110, 20, 0x20), (120, 14, 0), (130, 15, 32)]
+    writes += [(200, 18, 0x41), (4 * tick, 20, 0xA0)]  # by then it is at 2 of 15
+    level = []
+    for end in (3 * tick, 4 * tick, 30 * tick):
+        chip = sound.ReSidFp(8580)
+        chip.run([w for w in writes if w[0] <= end], end)
+        level.append(chip.read(0x1C))
+    assert level[0] == level[1] == 0x22 and level[2] == 0
+    again = [(30 * tick, 18, 0x40), (31 * tick, 18, 0x41), (40 * tick, 18, 0x40)]
+    assert [before for *_, before in check.waits([*writes, *again], 2)] == [0, 0]
+
+
 def test_low_notes_are_not_late() -> None:
     """The first edge of a narrow pulse can come 20 ms after the start of a low note."""
     head = "tempo 6\nsound bass wave 41* width 180..580 +14 adsr 09/98\n"

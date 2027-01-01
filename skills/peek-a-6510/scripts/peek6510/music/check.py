@@ -358,8 +358,10 @@ def waits(dump: Dump, voice: int) -> list[tuple[float, float, int]]:
                     since = None
                 level, part = min(255, level + 1), 0
                 state = "decay" if level == 255 else state
-            elif level == (17 * sustain if state == "decay" else 0):
-                now += (at - now) // period * period  # nothing changes until the next write
+            elif level == 0 or state == "decay" and level == 17 * sustain:
+                # Nothing changes until the next write. A sustain that is raised above the level
+                # does not lift it: it falls to 0
+                now += (at - now) // period * period
             else:
                 part += 1
                 if part >= next(n for above, n in SLOWER if level > above):
