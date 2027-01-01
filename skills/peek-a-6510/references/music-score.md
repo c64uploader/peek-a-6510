@@ -47,10 +47,10 @@ One line is one bar: `v<VOLUME> | voice 1 | voice 2 | voice 3`, from `v0` to `v1
 | `.` | a silent bar |
 | `>` | the note before goes on for the whole bar |
 | `@bass C2:8 @kick C2:8` | two sounds in one voice; each stays until the next `@`, also in later bars |
-| `C4:8 ~D4:8` | D4 without a new attack |
+| `C4:8 ~D4:8` | D4 without a new attack. Chords too: `~[<CHORD>]` |
 | `C4:8 /D4:1 ~D4:7` | a quick slide: it reaches D4 at the end of 1 row |
 | `C4:8 /D4:8` | a slow slide that reaches D4 at the end of the 8 rows |
-| `@bass [A3 C4 E4]:16` | a chord on one voice: its tones in turn, so fast that they sound together. The sound needs `arp 2`. `~[F3 A3 C4]:8`: other tones without a new attack, and the arpeggio goes on from where it is. A chord cannot slide |
+| `@bass [A3 C4 E4]:16` | a chord on one voice: its tones in turn, so fast that they sound together. The sound needs `arp 2`. A chord cannot slide |
 
 ## Sections, chords and figures
 
